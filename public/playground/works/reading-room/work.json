@@ -1,0 +1,26 @@
+{
+  "slug": "reading-room",
+  "title": "夜读书房",
+  "titleEn": "READING ROOM",
+  "summary": "夜里的 3D 书房：书架上是布面烫金的精装书，把自己的 EPUB / TXT 拖进来就上架。抽出一本转着看，翻开后在台灯下一页页读，拖页角翻页、夹丝带书签，改字号也停在同一段，下次回来接着读。",
+  "tags": [
+    "three.js",
+    "3D 翻页",
+    "导入 EPUB"
+  ],
+  "coverWait": 4500,
+  "prompts": [
+    {
+      "label": "换一套书房配色",
+      "text": "请改造我上传的 index.html：把 CLOTH_COLORS 换成一套莫兰迪色的布面（8 个颜色，明度都不要太高，烫金字要看得清），SAMPLE_LOOK 里三本样书的 color 也跟着换；PAPER_THEMES 里加第四种纸色 green（护眼绿，name 叫「豆沙绿」），paper、ink、dim、edge、grain、lamp、desk 字段都补齐。保留 paintCover、paintSpine 的 color / pbr 两遍绘制（pbr 那遍决定哪里反光），不引入新依赖。改完请打开一本书，在纸色里切到「豆沙绿」，截图确认正文对比度够、书页四周的书壳和厚度纸边颜色协调。"
+    },
+    {
+      "label": "翻页更有纸感",
+      "text": "请改造我上传的 index.html：把 FLIP_MS 改成 800，CURL 改成 1.0，让翻页更慢、纸弯得更明显；在 bendSheet 里让纸尖离开书页时有一点上下飘动（按 sh.t 加一个很小的正弦偏移），落下时收回去。保留「拖过一半松手才翻过去」的判断（dragEnd 里按纸尖是否越过中线）和 leftShown、rightShown 的记账方式，也保留 prefers-reduced-motion 时改成淡入淡出。改完请用真实鼠标拖右页角翻一页、再拖一半松手看它弹回，并在 375 宽的手机尺寸下确认翻页不掉帧。"
+    },
+    {
+      "label": "TXT 认更多章节格式",
+      "text": "请改造我上传的 index.html：在 CHAPTER_RES 里加上「序章」「楔子」「尾声」「番外」以及「Part One」「BOOK I」这几种整行标题，把 TXT_PART 改成 6000。parseTxt 的其余逻辑（先 UTF-8、乱码多时换 gb18030，标题前只有零星几行时不单独成章）不要动；阅读位置仍按 ch、p、c 存（见 posOfPage、findPage）。不引入新依赖；改完请自己造一个 GBK 编码、带「楔子」「第一章」「尾声」的 TXT 导入，确认目录里三章的名字都对。"
+    }
+  ]
+}
