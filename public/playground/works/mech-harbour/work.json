@@ -1,0 +1,27 @@
+{
+  "no": 13,
+  "slug": "mech-harbour",
+  "title": "环太平洋机甲",
+  "titleEn": "GIPSY DANGER",
+  "summary": "雨夜的港口里，一台巨型机甲涉水前行。推油门让它从漫步到冲刺，切电影、腿部、俯视等视角，挥链锯剑、开胸炮、出拳，抽干海水、X 光透视、打开核心；四周的控制台实时显示步频、液压、地面反力和平衡。放着不管，它会自己巡游。",
+  "tags": [
+    "three.js",
+    "关节运动学",
+    "控制台大屏"
+  ],
+  "coverWait": 3000,
+  "prompts": [
+    {
+      "label": "换成我的配色",
+      "text": "请在 github.com/acqz520/teardown 这个仓库里改：把控制台的主色从青色改成琥珀色（sims/mech-shared/console.js 里的 C.accent），港口夜景的灯光和水面颜色也跟着调暖（sims/mech-shared/stage.js 的 PAL），保持面板可读。改完用 node sims/build.mjs mech-live 重新打包，告诉我产物在哪、怎么验证颜色都换过来了。"
+    },
+    {
+      "label": "巡游路线自己编排",
+      "text": "请在 github.com/acqz520/teardown 这个仓库里改：重新编排无人操作时的自动巡游 sims/mech-shared/live.js 的 SCRIPT，先慢走切到腿部视角，再加速到冲刺、出拳、打开核心，最后用俯视收尾，整段约 40 秒循环。巡游速度起点是 TOUR_SPEED0。保留点击接管、25 秒无操作交还的逻辑，改完用 node sims/build.mjs mech-live 打包并说明怎么看效果。"
+    },
+    {
+      "label": "界面改成英文海报风",
+      "text": "请在 github.com/acqz520/teardown 这个仓库里改：默认语言改成英文，标题和面板文案（sims/mech-shared/i18n.js）重写成更有电影海报感的短句，左上角的模型署名 credit 原样保留。只改文案和默认语言，不动布局。改完用 node sims/build.mjs mech-live 重新打包。"
+    }
+  ]
+}
