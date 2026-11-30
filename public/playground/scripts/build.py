@@ -74,18 +74,28 @@ def card(w):
 
 def remix_block(works):
     first = works[0]
-    options = "".join(
-        f'<option value="{w["slug"]}"{" selected" if w is first else ""}>{w["no"]:03d} · {e(w["title"])}</option>' for w in works
+    items = "".join(
+        f'<li role="option" id="pick-{w["slug"]}" data-slug="{w["slug"]}" aria-selected="{str(w is first).lower()}">'
+        f'<img src="assets/{w["slug"]}.webp" alt="" width="48" height="32" loading="lazy">'
+        f'<span class="mono">{w["no"]:03d}</span><span class="pick-name">{e(w["title"])}</span>'
+        f'<svg class="pick-check"><use href="#check"/></svg></li>'
+        for w in works
     )
     buttons = "".join(
         f'<button type="button" data-prompt="{i}" aria-pressed="{str(i == 0).lower()}"><span>0{i + 1}</span> {e(p["label"])}</button>'
         for i, p in enumerate(first["prompts"])
     )
-    data = {w["slug"]: {"title": w["title"], "prompts": w["prompts"]} for w in works}
+    data = {w["slug"]: {"no": w["no"], "title": w["title"], "prompts": w["prompts"]} for w in works}
     blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     return (
-        '      <div class="remix-side"><label class="mono" for="remix-work">WORK / 先选一件作品</label>'
-        f'<select id="remix-work">{options}</select>'
+        '      <div class="remix-side"><span class="mono" id="remix-work-label">WORK / 先选一件作品</span>'
+        '<div class="picker">'
+        '<button type="button" class="picker-button" id="remix-work" data-slug="' + first["slug"] + '" '
+        'aria-haspopup="listbox" aria-expanded="false" aria-controls="remix-work-list" aria-labelledby="remix-work-label remix-work">'
+        f'<span class="mono" id="remix-work-no">{first["no"]:03d}</span><strong id="remix-work-name">{e(first["title"])}</strong>'
+        '<svg><use href="#chevron"/></svg></button>'
+        f'<ul class="picker-list" id="remix-work-list" role="listbox" tabindex="-1" aria-labelledby="remix-work-label" hidden>{items}</ul>'
+        '</div>'
         '<span class="mono">REMIX / 再选一个起点</span>'
         f'<div class="prompts" id="prompt-options" role="group" aria-label="选择魔改方向">{buttons}</div></div>\n'
         '      <div class="prompt-panel"><label class="mono" for="prompt-text">PROMPT / 可直接复制的改造指令</label>'
