@@ -11,6 +11,7 @@
   - 流程：startPeak、phaseStep、endPeak、showReport、closeReport；里程碑 celebrate；城市卡 openCity、closeCity
   - 地球：initGlobe 里的 metros（灯光聚集的都市圈）、arcColors（飞线颜色）、spawn（飞线）、ZOOM（缩放范围）
   - 音效：SND（Web Audio 现场合成，默认关）；纸屑 confetti
+  - 留白：:root 里的 --pad（页边）、--gutter（栏间距）、--stack（小节间距）
   - 配色：:root 里的 token，暗色在 prefers-color-scheme 和 [data-theme="dark"] 两处各写一遍
 
   别改坏：
@@ -18,6 +19,7 @@
   - 字带画布高度按 4096 * t / 2π 算，改 GLOBE_ROWS 的 t 就行，别自己定画布高度，否则字会被压扁
   - 大陆有几环跨 180° 经线：traceLand 先 unwrap 再左右各画一份；南极那一环要补到极点才封得住
   - 跑马灯由 JS 的 Marquee 驱动，大促加速靠 speed 倍数；改回 CSS 动画会在变速时跳一下
+  - 地球的画布就是 .orb 的范围，球的大小靠 CSS 变量 --over 和镜头视角配合；别再给 .orb 加负外边距，否则球和飞线会压到两侧栏
   - 城市排行的 5 行按钮是固定节点，只换内容；每次重建 innerHTML 会吞掉按下和松开之间的点击
   - localStorage 只存最佳战绩，读写都包在 try/catch 里（试玩 iframe 里会抛错）
 -->
@@ -43,6 +45,8 @@
   --plum:#2b0037; --forest-ink:#003e2d;
   --font-num:"Bricolage Grotesque","Inter Tight",system-ui,sans-serif;
   --font-ui:"Inter Tight",system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  /* 留白：页边、栏间距、小节间距统一从这里取 */
+  --pad:clamp(20px,3.4vw,56px); --gutter:clamp(40px,4vw,64px); --stack:36px;
   --spring:cubic-bezier(.34,1.56,.64,1);
   --ease-out:cubic-bezier(.22,1,.36,1);
   --ticket:
@@ -79,16 +83,16 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;op
 body.peak::before{opacity:1}
 button{font:inherit;color:inherit}
 .num{font-family:var(--font-num);font-weight:800;letter-spacing:-.025em;line-height:.92;font-variant-numeric:tabular-nums}
-.xl{font-size:clamp(44px,4.6vw,72px)}
-.md{font-size:clamp(26px,2.4vw,36px)}
-.cap{font-weight:700;font-size:15px;letter-spacing:-.02em;text-transform:uppercase;margin-top:8px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.xl{font-size:clamp(40px,15.5cqi,80px)}
+.md{font-size:clamp(24px,8.6cqi,40px)}
+.cap{font-weight:700;font-size:15px;letter-spacing:-.02em;text-transform:uppercase;margin-top:12px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
 .cap small{font:700 12px/1 var(--font-ui);letter-spacing:0;text-transform:none;color:var(--ink-2)}
 .round{font:800 13px/1 var(--font-num);letter-spacing:-.01em;text-transform:none;background:var(--orange);color:#fff;border-radius:999px;padding:5px 10px;font-variant-numeric:tabular-nums;animation:pop .5s var(--spring) both}
 .round[hidden]{display:none}
 .lab{font-weight:700;font-size:10px;letter-spacing:.02em;text-transform:uppercase}
 
 /* ============ header ============ */
-.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:20px 40px 0;max-width:1480px;margin:auto;position:relative;z-index:2}
+.top{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:24px var(--pad) 0;max-width:1640px;margin:auto;position:relative;z-index:2}
 .brand{display:flex;align-items:center;gap:12px;min-width:0}
 .brand>svg{flex:none}
 .word{font:800 25px/1 var(--font-num);letter-spacing:-.035em;white-space:nowrap}
@@ -109,28 +113,31 @@ body.peak .live i{background:#fff;animation-duration:.6s}
 .theme:hover{transform:rotate(180deg)}
 
 /* ============ layout ============ */
-.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr) minmax(0,1fr);gap:36px;padding:20px 40px 36px;max-width:1480px;margin:auto;min-height:calc(100vh - 56px)}
-.col{display:flex;flex-direction:column;gap:18px;min-width:0;position:relative;z-index:1}
+.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:var(--stack) var(--gutter);padding:40px var(--pad) 64px;max-width:1640px;margin:auto;min-height:calc(100vh - 60px)}
+/* 每栏是一个尺寸容器：大数字按栏宽（cqi）缩放，窄栏里也不会顶出去 */
+.col{display:flex;flex-direction:column;gap:var(--stack);min-width:0;position:relative;z-index:1;container-type:inline-size}
 .col.center{z-index:0}
 
 /* ============ ticket tiles ============ */
-.tiles{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .tile{
-  background:var(--bg);color:var(--fg);border-radius:6px;padding:13px 18px 11px;
-  display:grid;grid-template-columns:auto 1fr;column-gap:10px;row-gap:6px;align-items:center;
+  background:var(--bg);color:var(--fg);border-radius:6px;padding:16px 20px 18px;
+  display:grid;grid-template-columns:auto 1fr;column-gap:8px;row-gap:12px;align-items:center;
   -webkit-mask:var(--ticket);mask:var(--ticket);
   animation:pop .6s var(--spring) both;animation-delay:calc(var(--i,0)*70ms);
 }
-.tile svg{width:28px;height:28px;fill:currentColor}
-.tile .lab{grid-column:1/-1}
-.tile .num{white-space:nowrap}
+.tile svg{width:20px;height:20px;fill:currentColor;grid-row:1;grid-column:1}
+.tile .lab{grid-row:1;grid-column:2;line-height:1.15}
+.tile .num{grid-row:2;grid-column:1/-1;white-space:nowrap}
 .tile.bump{animation:bump .45s var(--spring)}
 @keyframes pop{from{opacity:0;transform:translateY(10px) scale(.96)}}
 @keyframes bump{40%{transform:scale(1.045)}}
 
 /* ============ black ticker strip（JS 驱动，见 Marquee） ============ */
-.strip{background:var(--strip);color:var(--strip-ink);border-radius:10px;overflow:hidden;padding:7px 0}
-.track{display:flex;align-items:center;gap:14px;width:max-content;padding-left:14px;will-change:transform}
+.strip{background:var(--strip);color:var(--strip-ink);border-radius:10px;overflow:hidden;padding:9px 10px}
+/* 跑马灯两端淡出，滚动中被截断的字不会显得像排版出错 */
+.lane{overflow:hidden;-webkit-mask:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent);mask:linear-gradient(90deg,transparent,#000 28px,#000 calc(100% - 28px),transparent)}
+.track{display:flex;align-items:center;gap:16px;width:max-content;padding-left:20px;will-change:transform}
 .chip{border-radius:999px;padding:5px 13px;font:800 15px/1 var(--font-ui);text-transform:uppercase;background:var(--c);color:var(--k);white-space:nowrap}
 .chip b{font-family:var(--font-num);font-variant-numeric:tabular-nums}
 .kv{display:flex;align-items:center;gap:7px;white-space:nowrap}
@@ -139,7 +146,7 @@ body.peak .live i{background:#fff;animation-duration:.6s}
 .sep{opacity:.7;font-size:14px}
 
 /* ============ section header with dotted rule ============ */
-.sec{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-bottom:9px;margin-bottom:10px;
+.sec{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding-bottom:10px;margin-bottom:16px;
   font:800 11px/1 var(--font-ui);letter-spacing:.06em;text-transform:uppercase;
   background:radial-gradient(circle,var(--rule) 1.3px,transparent 1.7px) left bottom/7px 4px repeat-x}
 .sec small{font:600 11px/1 var(--font-ui);letter-spacing:0;text-transform:none;color:var(--ink-2);white-space:nowrap}
@@ -153,22 +160,22 @@ body.peak .bars i:nth-last-child(-n+8){background:var(--orange)}
 body.peak .bars i:last-child{background:var(--bar-now)}
 
 /* ============ milestone log ============ */
-.miles{display:flex;flex-direction:column;gap:6px}
+.miles{display:flex;flex-direction:column;gap:8px}
 .mile{background:var(--strip);color:var(--strip-ink);border-radius:9px;padding:6px;display:flex;align-items:center;gap:9px;font:800 11px/1 var(--font-ui);text-transform:uppercase;animation:pop .6s var(--spring) both}
 .mile .chip{font-size:12px;padding:6px 9px;border-radius:6px}
 .mile time{margin-left:auto;padding-right:6px;color:#bbb;font-weight:700;text-transform:none;white-space:nowrap}
 .mile.fresh{box-shadow:0 0 0 2px var(--orange)}
 
 /* ============ pill ranking ============ */
-.rank{display:flex;flex-direction:column;gap:7px}
-.rrow{display:grid;grid-template-columns:18px 1fr 54px;align-items:center;gap:8px}
+.rank{display:flex;flex-direction:column;gap:8px}
+.rrow{display:grid;grid-template-columns:18px minmax(0,1fr) auto;align-items:center;gap:10px}
 .idx{font:600 13px/1 var(--font-ui);color:var(--ink-2)}
-.pill{width:var(--w);min-width:max-content;background:var(--c);color:var(--k);border-radius:999px;padding:6px 14px;font:700 16px/1.1 var(--font-ui);white-space:nowrap;transition:width .8s var(--ease-out),background .4s}
-.val{text-align:right;font:800 19px/1 var(--font-num);font-variant-numeric:tabular-nums}
+.pill{display:block;width:var(--w);min-width:max-content;max-width:100%;background:var(--c);color:var(--k);border-radius:999px;padding:6px 14px;font:700 16px/1.1 var(--font-ui);white-space:nowrap;transition:width .8s var(--ease-out),background .4s}
+.val{text-align:right;min-width:3.3em;font:800 19px/1 var(--font-num);font-variant-numeric:tabular-nums;white-space:nowrap}
 .hot{display:inline-block;margin-left:6px;padding:2px 6px;border-radius:6px;background:var(--orange);color:#fff;font:800 10px/1.2 var(--font-ui);letter-spacing:.04em;vertical-align:2px}
 
 /* ============ dot ranking（可点） ============ */
-.drow{display:grid;grid-template-columns:18px 100px 1fr 54px;align-items:center;gap:8px;padding:5px 6px;margin:0 -6px;width:calc(100% + 12px);border:0;background:transparent;border-radius:8px;cursor:pointer;text-align:left;transition:background .2s}
+.drow{display:grid;grid-template-columns:18px 96px minmax(0,1fr) auto;align-items:center;gap:10px;padding:6px 6px;margin:0 -6px;width:calc(100% + 12px);border:0;background:transparent;border-radius:8px;cursor:pointer;text-align:left;transition:background .2s}
 .drow:hover,.drow:focus-visible{background:var(--hover);outline:none}
 .drow.on{background:var(--butter);color:var(--blue)}
 .drow.on .idx,.drow.on .val{color:var(--blue)}
@@ -188,18 +195,19 @@ body.peak .bars i:last-child{background:var(--bar-now)}
 .legend b{font-family:var(--font-num);font-weight:800;font-variant-numeric:tabular-nums}
 
 /* ============ centerpiece ============ */
-.center{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:8px}
-.orb{position:relative;width:min(100%,580px);aspect-ratio:1;user-select:none;-webkit-user-select:none}
-.orb>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible;transition:opacity .4s}
-/* 画布比 .orb 大一圈，飞线飞出球外也不会被裁；事件挂在 .orb 上，画布本身不接事件 */
-.orb canvas{position:absolute;left:-14%;top:-14%;width:128%;height:128%;opacity:0;transition:opacity .9s;pointer-events:none}
+.center{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:12px}
+/* .orb 就是画布的范围，完全落在中栏里。--over = 画布边长 / 球的外框边长：球只占画布中间一块，四周留给飞线，
+   飞线到画布边缘前用圆形遮罩淡出，所以不会盖到两侧栏。JS 的 initGlobe 读这个变量算镜头视角 */
+.orb{--over:1.14;position:relative;width:min(100%,620px);aspect-ratio:1;user-select:none;-webkit-user-select:none}
+.orb>svg{position:absolute;inset:6.1%;width:87.8%;height:87.8%;overflow:visible;transition:opacity .4s}
+.orb canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .9s;pointer-events:none;
+  -webkit-mask:radial-gradient(closest-side,#000 86%,transparent 100%);mask:radial-gradient(closest-side,#000 86%,transparent 100%)}
 .orb.gl{cursor:grab;touch-action:pan-y}
 .orb.grabbing{cursor:grabbing}
 .orb.point{cursor:pointer}
 .orb .city-card,.orb .orb-msg{cursor:default}
 .orb.gl canvas{opacity:1}
 .orb.gl>svg{opacity:0;pointer-events:none}
-@media (min-width:1081px){.orb{width:min(calc(100% + 90px),720px);margin:-34px -45px -26px}}
 .spin{transform-origin:200px 200px;animation:spin 40s linear infinite}
 .spin.rev{animation-duration:60s;animation-direction:reverse}
 @keyframes spin{to{transform:rotate(360deg)}}
@@ -247,7 +255,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
 .cc-x:hover{background:#16161626}
 
 /* 主按钮 + 高峰进度 */
-.ctl{min-height:78px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;position:relative;z-index:2}
+.ctl{min-height:84px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;position:relative;z-index:2}
 .cta{border:3px solid var(--ink);background:var(--orange);color:#fff;border-radius:999px;padding:13px 30px 13px 14px;
   font:800 22px/1 var(--font-num);letter-spacing:-.01em;cursor:pointer;
   box-shadow:0 6px 0 var(--ink);transition:transform .15s,box-shadow .15s,opacity .2s;display:flex;align-items:center;gap:12px;touch-action:manipulation}
@@ -296,6 +304,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
 .r-tiles .tile{grid-template-columns:auto 1fr}
 .r-tiles .num{font-size:clamp(24px,5.6vw,32px)}
 .r-tiles .lab{font-size:11px}
+.r-tiles .nw{white-space:nowrap}
 .r-foot{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:16px;font:700 13px/1.3 var(--font-ui);color:var(--ink-2)}
 .r-foot .chip{font-size:12px;text-transform:none}
 .r-actions{display:flex;align-items:center;gap:14px;margin-top:20px;flex-wrap:wrap}
@@ -305,12 +314,19 @@ body.peak .bars i:last-child{background:var(--bar-now)}
 
 .foot{display:none;justify-content:center;padding:0 16px 28px;margin-top:-12px}
 /* ============ 窄屏：地球在上，指标卡横滑 ============ */
-@media (max-width:1080px){
-  .board{grid-template-columns:1fr;padding:12px 16px 32px;gap:26px;overflow-x:clip}
-  .top{padding:14px 16px 0}
-  .center{order:-1}
+@media (max-width:1100px){
+  .board{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding-top:24px}
+  .center{order:-1;grid-column:1/-1}
+  .orb{width:min(100%,560px)}
 }
 @media (max-width:640px){
+  :root{--pad:16px;--stack:32px}
+  .board{grid-template-columns:minmax(0,1fr);padding-top:12px;padding-bottom:36px;overflow-x:clip}
+  .top{padding-top:14px}
+  /* 手机上画布比 .orb 大一圈、靠 .board 裁掉，这样球能占满屏宽 */
+  .orb{--over:1.28;width:100%}
+  .orb>svg{inset:0;width:100%;height:100%}
+  .orb canvas{left:-14%;top:-14%;width:128%;height:128%;-webkit-mask:none;mask:none}
   .word{font-size:21px}
   .brand{gap:9px}
   .live .lx{display:none}
@@ -320,7 +336,8 @@ body.peak .bars i:last-child{background:var(--bar-now)}
   .sound{padding:0 8px;width:36px;justify-content:center}
   .tiles{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -16px;padding:0 16px 4px;scrollbar-width:none}
   .tiles::-webkit-scrollbar{display:none}
-  .tile{flex:0 0 46%;scroll-snap-align:start;scroll-margin-left:16px}
+  .tile{flex:0 0 52%;scroll-snap-align:start;scroll-margin-left:16px}
+  .tiles .num{font-size:30px}
   /* 手机上城市卡改成横排的矮卡，贴在地球下沿，不挡住正中的城市 */
   .city-card{left:8px;right:8px;width:auto;top:auto;bottom:0;display:grid;grid-template-columns:auto 1fr;column-gap:16px;padding:11px 16px 10px;animation-name:cardInUp}
   .cc-head{grid-column:1/-1}
@@ -337,8 +354,9 @@ body.peak .bars i:last-child{background:var(--bar-now)}
   .banner span.t{font-size:12px}
   .sheet{padding:18px 16px 20px}
   .stamp{top:auto;bottom:86px;right:16px;font-size:17px}
-  .r-tiles .tile{padding:12px 14px 10px}
-  .drow{grid-template-columns:18px 96px 1fr 50px}
+  .r-tiles .tile{padding:12px 14px 12px}
+  .r-tiles .en{display:none}
+  .drow{grid-template-columns:18px 84px minmax(0,1fr) auto}
 }
 @media (max-width:400px){.brand>svg{display:none}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
@@ -389,7 +407,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
       </div>
     </div>
 
-    <div class="strip"><div class="track" id="ticker1">
+    <div class="strip"><div class="lane"><div class="track" id="ticker1">
       <span class="kv" style="--k:var(--purple)"><span class="lab">Orders<br>per minute</span><span class="num" data-key="opm">9,200</span></span>
       <span class="sep">✦</span>
       <span class="kv"><span class="num" data-key="carts" data-fmt="short">48.8K</span><span class="lab">Carts<br>open now</span></span>
@@ -398,7 +416,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
       <span class="sep">✦</span>
       <span class="kv"><span class="num" data-key="conv" data-fmt="pct">3.4%</span><span class="lab">Checkout<br>conversion</span></span>
       <span class="sep">✦</span>
-    </div></div>
+    </div></div></div>
 
     <div>
       <div class="sec">Sales per minute <small>每分钟成交 · 最近 40 次刷新</small></div>
@@ -476,7 +494,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
       <div class="sec">Top categories <small>orders / min</small></div>
       <div class="rank" id="rank"></div>
     </div>
-    <div class="strip"><div class="track" id="ticker2"></div></div>
+    <div class="strip"><div class="lane"><div class="track" id="ticker2"></div></div></div>
     <div>
       <div class="sec">Top cities <small>orders / min · 点一下看详情</small></div>
       <div id="cities"></div>
@@ -503,7 +521,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
     <div class="r-tiles">
       <div class="tile" style="--bg:var(--butter);--fg:var(--blue);--i:0">
         <svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/><path d="M4 20V10M10 20V4M16 20v-7" stroke="currentColor" stroke-width="3" fill="none" stroke-linecap="round"/></svg>
-        <div class="num" id="rPeak">0</div><div class="lab">峰值每分钟订单 · Peak orders / min</div>
+        <div class="num" id="rPeak">0</div><div class="lab">峰值每分钟订单<span class="en"> · Peak orders / min</span></div>
       </div>
       <div class="tile" style="--bg:var(--grape);--fg:var(--plum);--i:1">
         <svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 1 7 7c0 5-7 13-7 13S5 14 5 9a7 7 0 0 1 7-7z"/><circle cx="12" cy="9" r="2.6" fill="var(--grape)"/></svg>
@@ -515,7 +533,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
       </div>
       <div class="tile" style="--bg:var(--lavender);--fg:var(--orange);--i:3">
         <svg viewBox="0 0 24 24"><path d="M5 22V3M5 4h12l-2.5 4L17 12H5"/><path d="M5 22V3" stroke="currentColor" stroke-width="2.4"/></svg>
-        <div class="num" id="rMiles">0</div><div class="lab">跨过的里程碑 · Milestones</div>
+        <div class="num" id="rMiles">0</div><div class="lab">跨过的里程碑<span class="en"> · Milestones</span></div>
       </div>
     </div>
     <div class="r-foot" id="rFoot"></div>
@@ -690,7 +708,7 @@ const cityRows = [...cityBox.children];
 let focused = null;
 function drawCities() {
   const top = [...CITIES].sort((a, b) => b.opm - a.opm).slice(0, 5), max = top[0].opm;
-  const cap = Math.max(5, Math.min(20, Math.floor((cityBox.clientWidth - 18 - 100 - 54 - 36) / 12)));
+  const cap = Math.max(5, Math.min(20, Math.floor((cityBox.clientWidth - 18 - 96 - 64 - 42) / 12)));
   top.forEach((c, i) => {
     const row = cityRows[i];
     row.dataset.city = c.id;
@@ -736,7 +754,7 @@ class Marquee {
     const n = track.children.length;
     track.innerHTML += track.innerHTML;
     this.mark = track.children[n];
-    const strip = track.parentElement;
+    const strip = track.closest(".strip");
     strip.addEventListener("pointerenter", e => { if (e.pointerType === "mouse") this.paused = true; });
     strip.addEventListener("pointerleave", () => { this.paused = false; });
   }
@@ -944,9 +962,9 @@ function showReport(e) {
   $("#rEnd").textContent = PEAK.length + "s";
   countUp($("#rPeak"), e.peakOpm, 1100, fmt.int);
   $("#rCity").textContent = hotCity.zh;
-  $("#rCityLab").textContent = `最热城市 · ${fmt.int(e.city[hotCity.id])} 单`;
+  $("#rCityLab").innerHTML = `最热城市 <span class="nw">· ${fmt.int(e.city[hotCity.id])} 单</span>`;
   $("#rCat").textContent = CATS[hotCatI].zh;
-  $("#rCatLab").textContent = `最热品类 · ${fmt.int(e.cat[hotCatI])} 单`;
+  $("#rCatLab").innerHTML = `最热品类 <span class="nw">· ${fmt.int(e.cat[hotCatI])} 单</span>`;
   $("#rMiles").textContent = e.miles;
   const parts = [];
   if (lastSales) {
@@ -1150,8 +1168,7 @@ function initGlobe(THREE, orb, hooks) {
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   const aniso = renderer.capabilities.getMaxAnisotropy();
   const scene = new THREE.Scene();
-  const OVER = 1.28;                                     // 画布边长 / .orb 边长，和 CSS 的 128% 对应
-  const camera = new THREE.PerspectiveCamera(2 * Math.atan(Math.tan(16 * Math.PI / 180) * OVER) * 180 / Math.PI, 1, 0.1, 100);
+  const camera = new THREE.PerspectiveCamera(32, 1, 0.1, 100);
   const ZOOM = { min: 3.8, max: 4.9, base: 4.05 };   // 只允许轻微放大，再大球会钻到两侧栏下面
   let zoomTo = ZOOM.base; camera.position.set(0, 0, zoomTo);
   const R = 1, TAU = Math.PI * 2, INK = "#121212", PAPER = "#f3f2ef";
@@ -1420,7 +1437,13 @@ function initGlobe(THREE, orb, hooks) {
   }
   const shortest = (from, to) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
-  const resize = () => { const w = Math.round(orb.clientWidth * OVER); renderer.setSize(w, w, false); };
+  /* --over（CSS 里定义）= 画布边长 / 球外框边长；视角按它放大，球在画布里就缩到中间那一块 */
+  const resize = () => {
+    const over = parseFloat(getComputedStyle(orb).getPropertyValue("--over")) || 1.14;
+    camera.fov = 2 * Math.atan(Math.tan(16 * Math.PI / 180) * over) * 180 / Math.PI; camera.updateProjectionMatrix();
+    const w = Math.round(canvas.clientWidth || orb.clientWidth); renderer.setSize(w, w, false);
+  };
+  addEventListener("resize", resize);
   new ResizeObserver(resize).observe(orb); resize();
 
   let acc = 0, labelAcc = 0, peakK = 0, peakOn = false, flash = 0;
