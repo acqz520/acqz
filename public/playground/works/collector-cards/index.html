@@ -1,20 +1,35 @@
 <!doctype html>
 <!--
   改造说明：商家收藏卡 · Collector Cards
-  插画在 art/，要和本文件放在一起。倾斜眩光用 jsDelivr 上的 vanilla-tilt。
+  插画在 art/，要和本文件放在一起。没有外部脚本依赖，倾斜、眩光、分层视差都是本文件自己写的。
+
+  卡面是真 3D 分层（从后往前）：
+  背景插画（窗口里，倾斜时反向平移显得更深）→ 卡框 → 前景主体（伸出卡框上沿）
+  → 名字条和数据栏 → 飘在最前面的金币、彩纸、星光 → 角上的徽章。
+  每层的深度是 style 里的 --z（单位 cqw），越大越靠前、倾斜时错位越大。
 
   改哪里（在文件里搜这些名字）：
   - 大卡的店名和三个角色：HERO；自动切换在 show、restart（3200 毫秒）
-  - 右边四张小卡：GRID；卡面模板在 paint
+  - 右边四张小卡：GRID；卡面模板在 paint，飘浮粒子在 particles
+  - 插画：bg 是背景层，fg 是抠好的前景层（透明 webp/png），只给 bg 就是普通单层卡；
+    主体探出卡框太多或太少，给这张卡加 iy（插画顶边相对卡片顶边，默认 "-11cqw"，越小探出越多）
   - 配色：PAL（每组对应 CSS 的 --a1 到 --a4）
   - 稀有度效果：cls 填 "gold" / "holo" / 空；强度是 CSS 的 --foil-max
-  - 倾斜手感：bindTilt 里 VanillaTilt.init 的参数
+  - 倾斜手感：TILT（最大角度、跟手快慢、悬停放大、大卡待机摆动幅度）
+  - 各层深度：LAYER；前景能伸出卡框多高：CSS 的 .fg 里 clip-path 的第一个值
+
+  自己的插画怎么拆层（macOS 14 以上，用系统自带的 Vision，不用下载模型）：
+    swift tools/layers.swift art/my-card.jpg
+  会生成 art/my-card-fg.png（主体）和 art/my-card-bg.jpg（去掉主体、补好空洞的背景），
+  填进 bg / fg 即可。新插画用 960×1280 竖图，主体放中间，下三分之一留给名字和数据栏。
 
   别改坏：
-  - VanillaTilt.init 要等 DOMContentLoaded 之后再调
-  - 换角色只替换 .frame，整张卡重写 innerHTML 会丢掉眩光层 .js-tilt-glare
+  - .tilt、.frame 必须保持 transform-style: preserve-3d；它们和 .L 层上不能加
+    overflow:hidden、opacity、filter、mix-blend-mode、isolation，否则 3D 会被压平成一张图
+  - 背景 .photo 和前景 .fg img 的位置、宽度必须一致（--ix --iy --iw），否则前后两层对不齐
+  - .L 的 scale 用来抵消 translateZ 的透视放大，透视距离 PERSP 改了要和 CSS 的 240 一起改
+  - 换角色只替换 .frame，事件绑在 .card 上
   - 尺寸一律用 cqw，--foil-max 超过 0.42 画面会发白
-  - 新插画用 960×1280 竖图，下三分之一留给名字和数据栏
 -->
 <html lang="zh-CN">
 <head>
@@ -31,7 +46,6 @@
   --frame:#f1ead8; --plate:#0f0f10;
   --num:"Bricolage Grotesque","Inter Tight",system-ui,sans-serif;
   --ui:"Inter Tight",system-ui,-apple-system,"PingFang SC",sans-serif;
-  --spring:cubic-bezier(.34,1.56,.64,1);
   color-scheme:light;
 }
 @media (prefers-color-scheme:dark){
@@ -45,72 +59,109 @@ body{background:radial-gradient(900px 640px at 28% 48%,var(--bg-glow),transparen
 
 header{max-width:1240px;margin:auto;padding:36px 28px 0}
 h1{font:800 clamp(32px,4.4vw,52px)/1 var(--num);letter-spacing:-.035em}
-header p{color:var(--muted);margin-top:12px;font-size:15px;line-height:1.5}
+header p{color:var(--muted);margin-top:12px;font-size:15px;line-height:1.5;max-width:46em}
 
-.stage{max-width:1240px;margin:auto;padding:36px 28px 64px;display:grid;grid-template-columns:auto 1fr;gap:64px;align-items:center}
-.hero-wrap{display:flex;flex-direction:column;align-items:center;gap:22px}
+.stage{max-width:1240px;margin:auto;padding:64px 28px 64px;display:grid;grid-template-columns:auto 1fr;gap:64px;align-items:center}
+.hero-wrap{display:flex;flex-direction:column;align-items:center;gap:26px}
 .roles{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}
-.roles button{border:0;cursor:pointer;border-radius:999px;padding:8px 14px;font:800 12px/1 var(--ui);letter-spacing:.08em;text-transform:uppercase;background:var(--chip);color:var(--muted);transition:background .3s,color .3s}
+.roles button{border:0;cursor:pointer;border-radius:999px;padding:9px 15px;font:800 12px/1 var(--ui);letter-spacing:.08em;text-transform:uppercase;background:var(--chip);color:var(--muted);transition:background .3s,color .3s}
 .roles button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
-.grid{display:grid;grid-template-columns:repeat(2,minmax(0,270px));gap:40px 36px;justify-content:center}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,270px));gap:64px 36px;justify-content:center;padding-top:20px}
 @media (max-width:960px){
-  .stage{grid-template-columns:1fr;gap:48px;padding:28px 16px 48px}
+  .stage{grid-template-columns:1fr;gap:56px;padding:56px 16px 48px}
   header{padding:24px 16px 0}
-  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:22px 14px}
+  .grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:44px 14px}
 }
 
-/* ============ card：所有尺寸用 cqw，卡片多大内部都等比缩放 ============ */
-.card{container-type:inline-size;width:var(--w,100%);aspect-ratio:5/7.3;position:relative;border-radius:7cqw;transform-style:preserve-3d;cursor:grab;--px:50;--py:50;--hov:0}
+/* ============ card：所有尺寸用 cqw，卡片多大内部都等比缩放 ============
+   .card    容器（事件、尺寸）
+   .tilt    透视 + 倾斜（JS 写 --rx --ry --s）
+   .frame   卡框底板，换角色时整块翻面
+   .win     插画窗口（平面，可以裁切和混合模式）
+   .L       立体层：translateZ 往前推，再 scale 抵消透视放大，静止时和窗口严丝合缝 */
+.card{container-type:inline-size;width:var(--w,100%);aspect-ratio:5/7.3;position:relative;cursor:grab;touch-action:pan-y;
+  --px:50;--py:50;--tx:0;--ty:0;--hov:0;--rx:0deg;--ry:0deg;--s:1;
+  --ix:-6cqw;--iy:-11cqw;--iw:112cqw}
 .hero{--w:min(380px,84vw)}
-.frame{position:absolute;inset:0;border-radius:7cqw;background:var(--frame);padding:3.6cqw 3.6cqw 0;display:flex;flex-direction:column;
+.tilt,.frame{position:absolute;inset:0;transform-style:preserve-3d}
+.tilt{transform:perspective(240cqw) rotateX(var(--rx)) rotateY(var(--ry)) scale(var(--s))}
+.frame{border-radius:7cqw;background:var(--frame);
   box-shadow:inset 0 0 0 1px rgba(0,0,0,.08),inset 0 -1.2cqw 0 rgba(0,0,0,.06),0 3cqw 8cqw rgba(0,0,0,.35)}
 .card.gold .frame{background:linear-gradient(125deg,#fff3c4 0%,#e3b54e 24%,#fff8de calc(var(--px)*1%),#c8922f 80%,#f7e7a1 100%)}
 .card.holo .frame{background:linear-gradient(125deg,#f4eefc 0%,#dcd3f2 30%,#ffffff calc(var(--px)*1%),#d6ccef 75%,#efe9fb 100%)}
-.art{position:relative;flex:1;border-radius:4.6cqw;overflow:hidden;background:#111;isolation:isolate}
-.art > *{position:absolute}
+
+/* 窗口：left/top/right 3.6cqw，底部 11.5cqw 留给卡脚 */
+.win{position:absolute;left:3.6cqw;top:3.6cqw;right:3.6cqw;bottom:11.5cqw;border-radius:4.6cqw;overflow:hidden;background:#111;isolation:isolate;transform:translateZ(.05cqw)}
+.win > *{position:absolute}
+.photo{left:calc(var(--ix) - 3.6cqw);top:calc(var(--iy) - 3.6cqw);width:var(--iw);max-width:none;
+  transform:translate(calc(var(--tx) * -1.4cqw),calc(var(--ty) * -1.4cqw)) scale(1.015)}
 .bg{inset:0;background:radial-gradient(120% 90% at 50% 32%,var(--a3) 0%,var(--a1) 34%,var(--a2) 68%,var(--a4) 100%)}
 .rays{inset:-40%;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,.2) 0 5deg,transparent 5deg 13deg);mix-blend-mode:overlay;animation:spin 50s linear infinite}
 .dots{inset:0;background:radial-gradient(circle,rgba(0,0,0,.3) 1.1px,transparent 1.6px) 0 0/2.4cqw 2.4cqw;-webkit-mask:linear-gradient(to bottom,transparent 25%,#000 80%);mask:linear-gradient(to bottom,transparent 25%,#000 80%)}
-.icon{left:50%;top:39%;width:64cqw;translate:-50% -50%;transform:translate(calc((var(--px) - 50) * -.22cqw),calc((var(--py) - 50) * -.18cqw));transition:transform .2s}
-.icon svg{display:block;width:100%;filter:drop-shadow(0 3cqw 2.4cqw rgba(0,0,0,.35));animation:bob 3.4s ease-in-out infinite}
-.photo{inset:-5%;background:center 30%/cover no-repeat;transform:translate(calc((var(--px) - 50) * -.12cqw),calc((var(--py) - 50) * -.1cqw));transition:transform .2s}
-.spark{font-size:var(--s);color:#fff;text-shadow:0 0 2cqw rgba(255,255,255,.9);animation:twinkle 2.6s ease-in-out infinite;animation-delay:var(--d)}
-.foil{inset:0;pointer-events:none;mix-blend-mode:color-dodge;opacity:calc(var(--hov) * var(--foil-max,.15));transition:opacity .45s;
+.foil{inset:0;pointer-events:none;mix-blend-mode:color-dodge;opacity:calc(var(--hov) * var(--foil-max,.15));
   background:
     radial-gradient(circle at calc(var(--px)*1%) calc(var(--py)*1%),rgba(255,255,255,.32),transparent 38%),
     repeating-linear-gradient(115deg,#ff2e88 0%,#ffcf3a 5%,#39ffb0 10%,#3ab8ff 15%,#b03aff 20%,#ff2e88 25%) calc(var(--px)*1%) calc(var(--py)*1%)/280% 280%}
 .foil::after{content:"";position:absolute;inset:0;mix-blend-mode:overlay;opacity:.7;
   background:radial-gradient(circle,#fff .6px,transparent 1.1px) 0 0/1.7cqw 1.7cqw,radial-gradient(circle,#fff .5px,transparent 1px) .9cqw .7cqw/2.5cqw 2.5cqw}
 .card.holo{--foil-max:.42}.card.gold{--foil-max:.3}
-.shade{inset:0;background:linear-gradient(to bottom,transparent 46%,rgba(0,0,0,.6) 100%)}
-.rar{top:2.6cqw;right:2.6cqw;font:800 2.8cqw/1 var(--ui);letter-spacing:.14em;padding:1.3cqw 2.2cqw;border-radius:99px;background:rgba(0,0,0,.5);color:#fff;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
-.who{left:0;bottom:23.5cqw;display:flex;flex-direction:column;align-items:flex-start}
+.shade{inset:0;background:linear-gradient(to bottom,transparent 46%,rgba(0,0,0,.62) 100%)}
+.glare{position:absolute;inset:0;border-radius:7cqw;pointer-events:none;transform:translateZ(.3cqw);
+  background:radial-gradient(circle at calc(var(--px)*1%) calc(var(--py)*1%),rgba(255,255,255,calc(var(--hov) * .3)),transparent 52%)}
+
+/* 立体层 */
+.L{position:absolute;inset:0;pointer-events:none;transform:translateZ(calc(var(--z) * 1cqw)) scale(calc(1 - var(--z) / 240))}
+
+/* 前景主体：盒子往上多出 12cqw，用来伸出卡框；左右下按窗口裁，顶部最多伸出卡片 11cqw */
+.fg{top:-12cqw;transform-origin:50% 85cqw;
+  clip-path:inset(1cqw 3.6cqw 11.5cqw 3.6cqw round 0 0 4.6cqw 4.6cqw);
+  -webkit-mask:linear-gradient(to bottom,transparent 1cqw,#000 5cqw,#000 118cqw,transparent 134cqw);
+  mask:linear-gradient(to bottom,transparent 1cqw,#000 5cqw,#000 118cqw,transparent 134cqw)}
+.fg img{position:absolute;left:var(--ix);top:calc(var(--iy) + 12cqw);width:var(--iw);max-width:none;filter:drop-shadow(0 1.6cqw 1.8cqw rgba(0,0,0,.45))}
+.icon{position:absolute;left:50%;top:41%;width:64cqw;translate:-50% -50%}
+.icon svg{display:block;width:100%;filter:drop-shadow(0 3cqw 2.4cqw rgba(0,0,0,.35));animation:bob 3.4s ease-in-out infinite}
+
+/* 名字条、数据栏：按窗口坐标排 */
+.hudwin{position:absolute;left:3.6cqw;top:3.6cqw;right:3.6cqw;bottom:11.5cqw}
+.hudwin > *{position:absolute}
+.rar{top:2.6cqw;right:2.6cqw;font:800 2.8cqw/1 var(--ui);letter-spacing:.14em;padding:1.3cqw 2.2cqw;border-radius:99px;background:rgba(0,0,0,.55);color:#fff}
+.who{left:0;bottom:23.5cqw;display:flex;flex-direction:column;align-items:flex-start;filter:drop-shadow(0 1.4cqw 1.6cqw rgba(0,0,0,.35))}
 .role{background:var(--plate);color:#fff;font:800 4cqw/1 var(--ui);letter-spacing:.05em;text-transform:uppercase;padding:1.7cqw 2.8cqw 1.3cqw}
 .name{background:var(--plate);color:#fff;font:italic 800 10.4cqw/1 var(--ui);letter-spacing:-.03em;text-transform:uppercase;white-space:nowrap;
   padding:1.2cqw 7cqw 1.9cqw 2.8cqw;clip-path:polygon(0 0,100% 0,calc(100% - 4.5cqw) 100%,0 100%)}
-.stats{left:2.4cqw;right:2.4cqw;bottom:2.4cqw;background:var(--plate);border-radius:3.6cqw;display:grid;grid-template-columns:repeat(3,1fr);padding:2.8cqw 0 2.4cqw}
+.stats{left:2.4cqw;right:2.4cqw;bottom:2.4cqw;background:var(--plate);border-radius:3.6cqw;display:grid;grid-template-columns:repeat(3,1fr);padding:2.8cqw 0 2.4cqw;
+  box-shadow:0 1.6cqw 2.4cqw rgba(0,0,0,.35)}
 .stats div{text-align:center}
 .stats div+div{border-left:1px solid #2c2c31}
 .stats b{display:flex;align-items:center;justify-content:center;gap:1cqw;font:800 6.4cqw/1 var(--num);color:#fff;letter-spacing:-.02em}
 .stats b i{font-style:normal;font-size:4.6cqw}
 .stats small{display:block;margin-top:1.3cqw;font:800 2.7cqw/1 var(--ui);letter-spacing:.16em;color:#a9a6b0}
-.foot{height:11.5cqw;display:flex;align-items:center;justify-content:center;gap:1.6cqw;font:800 4cqw/1 var(--ui);letter-spacing:-.01em;color:#2a2620}
+.foot{position:absolute;left:0;right:0;bottom:0;height:11.5cqw;display:flex;align-items:center;justify-content:center;gap:1.6cqw;font:800 4cqw/1 var(--ui);letter-spacing:-.01em;color:#2a2620;transform:translateZ(.05cqw)}
 .foot svg{width:4.4cqw;height:4.4cqw}
-.badge{position:absolute;z-index:3;top:-2cqw;left:-2cqw;width:16cqw;height:16cqw;border-radius:50%;background:var(--frame);padding:1.4cqw;box-shadow:0 .6cqw 1.6cqw rgba(0,0,0,.18)}
+.badge{position:absolute;top:-2cqw;left:-2cqw;width:16cqw;height:16cqw;border-radius:50%;background:var(--frame);padding:1.4cqw;box-shadow:0 1cqw 2.4cqw rgba(0,0,0,.3)}
 .card.gold .badge{background:#f3d98a}.card.holo .badge{background:#ece5fa}
 .badge span{width:100%;height:100%;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,var(--a3),var(--a1) 55%,var(--a2));font:800 5.2cqw/1 var(--num);color:var(--plate);letter-spacing:-.04em}
-.js-tilt-glare{border-radius:7cqw}
+
+/* 飘在最前面的粒子 */
+.pt{position:absolute;left:var(--x);top:var(--y);width:var(--sz);rotate:var(--r);animation:drift var(--t) ease-in-out var(--d) infinite}
+.coin{aspect-ratio:1;border-radius:50%;display:grid;place-items:center;
+  background:radial-gradient(circle at 34% 28%,#fffbe6 0 7%,#ffe27a 16%,#f5b81c 52%,#b86e05 100%);
+  box-shadow:inset 0 0 0 .5cqw #ffe9a3,inset 0 0 0 1.05cqw #d18a0c,0 1.4cqw 2cqw rgba(0,0,0,.35)}
+.coin::after{content:"";width:34%;aspect-ratio:1;rotate:45deg;border-radius:.4cqw;background:#ffe27a;box-shadow:inset -.3cqw -.3cqw 0 #c98207}
+.paper{aspect-ratio:1/2.2;border-radius:.4cqw;background:var(--c);box-shadow:0 1.2cqw 1.6cqw rgba(0,0,0,.3)}
+.star{aspect-ratio:1;font-size:var(--sz);line-height:1;color:#fff;text-shadow:0 0 1.6cqw rgba(255,255,255,.95),0 0 3cqw var(--a1);animation-name:twinkle}
 
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes bob{50%{transform:translateY(-3cqw) rotate(2deg)}}
-@keyframes twinkle{0%,100%{opacity:.15;transform:scale(.6)}50%{opacity:1;transform:scale(1)}}
+@keyframes drift{50%{translate:0 -2.4cqw;rotate:calc(var(--r) + 24deg)}}
+@keyframes twinkle{0%,100%{opacity:.25;scale:.6}50%{opacity:1;scale:1}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 <header>
   <h1>商家收藏卡</h1>
-  <p>把鼠标移到卡片上，或拖动卡片，看 3D 倾斜和全息反光。左边的大卡每 3.2 秒切换一次角色，也可以点下方的按钮切换。</p>
+  <p>把鼠标移到卡片上，或拖动卡片：背景、人物、名字条和飘在最前面的金币分在不同深度，倾斜时互相错开，人物还会探出卡框。左边的大卡每 3.2 秒换一个角色，也可以点下方的按钮切换。</p>
 </header>
 
 <main class="stage">
@@ -121,9 +172,8 @@ header p{color:var(--muted);margin-top:12px;font-size:15px;line-height:1.5}
   <section class="grid" id="grid"></section>
 </main>
 
-<script src="https://cdn.jsdelivr.net/npm/vanilla-tilt@1.8.1/dist/vanilla-tilt.min.js" defer></script>
-<script defer>
-/* ---------- 主视觉图标：自绘 SVG，外圈白描边 + 内圈黑描边，像贴纸 ---------- */
+<script>
+/* ---------- 主视觉图标（没有插画时用）：自绘 SVG，外圈白描边 + 内圈黑描边，像贴纸 ---------- */
 const ICONS = {
   trophy: `<path d="M34 20h52v20c0 19-12 32-26 32S34 59 34 40z" fill="#ffd23f"/><path d="M34 27H20c0 15 7 24 17 26M86 27h14c0 15-7 24-17 26" fill="none"/><path d="M52 71h16v13H52z" fill="#ffb21f"/><path d="M36 84h48v14H36z" fill="#2a2a2e"/><path d="M47 30l3 7 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z" fill="#fff" stroke-width="2.5"/>`,
   rocket: `<path d="M60 10c17 13 25 33 23 58H37c-2-25 6-45 23-58z" fill="#f3f2ef"/><circle cx="60" cy="42" r="10" fill="#7df9ff"/><path d="M37 56L22 80l17-4zM83 56l15 24-17-4z" fill="#ff5fa2"/><path d="M47 70h26l-4 17-9 13-9-13z" fill="#ff7a1a"/><path d="M53 72h14l-2 10-5 8-5-8z" fill="#ffd23f" stroke-width="2.5"/>`,
@@ -144,68 +194,120 @@ const PAL = {
   lime:   ["#b6f23a","#1f8a4c","#f2ffd0","#06200f"],
 };
 
-/* ---------- 卡片数据：换成真数据即可 ---------- */
+/* ---------- 卡片数据：换成真数据即可。bg 背景层，fg 抠好的前景层（可省略） ---------- */
+const art = n => ({ bg: `art/${n}-bg.webp`, fg: `art/${n}-fg.webp` });
 const HERO = { initials:"AH", name:"Aurora Home", roles:[
-  { role:"Champion", rar:"GOLD",  cls:"gold", pal:"gold",   icon:"trophy", art:"art/hero-champion.jpg", stats:[["★","$2.41M","GMV"],["","6.8%","CVR"],["🔥","21","DAYS"]] },
-  { role:"Rocket",   rar:"HOLO",  cls:"holo", pal:"violet", icon:"rocket", art:"art/hero-rocket.jpg", stats:[["↑","312%","GROWTH"],["","18.9K","ORDERS"],["🔥","34","DAYS"]] },
-  { role:"Sniper",   rar:"RARE",  cls:"",     pal:"teal",   icon:"target", art:"art/hero-sniper.jpg", stats:[["◎","7.4x","ROAS"],["","3.2%","CTR"],["🔥","12","DAYS"]] },
+  { role:"Champion", rar:"GOLD",  cls:"gold", pal:"gold",   icon:"trophy", ...art("hero-champion"), stats:[["★","$2.41M","GMV"],["","6.8%","CVR"],["🔥","21","DAYS"]] },
+  { role:"Rocket",   rar:"HOLO",  cls:"holo", pal:"violet", icon:"rocket", ...art("hero-rocket"),   stats:[["↑","312%","GROWTH"],["","18.9K","ORDERS"],["🔥","34","DAYS"]] },
+  { role:"Sniper",   rar:"RARE",  cls:"",     pal:"teal",   icon:"target", ...art("hero-sniper"),   stats:[["◎","7.4x","ROAS"],["","3.2%","CTR"],["🔥","12","DAYS"]] },
 ]};
 const GRID = [
-  { initials:"NC", name:"North & Co",  role:"Marathon", rar:"HOLO", cls:"holo", pal:"ember",  icon:"flame",  art:"art/north-marathon.jpg", stats:[["","1,204","NEW SKU"],["","4.1%","CVR"],["🔥","90","DAYS"]] },
-  { initials:"LB", name:"Luma Beauty", role:"Rocket",   rar:"RARE", cls:"",     pal:"violet", icon:"rocket", art:"art/luma-rocket.jpg", stats:[["↑","268%","GROWTH"],["","9.7K","ORDERS"],["🔥","18","DAYS"]] },
-  { initials:"KO", name:"Kite Outdoor",role:"Sniper",   rar:"COMMON",cls:"",    pal:"teal",   icon:"target", art:"art/kite-sniper.jpg", stats:[["◎","5.9x","ROAS"],["","2.7%","CTR"],["🔥","9","DAYS"]] },
-  { initials:"MP", name:"Mochi Pets",  role:"Flash",    rar:"GOLD", cls:"gold", pal:"lime",   icon:"bolt",   art:"art/mochi-flash.jpg", stats:[["⚡","3m 12s","SELL-OUT"],["","1,980","UNITS"],["🔥","5","DROPS"]] },
+  { initials:"NC", name:"North & Co",  role:"Marathon", rar:"HOLO", cls:"holo", pal:"ember",  icon:"flame",  ...art("north-marathon"), stats:[["","1,204","NEW SKU"],["","4.1%","CVR"],["🔥","90","DAYS"]] },
+  { initials:"LB", name:"Luma Beauty", role:"Rocket",   rar:"RARE", cls:"",     pal:"violet", icon:"rocket", ...art("luma-rocket"),    stats:[["↑","268%","GROWTH"],["","9.7K","ORDERS"],["🔥","18","DAYS"]] },
+  { initials:"KO", name:"Kite Outdoor",role:"Sniper",   rar:"COMMON",cls:"",    pal:"teal",   icon:"target", ...art("kite-sniper"),    stats:[["◎","5.9x","ROAS"],["","2.7%","CTR"],["🔥","9","DAYS"]] },
+  { initials:"MP", name:"Mochi Pets",  role:"Flash",    rar:"GOLD", cls:"gold", pal:"lime",   icon:"bolt",   ...art("mochi-flash"),    stats:[["⚡","3m 12s","SELL-OUT"],["","1,980","UNITS"],["🔥","5","DROPS"]] },
 ];
 
-const sparks = seed => {
+/* ---------- 各层深度（cqw，越大越靠前）和倾斜手感 ---------- */
+const LAYER = { fg: 7, hud: 9.5, badge: 11, parts: 13 };
+const TILT = { max: 15, follow: 10, hoverScale: 1.04, swayX: 4, swayY: 9 };
+const PERSP = 240;   // 和 CSS 里 perspective(240cqw)、.L 的 / 240 一致
+
+/* ---------- 粒子：金币、彩纸、星光，只放在卡片两侧，不挡脸 ---------- */
+function particles(seed, d){
   let s = seed, out = "";
   const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
-  for (let i = 0; i < 9; i++)
-    out += `<span class="spark" style="left:${8 + rnd()*84}%;top:${6 + rnd()*52}%;--s:${3 + rnd()*4}cqw;--d:${(rnd()*2.6).toFixed(2)}s">✦</span>`;
+  const [a1, , a3] = PAL[d.pal];
+  for (let i = 0; i < 7; i++){
+    const right = i % 2 === 1;
+    const x = right ? 82 + rnd() * 16 : -6 + rnd() * 16, y = 10 + rnd() * 58;
+    const kind = ["coin","paper","star"][i % 3];
+    const sz = kind === "coin" ? 6 + rnd() * 4 : kind === "paper" ? 2.6 + rnd() * 1.6 : 4 + rnd() * 3.5;
+    const st = `--x:${x.toFixed(1)}%;--y:${y.toFixed(1)}%;--sz:${sz.toFixed(1)}cqw;--r:${Math.round(rnd() * 360)}deg;--t:${(3.2 + rnd() * 2.4).toFixed(2)}s;--d:${(-rnd() * 4).toFixed(2)}s;--c:${[a1, a3, "#fff"][i % 3]}`;
+    out += kind === "star" ? `<span class="pt star" style="${st}">✦</span>` : `<i class="pt ${kind}" style="${st}"></i>`;
+  }
   return out;
-};
+}
+
+const sparkBg = `<div class="bg"></div><div class="rays"></div><div class="dots"></div>`;
 const brand = `<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="2" width="20" height="20" rx="6" fill="#2a2620"/><path d="M7.5 12.5l3 3 6-6.5" stroke="#f1ead8" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const layer = (z, cls, inner) => `<div class="L ${cls}" style="--z:${z}">${inner}</div>`;
 
 function paint(card, d, seed){
   const [a1,a2,a3,a4] = PAL[d.pal];
   card.className = `card ${d.cls} ${card.classList.contains("hero") ? "hero" : ""}`.trim();
   Object.entries({ "--a1":a1, "--a2":a2, "--a3":a3, "--a4":a4 }).forEach(([k,v]) => card.style.setProperty(k, v));
-  // 只替换 .frame，保留 vanilla-tilt 插进卡片里的眩光层
+  if (d.iy) card.style.setProperty("--iy", d.iy); else card.style.removeProperty("--iy");   // 单张卡调插画上下位置，如 "-8cqw"
+  let tilt = card.querySelector(".tilt");
+  if (!tilt){ tilt = document.createElement("div"); tilt.className = "tilt"; card.appendChild(tilt); }
+  const fore = d.fg ? `<img src="${d.fg}" alt="" draggable="false">`
+             : d.bg ? "" : `<div class="hudwin"><div class="icon">${iconSVG(d.icon)}</div></div>`;
   const html = `<div class="frame">
-    <div class="art">
-      ${d.art ? `<div class="photo" style="background-image:url('${d.art}')"></div>`
-              : `<div class="bg"></div><div class="rays"></div><div class="dots"></div>${sparks(seed)}<div class="icon">${iconSVG(d.icon)}</div>`}
+    <div class="win">
+      ${d.bg ? `<img class="photo" src="${d.bg}" alt="" draggable="false">` : sparkBg}
       <div class="foil"></div><div class="shade"></div>
+    </div>
+    <div class="glare"></div>
+    <div class="foot">${brand}Code &amp; Play · 2026</div>
+    ${fore ? layer(LAYER.fg, d.fg ? "fg" : "", fore) : ""}
+    ${layer(LAYER.hud, "", `<div class="hudwin">
       <span class="rar">${d.rar}</span>
       <div class="who"><span class="role">${d.role}</span><span class="name">${d.name}</span></div>
       <div class="stats">${d.stats.map(([i,v,l]) => `<div><b>${i ? `<i>${i}</i>` : ""}${v}</b><small>${l}</small></div>`).join("")}</div>
-    </div>
-    <div class="foot">${brand}Code &amp; Play · 2026</div>
-    <div class="badge"><span>${d.initials}</span></div>
+    </div>`)}
+    ${layer(LAYER.badge, "", `<div class="badge"><span>${d.initials}</span></div>`)}
+    ${layer(LAYER.parts, "", particles(seed, d))}
   </div>`;
-  const old = card.querySelector(".frame");
-  if (old) old.outerHTML = html; else card.insertAdjacentHTML("afterbegin", html);
+  const old = tilt.querySelector(".frame");
+  if (old) old.outerHTML = html; else tilt.innerHTML = html;
 }
 
 /* ---------- 渲染 ---------- */
 const hero = document.getElementById("hero"), roles = document.getElementById("roles"), grid = document.getElementById("grid");
 let cur = 0;
-HERO.roles.forEach(r => { if (r.art) new Image().src = r.art; });
+HERO.roles.forEach(r => [r.bg, r.fg].forEach(u => { if (u) new Image().src = u; }));
 const heroData = i => ({ ...HERO.roles[i], name: HERO.name, initials: HERO.initials });
 paint(hero, heroData(0), 7);
 roles.innerHTML = HERO.roles.map((r,i) => `<button type="button" aria-pressed="${i===0}">${r.role}</button>`).join("");
 GRID.forEach((d,i) => { const el = document.createElement("article"); el.className = "card"; grid.appendChild(el); paint(el, d, 31 + i*17); });
 
-/* ---------- 倾斜 + 全息：vanilla-tilt（MIT）负责倾斜和眩光，tiltChange 事件把指针位置喂给 CSS 变量 ---------- */
+/* ---------- 倾斜：指针位置 → 目标角度，每帧按指数平滑追上去；大卡没人碰时自己慢慢摆 ---------- */
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-function bindTilt(card){
-  card.addEventListener("mouseenter", () => card.style.setProperty("--hov", 1));
-  card.addEventListener("mouseleave", () => { card.style.setProperty("--hov", 0); card.style.setProperty("--px", 50); card.style.setProperty("--py", 50); });
-  card.addEventListener("tiltChange", e => { card.style.setProperty("--px", e.detail.percentageX.toFixed(1)); card.style.setProperty("--py", e.detail.percentageY.toFixed(1)); });
-  if (!still && window.VanillaTilt) VanillaTilt.init(card, { max: 16, speed: 700, perspective: 900, scale: 1.04, glare: true, "max-glare": .32, gyroscope: false });
+const cards = [...document.querySelectorAll(".card")].map(el => ({ el, sway: el === hero,
+  on: false, x: .5, y: .5, cx: .5, cy: .5, hov: 0, rx: 0, ry: 0 }));
+function aim(c, e){
+  const r = c.el.getBoundingClientRect();
+  c.x = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  c.y = Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
 }
-// 内联脚本会忽略 defer，比 vanilla-tilt 先跑；等 DOMContentLoaded（defer 脚本都执行完）再初始化
-addEventListener("DOMContentLoaded", () => document.querySelectorAll(".card").forEach(bindTilt));
+cards.forEach(c => {
+  const el = c.el;
+  el.addEventListener("pointerenter", e => { if (e.pointerType === "mouse"){ c.on = true; aim(c, e); } });
+  el.addEventListener("pointerdown", e => { c.on = true; aim(c, e); el.style.cursor = "grabbing"; });
+  el.addEventListener("pointermove", e => { if (c.on) aim(c, e); });
+  const off = e => { if (e.type !== "pointerup" || e.pointerType !== "mouse") c.on = false; el.style.cursor = ""; };
+  ["pointerleave", "pointerup", "pointercancel"].forEach(t => el.addEventListener(t, off));
+});
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  const k = 1 - Math.exp(-dt * TILT.follow), t = now / 1000;
+  for (const c of cards){
+    let tx = .5, ty = .5, th = 0;
+    if (c.on){ tx = c.x; ty = c.y; th = 1; }
+    else if (c.sway && !still){ tx = .5 + Math.sin(t * .55) * TILT.swayY / TILT.max / 2; ty = .5 - Math.sin(t * .8 + 1) * TILT.swayX / TILT.max / 2; th = .45; }
+    c.cx += (tx - c.cx) * k; c.cy += (ty - c.cy) * k; c.hov += (th - c.hov) * k;
+    const s = c.el.style;
+    s.setProperty("--ry", ((c.cx - .5) * 2 * TILT.max).toFixed(2) + "deg");
+    s.setProperty("--rx", (-(c.cy - .5) * 2 * TILT.max).toFixed(2) + "deg");
+    s.setProperty("--s", (1 + (TILT.hoverScale - 1) * (c.on ? c.hov : 0)).toFixed(4));
+    s.setProperty("--px", (c.cx * 100).toFixed(1)); s.setProperty("--py", (c.cy * 100).toFixed(1));
+    s.setProperty("--tx", ((c.cx - .5) * 2).toFixed(3)); s.setProperty("--ty", ((c.cy - .5) * 2).toFixed(3));
+    s.setProperty("--hov", c.hov.toFixed(3));
+  }
+  requestAnimationFrame(frame);
+}
+if (!still) requestAnimationFrame(frame);
 
 /* ---------- 大卡换角色：翻到 90° 时换内容，再弹回来 ---------- */
 let busy = false;
@@ -214,16 +316,16 @@ async function show(i){
   busy = true; cur = i;
   [...roles.children].forEach((b,j) => b.setAttribute("aria-pressed", j === i));
   if (still) { paint(hero, heroData(i), 7 + i); busy = false; return; }
-  const out = hero.querySelector(".frame").animate([{ transform:"rotateY(0)" }, { transform:"rotateY(90deg)" }], { duration: 260, easing: "cubic-bezier(.55,0,.75,.2)", fill: "forwards" });
-  await out.finished;
+  await hero.querySelector(".frame").animate([{ transform:"rotateY(0)" }, { transform:"rotateY(90deg)" }], { duration: 260, easing: "cubic-bezier(.55,0,.75,.2)", fill: "forwards" }).finished;
   paint(hero, heroData(i), 7 + i);
   await hero.querySelector(".frame").animate([{ transform:"rotateY(-90deg)" }, { transform:"rotateY(0)" }], { duration: 620, easing: "cubic-bezier(.34,1.56,.64,1)" }).finished;
   busy = false;
 }
 roles.addEventListener("click", e => { const b = e.target.closest("button"); if (b) { show([...roles.children].indexOf(b)); restart(); } });
 let timer;
-const restart = () => { clearInterval(timer); if (!still) timer = setInterval(() => { if (hero.style.getPropertyValue("--hov") !== "1") show((cur + 1) % HERO.roles.length); }, 3200); };
+const restart = () => { clearInterval(timer); if (!still) timer = setInterval(() => { if (!cards[0].on) show((cur + 1) % HERO.roles.length); }, 3200); };
 restart();
+window.__cards = { cards, show, LAYER };
 </script>
 </body>
 </html>
