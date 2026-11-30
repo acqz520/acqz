@@ -7,7 +7,6 @@ export default {
     tags: "Tags",
     about: "About",
     projects: "Projects",
-    resume: "Resume",
     guestbook: "Guestbook",
     playground: "Playground",
     archives: "Archives",

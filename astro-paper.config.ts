@@ -4,7 +4,7 @@ export default defineAstroPaperConfig({
   site: {
     url: "https://acqz.pages.dev/",
     title: "acqz",
-    description: "Robbie's personal site: notes, projects and resume.",
+    description: "Robbie's personal site: notes, projects and a playground of browser toys.",
     author: "Robbie",
     ogImage: "default-og.jpg",
     lang: "en",

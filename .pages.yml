@@ -94,21 +94,3 @@ content:
         options:
           format: markdown
           media: images
-
-  - name: resume
-    label: Resume page
-    type: file
-    path: src/content/pages/resume.md
-    format: yaml-frontmatter
-    fields:
-      - name: title
-        type: string
-        required: true
-      - name: description
-        type: string
-      - name: body
-        label: Content
-        type: rich-text
-        options:
-          format: markdown
-          media: images
