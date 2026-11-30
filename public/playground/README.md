@@ -14,8 +14,8 @@ python3 -m http.server 8797 --bind 127.0.0.1   # 在本目录运行
 
 ## 添加作品
 
-1. 新建 `works/<slug>/`，放 `index.html`、`AI-GUIDE.md` 和离线运行需要的资源（插画放子目录，用相对路径）。不要放凭据；页面里用到 `localStorage` 要包 try/catch（试玩 iframe 是 `sandbox="allow-scripts"`，读写会抛错）。不要有指向 `../` 的返回链接。
-2. 同目录写 `work.json`：`no`（编号，不重复）、`slug`（和目录名一致）、`title`、`titleEn`、`summary`、`tags`（≤3 个）、`offline`（不依赖 CDN 脚本才填 true）、`prompts`（正好 3 条 `{label, text}`，和 `AI-GUIDE.md` 里的三条一致）。照现有作品抄格式。
+1. 新建 `works/<slug>/`，放 `index.html` 和离线运行需要的资源（插画放子目录，用相对路径）。`index.html` 紧跟 `<!doctype html>` 写一段「改造说明」注释，照现有作品的格式：依赖和联网要求、改哪里（文件里真实存在的名字）、别改坏的几条。访客通常只把这个文件交给 AI，所以要点都写在这里。不要放凭据；页面里用到 `localStorage` 要包 try/catch（试玩 iframe 是 `sandbox="allow-scripts"`，读写会抛错）。不要有指向 `../` 的返回链接。
+2. 同目录写 `work.json`：`no`（编号，不重复）、`slug`（和目录名一致）、`title`、`titleEn`、`summary`、`tags`（≤3 个）、`offline`（不依赖 CDN 脚本才填 true）、`prompts`（正好 3 条 `{label, text}`，展厅魔改区直接展示）。照现有作品抄格式。
 3. 运行 `python3 scripts/build.py --covers`：给新作品拍封面（需要本机 Chrome 和 `cwebp`；最好让 node 能找到 Playwright，比如 `NODE_PATH=<装了 playwright 的 node_modules>`，这样会按真实时间等开场动画播完再截，开场动画长的在 `work.json` 里加 `coverWait` 毫秒数；找不到 Playwright 会退回 Chrome 命令行截图，WebGL 页面常截在动画半途），重写首页作品架和魔改区（`<!-- WORKS -->`、`<!-- REMIX -->` 标记之间，别手改），重新打所有 zip。只改了说明或代码时跑 `python3 scripts/build.py`；想重拍封面加 `--force`。
 4. 在个人站根目录跑 `npm run build && npx astro preview`，打开 <http://127.0.0.1:4321/playground/> 试一遍；再下载 ZIP、解压、离线打开 `index.html`。注意 Claude 桌面版内置浏览器会拦截沙盒 iframe（`ERR_BLOCKED_BY_CLIENT`），试玩弹窗要在真实 Chrome 里验。
 5. 页面里不要出现公司或第三方品牌（Shoplazza、Shopify、BFCM 等）。

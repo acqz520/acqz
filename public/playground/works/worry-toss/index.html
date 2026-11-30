@@ -1,4 +1,24 @@
 <!doctype html>
+<!--
+  改造说明：烦恼纸团 · Worry Toss
+  three.js 和 cannon-es 通过 importmap 从 jsDelivr 加载，需要联网。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。纹理是 canvas 现画的，音效是 Web Audio 合成的。
+
+  改哪里（在文件里搜这些名字）：
+  - 提示语：HINTS；纸上印的字：PAPER_HEAD、PAPER_FOOT
+  - 投中反馈：celebrate、burstConfetti（CONF_N）、kickBin、.float；计数存在 localStorage 的 worry-toss-count
+  - 揉皱：CRUMPLE_RATE、AUTO_CRUMPLE_RATE；形状在 precompute、deform；纸团半径 BALL_R
+  - 甩出：THROW_GAIN、THROW_ANGLE、GRAVITY，瞄准辅助在 releaseCarry，「帮我扔」在 autoToss
+  - 纸篓：BIN、BIN_H、BIN_RT、BIN_RB、binBody、MAX_IN_BIN
+  - 书桌和光：woodTexture、MUG、HemisphereLight、lamp；镜头 fitCamera、FIT、CAM_DIR、LOOK
+  - 音效：Sfx
+
+  别改坏：
+  - 揉纸只在 precompute 算一次，deform 只做插值，别改成每帧算噪声
+  - 改 PAPER_W、PAPER_H 要同步改 FIT 里纸的四角
+  - 投中靠主循环判断是否在 binInnerR 以内并低于篓口，不靠碰撞事件
+  - 展厅里是没有 allow-forms 的沙盒 iframe，按钮直接绑 click，别改成 form submit
+  - paperMaterial 里的 onBeforeCompile 让纸背面不显示字，别删
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

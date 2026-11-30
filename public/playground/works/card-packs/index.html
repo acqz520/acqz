@@ -1,4 +1,21 @@
 <!doctype html>
+<!--
+  改造说明：开卡包 · Card Packs
+  插画在 art/，要和本文件放在一起。倾斜眩光用 jsDelivr 上的 vanilla-tilt，断网时撕包翻牌照常，只是没有 3D 倾斜。
+
+  改哪里（在文件里搜这些名字）：
+  - 卡池：POOL；配色键名 PAL；每包取 5 张在 buildSlots
+  - 稀有度概率、蓄力、横幅：RAR（w 是百分比，big 走全屏特写）；抽取在 roll，保底是 roll("rare")
+  - 卡包外观：skin 模板，CSS 的 .pack、.pack-top、.pack-body
+  - 撕包手感：pointermove 里的 drag.w * .85，pointerup 里的 p > .55；动画在 tear
+  - 发牌排版：layout；翻牌：flip、doFlip、bigReveal
+  - 音效：SND（Web Audio 合成），静音存在 localStorage 的 pack-sound
+
+  别改坏：
+  - .pack.torn 要保留 pointer-events:none，否则透明的包身会挡住「再开一包」
+  - 翻牌都走 chain 串行；ctaLock 防止双击直接撕开新包
+  - container-type 设在外层 .slot 上，别设在用 cqw 的元素自己身上
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

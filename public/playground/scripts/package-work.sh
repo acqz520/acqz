@@ -13,7 +13,7 @@ if [[ ! -d "$work" || -L "$work" ]]; then
   printf '找不到作品目录：works/%s\n' "$slug" >&2
   exit 1
 fi
-for entry in index.html AI-GUIDE.md; do
+for entry in index.html; do
   if [[ ! -f "$work/$entry" || -L "$work/$entry" ]]; then
     printf '作品缺少普通文件：works/%s/%s\n' "$slug" "$entry" >&2
     exit 1

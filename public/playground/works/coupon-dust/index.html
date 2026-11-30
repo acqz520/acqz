@@ -1,4 +1,19 @@
 <!doctype html>
+<!--
+  改造说明：优惠券化尘 · Coupon Dust
+  单文件，不依赖脚本库，断网也能跑。
+
+  改哪里（在文件里搜这些名字）：
+  - 优惠券：COUPONS（off 是算优惠金额的函数）
+  - 价格：SUBTOTAL、SHIP；HTML 里三个 .item 的价格、商品小计、#ship、#tnum，以及 finishApply、undo 里写死的 ¥12.00 要一起改
+  - 粉尘：dust 里的 step（采样间隔）、r、dur、delay、cx/cy、jx/jy；飞行中的颜色在 draw 的 hue
+  - 金额滚动：setTotal（750 毫秒）
+  - 流程：apply、finishApply、undo、busy、applied
+
+  别改坏：
+  - 全屏画布 #dust 要保持 pointer-events:none
+  - busy 锁住动画期间的点击，换券时 apply 先 await undo(true)，别绕过
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

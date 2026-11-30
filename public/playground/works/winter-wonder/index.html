@@ -1,4 +1,17 @@
 <!doctype html>
+<!--
+  改造说明：把冬夜点亮 · Winter Wonder
+  单文件，不依赖脚本库，断网也能跑（Google Fonts 断网回退系统字体）。
+
+  改哪里（在文件里搜这些名字）：
+  - 标题、祝福语：<title>、.headline、.desc
+  - 三套配色：themes；按钮名字和色点在带 data-palette 的 HTML 里
+  - 树形、灯带、雪：radius、needles、boughs、ribbons（5.18 是灯带圈数）、snow、bokeh
+  - 树顶星和点亮特效：topper、ignite、fireworks
+  - 铃声：melody（MIDI 音符）、bell；节拍搜 setInterval(playNote
+
+  别改坏：音乐默认关闭；保留拖动、暂停和 prefers-reduced-motion 的处理。
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

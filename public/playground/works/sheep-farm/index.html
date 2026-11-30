@@ -1,4 +1,20 @@
 <!doctype html>
+<!--
+  改造说明：小羊牧场 · Sheep Farm
+  three.js 通过 importmap 从 jsDelivr 加载，需要联网，断网是空白页。
+
+  改哪里（在文件里搜这些名字）：
+  - 羊的名字和数量：NAMES；初始数量在 for (let i = 0; i < 7; i++)
+  - 羊的外形：makeSheep，材质 wool、dark、pink
+  - 状态行为：update、setState；面板文案 STATE_ZH、#acts、paintPanel
+  - 岛和景物：R、island、tree、clouds；光照 HemisphereLight、sun
+  - 镜头：yaw、pitch、dist
+  - 控制台调试：window.__farm
+
+  别改坏：
+  - pointerup 里移动不到 6 像素才算点击，否则当拖动转视角
+  - 新角色要有 s.y、s.vy，update 里的重力靠它们
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

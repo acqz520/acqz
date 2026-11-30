@@ -1,4 +1,24 @@
 <!doctype html>
+<!--
+  改造说明：字符雕塑 · ASCII Sculpture
+  three.js 通过 importmap 从 jsDelivr 加载，需要联网和 WebGL 2。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
+
+  改哪里（在文件里搜这些名字）：
+  - 物体：OBJECTS，造型函数 makeDonut、makeKnot、makeGift、makeRobot、makeZi；部件深浅 mat(tone, opt)
+  - 字符集：CHARSETS（ramp 第一个必须是空白，edges 是五个方向的轮廓字）、SET_ORDER、DEFAULT_SENTENCE
+  - 配色：PALETTES、PAL_ORDER
+  - 格子粗细：DENSITY、MAX_CELLS；轮廓灵敏度：EDGE_THR、EDGE_COH
+  - 光影：SCENE_FRAG；过渡：switchObject、tweenScatter、flash
+  - 镜头和手感：FILL、fitDist、EDGE_FILL、ZOOM_OUT、SWAY、SWAY_SPEED；开场姿态在各 make 函数末尾的 g.rotation
+  - 定格导出：freeze、exportText、copyText、snapshotCanvas；音效 sfx
+
+  别改坏：
+  - 选字规则只在 CELL_FRAG 里改，导出文本读的就是它的结果，别在 JS 里另写一套
+  - 改格子大小或像素比后要重新调 layout，它会重建字形图集
+  - 颜色管理是关着的（THREE.ColorManagement.enabled = false），打开后所有颜色会变暗
+  - 新流程结束时要把 S.busy 设回 false，否则后面的切换都会被吞掉
+  - 物体开场姿态要一眼认得出，SWAY 别调太大
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

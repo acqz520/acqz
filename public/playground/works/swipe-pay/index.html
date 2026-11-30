@@ -1,4 +1,22 @@
 <!doctype html>
+<!--
+  改造说明：滑动支付 · Swipe Pay
+  单文件，不依赖脚本库，断网也能跑。
+
+  改哪里（在文件里搜这些名字）：
+  - 金额和余额：AMOUNT、BAL；HTML 里的 #amtV、#iAmt、#bal、.to、.note 要同步改
+  - 滑块阈值：thumb 的 pointerup 里 p > .9；提示语在 .hint
+  - 粒子数量：textPixels 的第二个参数（取样步长，越小越多）
+  - 爆炸和吸入：explode 里的 v、rad、spin、life；轨迹在 tick
+  - 颜色和拖尾：hue、tick 里的 hsla(、rgba(0,0,0,.24)
+  - 灵动岛：.island、onAbsorb；余额滚动 countBal
+
+  别改坏：
+  - 粒子数 = 金额文字像素数 ÷ 步长²，步长改成 1 或字号很大时手机会卡
+  - textPixels 按当前字体取像素，换字体后确认粒子形状对得上
+  - #fx 是全屏 pointer-events:none 的画布，别让它或 .flash 挡住滑块
+  - 页面固定深色，粒子用 lighter 叠加，浅色背景会看不清
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

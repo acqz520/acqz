@@ -1,4 +1,22 @@
 <!doctype html>
+<!--
+  改造说明：风中便利贴 · Sticky Wind
+  three.js 通过 importmap 从 jsDelivr 加载，需要联网。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
+
+  改哪里（在文件里搜这些名字）：
+  - 示例便利贴：SAMPLE_NOTES（stick 是粘性，越小越容易被吹走）；窄屏张数在 seedBoard
+  - 纸色：PALETTE；纸上的字和涂鸦：paintNote、wrapText、HAND
+  - 风力：BIG_GUST_PEAK、SWIPE_MAX、GLUE_BASE、GLUE_PER_STICK；风场 windAt、addGust、updateWind
+  - 纸的手感：GRID、ITERS、BEND_K、CURL、LIFT、AERO、CARRY；物理一步在 simNote
+  - 交互：pointerdown、endPointer、createAt、beginEdit、commitEdit
+  - 软木板和镜头：corkCanvas、woodCanvas、layout、notePx；上限 MAX_NOTES；音效 sfx
+
+  别改坏：
+  - PlaneGeometry 的顶点顺序和粒子下标一一对应，pickNote 靠它反推，改网格要保持
+  - windAt 先把划出来的风裁到 SWIPE_MAX，去掉这一步随手一划就全吹光
+  - simNote 飘落时的扰动要随 airT 衰减，否则纸永远停不下来
+  - 写字的 textarea 判断了 isComposing，中文输入法上屏前回车不提交
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">

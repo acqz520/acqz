@@ -44,9 +44,11 @@ def load_works():
             sys.exit(f"{f}: slug 必须和目录名一致，且只用小写字母、数字和连字符")
         if len(w["prompts"]) != 3 or not all(p.get("label") and p.get("text") for p in w["prompts"]):
             sys.exit(f"{f}: prompts 要正好 3 条，每条有 label 和 text")
-        for name in ("index.html", "AI-GUIDE.md"):
-            if not (f.parent / name).is_file():
-                sys.exit(f"{f.parent}: 缺 {name}")
+        page = f.parent / "index.html"
+        if not page.is_file():
+            sys.exit(f"{f.parent}: 缺 index.html")
+        if "<!--\n  改造说明：" not in page.read_text(encoding="utf-8")[:200]:
+            sys.exit(f"{page}: 开头缺「改造说明」注释（<!doctype html> 之后），写法照现有作品")
         works.append(w)
     nos = [w["no"] for w in works]
     if len(set(nos)) != len(nos):

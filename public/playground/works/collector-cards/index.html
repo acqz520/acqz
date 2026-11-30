@@ -1,4 +1,21 @@
 <!doctype html>
+<!--
+  改造说明：商家收藏卡 · Collector Cards
+  插画在 art/，要和本文件放在一起。倾斜眩光用 jsDelivr 上的 vanilla-tilt，断网时卡片照常显示，只是不会倾斜。
+
+  改哪里（在文件里搜这些名字）：
+  - 大卡的店名和三个角色：HERO；自动切换在 show、restart（3200 毫秒）
+  - 右边四张小卡：GRID；卡面模板在 paint
+  - 配色：PAL（每组对应 CSS 的 --a1 到 --a4）
+  - 稀有度效果：cls 填 "gold" / "holo" / 空；强度是 CSS 的 --foil-max
+  - 倾斜手感：bindTilt 里 VanillaTilt.init 的参数
+
+  别改坏：
+  - VanillaTilt.init 要等 DOMContentLoaded 之后再调
+  - 换角色只替换 .frame，整张卡重写 innerHTML 会丢掉眩光层 .js-tilt-glare
+  - 尺寸一律用 cqw，--foil-max 超过 0.42 画面会发白
+  - 新插画用 960×1280 竖图，下三分之一留给名字和数据栏
+-->
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
