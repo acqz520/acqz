@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """根据 works/*/work.json 生成展厅：作品架、魔改提示词数据、源码包，可选重拍封面。
+作品的先后顺序和编号（001、002…）由 order.txt 决定，一行一个 slug；新作品不在里面时自动排到最后。
+想拖着排：python3 scripts/arrange.py
 
     python3 scripts/build.py            # 重写 index.html 里的作品架和提示词，重新打所有 zip
     python3 scripts/build.py --covers   # 另外给缺封面的作品截图（需要本机装了 Chrome 和 cwebp）
@@ -26,34 +28,69 @@ ROOT = Path(__file__).resolve().parent.parent
 WORKS = ROOT / "works"
 ASSETS = ROOT / "assets"
 INDEX = ROOT / "index.html"
+ORDER = ROOT / "order.txt"
+ORDER_HEAD = ("# 展厅作品顺序：一行一个作品目录名（slug），从上到下就是 001、002…\n"
+              "# 可以直接改这个文件再跑 scripts/build.py，或者用 scripts/arrange.py 拖着排。\n")
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 COVER_SIZE = (1200, 800)
-REQUIRED = ("no", "slug", "title", "titleEn", "summary", "tags", "prompts")
+REQUIRED = ("slug", "title", "titleEn", "summary", "tags", "prompts")
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 e = partial(html.escape, quote=True)
 
 
-def load_works():
-    works = []
-    for f in sorted(WORKS.glob("*/work.json")):
+def check_work(f):
+    """读一件作品的 work.json，返回 (作品, None) 或 (None, 哪里不对)。"""
+    try:
         w = json.loads(f.read_text(encoding="utf-8"))
-        missing = [k for k in REQUIRED if k not in w]
-        if missing:
-            sys.exit(f"{f}: 缺字段 {missing}")
-        if w["slug"] != f.parent.name or not SLUG.match(w["slug"]):
-            sys.exit(f"{f}: slug 必须和目录名一致，且只用小写字母、数字和连字符")
-        if len(w["prompts"]) != 3 or not all(p.get("label") and p.get("text") for p in w["prompts"]):
-            sys.exit(f"{f}: prompts 要正好 3 条，每条有 label 和 text")
-        page = f.parent / "index.html"
-        if not page.is_file():
-            sys.exit(f"{f.parent}: 缺 index.html")
-        if "<!--\n  改造说明：" not in page.read_text(encoding="utf-8")[:200]:
-            sys.exit(f"{page}: 开头缺「改造说明」注释（<!doctype html> 之后），写法照现有作品")
-        works.append(w)
-    nos = [w["no"] for w in works]
-    if len(set(nos)) != len(nos):
-        sys.exit(f"作品编号重复：{sorted(nos)}")
-    return sorted(works, key=lambda w: w["no"])
+    except ValueError as err:
+        return None, f"{f}: 不是合法 JSON（{err}）"
+    missing = [k for k in REQUIRED if k not in w]
+    if missing:
+        return None, f"{f}: 缺字段 {missing}"
+    if w["slug"] != f.parent.name or not SLUG.match(w["slug"]):
+        return None, f"{f}: slug 必须和目录名一致，且只用小写字母、数字和连字符"
+    if len(w["prompts"]) != 3 or not all(p.get("label") and p.get("text") for p in w["prompts"]):
+        return None, f"{f}: prompts 要正好 3 条，每条有 label 和 text"
+    page = f.parent / "index.html"
+    if not page.is_file():
+        return None, f"{f.parent}: 缺 index.html"
+    if "<!--\n  改造说明：" not in page.read_text(encoding="utf-8")[:200]:
+        return None, f"{page}: 开头缺「改造说明」注释（<!doctype html> 之后），写法照现有作品"
+    return w, None
+
+
+def read_order():
+    if not ORDER.exists():
+        return []
+    return [x.strip() for x in ORDER.read_text(encoding="utf-8").splitlines() if x.strip() and not x.lstrip().startswith("#")]
+
+
+def write_order(slugs):
+    ORDER.write_text(ORDER_HEAD + "".join(s + "\n" for s in slugs), encoding="utf-8")
+
+
+def apply_order(works):
+    """按 order.txt 排序并编号；不在 order.txt 里的（新作品）排到最后，按目录名。编号 no 只由顺序决定。"""
+    rank = {s: i for i, s in enumerate(read_order())}
+    works = sorted(works, key=lambda w: (rank.get(w["slug"], len(rank)), w["slug"]))
+    for i, w in enumerate(works, 1):
+        w["no"] = i
+    return works
+
+
+def load_works(strict=True):
+    """strict=False 时跳过不完整的作品（比如还在做的），返回 (作品, 跳过的原因)。"""
+    works, skipped = [], []
+    for f in sorted(WORKS.glob("*/work.json")):
+        w, err = check_work(f)
+        if err and strict:
+            sys.exit(err)
+        if err:
+            skipped.append(err)
+        else:
+            works.append(w)
+    works = apply_order(works)
+    return works if strict else (works, skipped)
 
 
 def card(w):
@@ -191,8 +228,9 @@ def main():
     if missing:
         sys.exit(f"这些作品还没有封面：{missing}（跑 --covers）")
     write_index(works)
+    write_order([w["slug"] for w in works])
     package(works)
-    print(f"完成：{len(works)} 件作品")
+    print(f"完成：{len(works)} 件作品，顺序见 order.txt")
 
 
 if __name__ == "__main__":

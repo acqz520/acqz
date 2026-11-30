@@ -1,0 +1,15 @@
+# 展厅作品顺序：一行一个作品目录名（slug），从上到下就是 001、002…
+# 可以直接改这个文件再跑 scripts/build.py，或者用 scripts/arrange.py 拖着排。
+winter-wonder
+collector-cards
+card-packs
+gacha-machine
+coupon-dust
+swipe-pay
+typewriter
+sheep-farm
+worry-toss
+ascii-sculpt
+sticky-wind
+order-globe
+mech-harbour
