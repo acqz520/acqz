@@ -23,7 +23,3 @@
 1. **改成冰蓝跨年贺卡。**「请在这份 `index.html` 里把标题改成 ‘Hello, New Year!’，祝福语改为『愿新的一年，每一步都踩在星光上』。将默认‘琥珀’主题换成冰蓝配银白，同步改 `themes[0]`、按钮名字与色点，保留另外两种主题及原有交互。不要引入外部资源；改完告诉我如何验证默认配色和主题切换。」
 2. **让雪慢一点、灯带密一点。**「请将 `snow` 的粒子数从 136 增加到 180，并将 `bokeh` 里的下落速度减半；将灯带从约 5.18 圈改到 7 圈。只修改相关参数；保留拖动、暂停及系统‘减少动态效果’行为，确保手机窄屏上还能操作。」
 3. **换成慢节奏的八音盒。**「把 `melody` 换成你原创的 12 个 MIDI 音符，速度调慢约三成，保留 `bell` 的合成方式。音乐必须默认为关闭，只在点击‘音乐’后播放，再点能关闭；不加载音频文件、不加依赖。请列出修改位置和试听步骤。」
-
-## 原项目视觉参考
-
-原项目 README 标注了螺旋光带的三份视觉参考：[Procedural Christmas Tree](https://github.com/Veba-n/procedural-christmas-tree)、[Memory Tree](https://github.com/dlwaterloo/Memory_Tree)、[Interactive Xmas Tree](https://github.com/HairuFan/interactive-xmas-tree)。本作品的 Canvas、页面排版和 Web Audio 铃声均为独立实现；离线运行不需要访问这些链接。
