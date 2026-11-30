@@ -1,0 +1,27 @@
+{
+  "no": 3,
+  "slug": "card-packs",
+  "title": "开卡包",
+  "titleEn": "CARD PACKS",
+  "summary": "按住卡包沿虚线往右撕开，5 张卡抽出来发牌；越稀有的卡翻开前蓄力越久，金卡会闪屏、落彩带。",
+  "tags": [
+    "单文件 HTML",
+    "vanilla-tilt",
+    "有音效"
+  ],
+  "offline": false,
+  "prompts": [
+    {
+      "label": "把卡池换成宠物图鉴",
+      "text": "请改造我上传的 index.html：把 POOL 里的 7 条卡牌数据改成宠物角色（name、role、stats 换成体重、年龄、亲人指数之类，ini 换成对应缩写），art 和 pal 保持原样。再把卡包 skin 里的 LUCKY DROP 改成 'PET PACK'，.meta 改成 'SEASON 1 · 5 CARDS'。保留撕包、发牌、蓄力、翻牌的全部流程，不要改 RAR 和 chain。不引入新依赖；改完请告诉我怎么验证撕包后 5 张卡都能翻开。"
+    },
+    {
+      "label": "金卡概率加倍",
+      "text": "请改造我上传的 index.html：把 RAR 里 gold 的 w 从 5 改成 15，common 的 w 从 55 改成 45，让四档加起来仍是 100；把 gold 的 charge 从 1.7 改到 2.4。保留每包最后一张保底稀有以上、越稀有越靠后翻的逻辑（buildSlots 里的 roll 和排序），不要改 chain 串行翻牌。不引入新依赖；改完请说明如何连续开几包验证金卡出现的频率变高了，并确认蓄力期间可以正常点击其他卡。"
+    },
+    {
+      "label": "加全部翻开按钮",
+      "text": "请改造我上传的 index.html：在 `.controls` 里的「再开一包」旁边加一个次要按钮「全部翻开」，只在发牌后（state 为 'dealt'）可点：按顺序对每张没翻开的牌调用 flip(s)，复用 cta 点击里 dealt 分支的串行做法（chain 加 wait），不要让两张特写同时播放。保留 `.pack.torn` 的 pointer-events:none 和 ctaLock 的 0.6 秒防连点。不引入新依赖；改完请用真实鼠标点击验证，不要只用 JS 的 click()。"
+    }
+  ]
+}

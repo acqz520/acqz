@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小羊牧场</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=Inter+Tight:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{--num:"Bricolage Grotesque","Inter Tight",system-ui,sans-serif;--ui:"Inter Tight",system-ui,-apple-system,"PingFang SC",sans-serif;--ink:#173a2a}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden}
+body{font-family:var(--ui);color:var(--ink);-webkit-font-smoothing:antialiased;background:linear-gradient(180deg,#9fdcff 0%,#d9f3ff 55%,#fdf6df 100%)}
+@media (prefers-color-scheme:dark){body{background:linear-gradient(180deg,#0f1a3a 0%,#26335f 55%,#4a3d5e 100%);--ink:#eef2ff}}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+header{position:fixed;left:clamp(16px,4vw,40px);top:24px;pointer-events:none;max-width:520px}
+h1{font:800 clamp(28px,4vw,46px)/1 var(--num);letter-spacing:-.035em}
+header p{margin-top:8px;font:600 14px/1.5 var(--ui);opacity:.75}
+.panel{position:fixed;left:50%;bottom:22px;translate:-50% 0;background:rgba(255,255,255,.86);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+  border-radius:22px;padding:12px 14px;box-shadow:0 18px 50px rgba(20,60,40,.25);display:flex;flex-direction:column;gap:10px;align-items:center;color:#173a2a;
+  transition:transform .4s cubic-bezier(.34,1.56,.64,1),opacity .3s;max-width:calc(100% - 24px)}
+.panel.off{transform:translateY(20px);opacity:.0;pointer-events:none}
+.who{font:800 15px var(--ui)}.who span{font-weight:700;opacity:.6;margin-left:6px}
+.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.acts button{border:0;border-radius:99px;padding:9px 13px;font:800 13px var(--ui);background:#eef5ef;color:#173a2a;cursor:pointer;transition:transform .2s}
+.acts button:hover{transform:translateY(-2px)}
+.acts button[aria-pressed="true"]{background:#173a2a;color:#fff}
+.global{position:fixed;right:clamp(16px,4vw,40px);top:24px;display:flex;gap:8px}
+.global button{border:0;border-radius:99px;padding:9px 14px;font:800 13px var(--ui);background:rgba(255,255,255,.85);color:#173a2a;cursor:pointer;box-shadow:0 8px 24px rgba(20,60,40,.18)}
+@media (max-width:640px){.global{top:auto;bottom:150px;right:50%;translate:50% 0}}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<header><h1>小羊牧场</h1><p>点一只羊选中它，在下面给它安排：发呆、吃草、散步、蹦跶。选中后点草地，它会走过去。拖动画面转视角，滚轮缩放。</p></header>
+<div class="global"><button type="button" id="allJump">全体蹦跶 🐑</button><button type="button" id="addOne">再来一只</button></div>
+<div class="panel off" id="panel">
+  <div class="who" id="who">棉花<span>发呆中</span></div>
+  <div class="acts" id="acts">
+    <button type="button" data-s="idle">发呆</button><button type="button" data-s="graze">吃草</button>
+    <button type="button" data-s="walk">散步</button><button type="button" data-s="jump">蹦跶</button>
+  </div>
+</div>
+
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}</script>
+<script type="module">
+import * as THREE from "three";
+
+const cv = document.getElementById("c");
+const renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(38, 1, .1, 200);
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+scene.add(new THREE.HemisphereLight(0xdff3ff, 0x5a7a3a, 1.4));
+const sun = new THREE.DirectionalLight(0xfff2d6, 2.2); sun.position.set(6, 10, 4); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8 }); sun.shadow.radius = 4; scene.add(sun);
+
+const M = (color, rough = .9) => new THREE.MeshStandardMaterial({ color, roughness: rough });
+const shadow = m => { m.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); return m; };
+
+/* ============ 小岛：草顶 + 泥土侧面 + 草丛 + 树 + 栅栏 ============ */
+const R = 5.2;
+const island = new THREE.Mesh(new THREE.CylinderGeometry(R, R * .82, 1.2, 64, 1), [M("#9a6a45"), M("#7fcf6a"), M("#7a5235")]);
+island.position.y = -.6; island.receiveShadow = true; scene.add(island);
+const under = new THREE.Mesh(new THREE.ConeGeometry(R * .82, 2.4, 64), M("#8a5c3b")); under.position.y = -2.4; under.rotation.x = Math.PI; scene.add(under);
+for (let i = 0; i < 70; i++) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * (R - .3);
+  const t = new THREE.Mesh(new THREE.ConeGeometry(.06, .22 + Math.random() * .15, 5), M(Math.random() < .5 ? "#5fb34e" : "#8bd673"));
+  t.position.set(Math.cos(a) * r, .1, Math.sin(a) * r); scene.add(t); }
+for (let i = 0; i < 12; i++) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * (R - .5);
+  const f = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), M(["#ffd23f", "#ff8fab", "#ffffff"][i % 3], .6)); f.position.set(Math.cos(a) * r, .08, Math.sin(a) * r); scene.add(f); }
+function tree(x, z, s) { const g = new THREE.Group();
+  const trunk = new THREE.Mesh(new THREE.CylinderGeometry(.12, .16, 1, 8), M("#7a5235")); trunk.position.y = .5; g.add(trunk);
+  [[0, 1.3, 0, .7], [.25, 1.75, .1, .5], [-.2, 1.65, -.15, .45]].forEach(([a, b, c, r]) => { const l = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), M("#4fae5c", .85)); l.position.set(a, b, c); g.add(l); });
+  g.position.set(x, 0, z); g.scale.setScalar(s); scene.add(shadow(g)); return g; }
+const trees = [tree(-3.4, -2.2, 1.1), tree(3.5, -2.6, .9), tree(-.6, -4.1, 1)];
+for (let a = .3; a < 2.6; a += .26) { const p = new THREE.Mesh(new THREE.BoxGeometry(.1, .6, .1), M("#c89a66")); p.position.set(Math.cos(a) * (R - .25), .3, Math.sin(a) * (R - .25)); scene.add(shadow(p)); }
+const rail = new THREE.Mesh(new THREE.TorusGeometry(R - .25, .03, 6, 60, 2.3), M("#c89a66")); rail.rotation.x = Math.PI / 2; rail.rotation.z = -.3; rail.position.y = .42; scene.add(rail);
+const rail2 = rail.clone(); rail2.position.y = .22; scene.add(rail2);
+
+/* 云 */
+const clouds = [];
+for (let i = 0; i < 5; i++) { const g = new THREE.Group();
+  for (let j = 0; j < 4; j++) { const s = new THREE.Mesh(new THREE.SphereGeometry(.5 + Math.random() * .4, 14, 10), new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 1, transparent: true, opacity: .92 }));
+    s.position.set(j * .6 - .9, Math.random() * .3, Math.random() * .4); g.add(s); }
+  g.position.set(-14 + i * 7, 4 + Math.random() * 2, -6 - Math.random() * 6); g.userData.v = .2 + Math.random() * .25; scene.add(g); clouds.push(g); }
+
+/* ============ 小羊 ============ */
+const NAMES = ["棉花", "云朵", "雪球", "布丁", "奶盖", "团子", "麻薯", "汤圆", "可颂", "糯米", "泡芙", "棉棉", "白糖", "豆花"];
+const STATE_ZH = { idle: "发呆中", graze: "吃草中", walk: "散步中", jump: "蹦跶中" };
+const wool = M("#f7f5f0", 1), dark = M("#3b302b", .8), eyeW = M("#ffffff", .4), eyeB = M("#111111", .3), pink = M("#ffb3c1", .8);
+const sheep = [];
+function makeSheep(x, z, name) {
+  const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
+  [[0, .58, 0, .4], [.27, .62, .05, .3], [-.27, .62, -.03, .32], [0, .8, 0, .32], [.12, .58, .26, .27], [-.1, .58, -.26, .27], [.3, .52, -.2, .25], [-.3, .54, .2, .25]]
+    .forEach(([a, b, c, r]) => { const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), wool); s.position.set(a, b, c); body.add(s); });
+  const neck = new THREE.Group(); neck.position.set(.42, .68, 0); body.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.2, 16, 12), dark); head.scale.set(1.25, 1, .9); head.position.set(.16, 0, 0); neck.add(head);
+  const tuft = new THREE.Mesh(new THREE.IcosahedronGeometry(.13, 1), wool); tuft.position.set(.08, .16, 0); neck.add(tuft);
+  [-1, 1].forEach(s => { const ear = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), dark); ear.scale.set(.6, .4, 1.4); ear.position.set(.08, .06, s * .2); ear.rotation.x = s * .5; neck.add(ear);
+    const e = new THREE.Mesh(new THREE.SphereGeometry(.045, 10, 8), eyeW); e.position.set(.26, .05, s * .09); neck.add(e);
+    const p = new THREE.Mesh(new THREE.SphereGeometry(.024, 8, 6), eyeB); p.position.set(.295, .05, s * .095); neck.add(p);
+    const ch = new THREE.Mesh(new THREE.SphereGeometry(.035, 8, 6), pink); ch.position.set(.28, -.06, s * .12); neck.add(ch); });
+  const legs = [[.2, .15], [.2, -.15], [-.2, .15], [-.2, -.15]].map(([a, c], i) => { const pv = new THREE.Group(); pv.position.set(a, .38, c);
+    const l = new THREE.Mesh(new THREE.CylinderGeometry(.05, .045, .38, 8), dark); l.position.y = -.19; pv.add(l); root.add(pv); pv.userData.ph = i % 2 ? Math.PI : 0; return pv; });
+  const ring = new THREE.Mesh(new THREE.RingGeometry(.55, .66, 40), new THREE.MeshBasicMaterial({ color: "#ffd23f", transparent: true, opacity: 0, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2; ring.position.y = .02; root.add(ring);
+  root.position.set(x, 0, z); root.rotation.y = Math.random() * 6.28;
+  shadow(root); ring.castShadow = false;
+  const s = { root, body, neck, legs, ring, name, state: ["idle", "graze", "walk"][Math.random() * 3 | 0], phase: Math.random() * 10, vy: 0, y: 0,
+    target: null, hopT: Math.random(), timer: 0 };
+  root.traverse(o => o.userData.sheep = s);
+  scene.add(root); sheep.push(s); return s;
+}
+for (let i = 0; i < 7; i++) { const a = i / 7 * 6.28, r = 1.2 + Math.random() * 2.4; makeSheep(Math.cos(a) * r, Math.sin(a) * r, NAMES[i]); }
+
+const randPoint = () => { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * (R - .9); return new THREE.Vector3(Math.cos(a) * r, 0, Math.sin(a) * r); };
+function setState(s, st) { s.state = st; s.target = null; s.timer = 0; if (s === selected) paintPanel(); }
+
+/* ============ 每只羊的行为 ============ */
+function update(s, dt, t) {
+  const tt = t + s.phase, r = s.root;
+  let speed = 0;
+  // 头：默认微微抬头左顾右盼；吃草时低头咀嚼
+  const headDown = s.state === "graze" ? -1 : 0;
+  s.neck.rotation.z += ((headDown ? -.95 + Math.sin(tt * 9) * .06 : Math.sin(tt * .8) * .08) - s.neck.rotation.z) * Math.min(1, dt * 6);
+  s.neck.rotation.y += ((s.state === "idle" ? Math.sin(tt * .7) * .5 : 0) - s.neck.rotation.y) * Math.min(1, dt * 4);
+  if (s.state === "walk") {
+    if (!s.target || r.position.distanceTo(s.target) < .25) s.target = randPoint();
+    const dx = s.target.x - r.position.x, dz = s.target.z - r.position.z, want = Math.atan2(-dz, dx);
+    let d = want - r.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); r.rotation.y += d * Math.min(1, dt * 4);
+    speed = .75 * Math.max(0, Math.cos(d));
+  } else if (s.state === "graze") {
+    s.timer -= dt; if (s.timer < 0) { s.timer = 1.5 + Math.random() * 3; s.step = .35; }   // 吃一会儿往前挪两步
+    if (s.step > 0) { speed = .25; s.step -= dt; }
+  }
+  if (s.state === "jump" || s.y > 0) {
+    if (s.y <= 0 && s.state === "jump") { s.hopT -= dt; if (s.hopT <= 0) { s.vy = 3.4 + Math.random() * .8; s.hopT = .25 + Math.random() * .5; s.spin = (Math.random() - .5) * 2; } }
+    s.vy -= 11 * dt; s.y = Math.max(0, s.y + s.vy * dt); if (s.y === 0) s.vy = 0;
+    r.rotation.y += (s.spin || 0) * dt * (s.y > 0 ? 1 : 0);
+  }
+  r.position.x += Math.cos(r.rotation.y) * speed * dt; r.position.z -= Math.sin(r.rotation.y) * speed * dt;
+  // 不出岛
+  const len = Math.hypot(r.position.x, r.position.z); if (len > R - .7) { r.position.x *= (R - .7) / len; r.position.z *= (R - .7) / len; s.target = null; }
+  r.position.y = s.y;
+  // 身体：走路一颠一颠，落地压扁一下，静止时呼吸
+  const walkBob = speed ? Math.abs(Math.sin(tt * 10)) * .05 : 0, breathe = Math.sin(tt * 2.2) * .015;
+  s.body.position.y = walkBob; s.body.scale.set(1 + breathe, 1 - breathe + (s.y > 0 ? .06 : 0), 1 + breathe);
+  s.legs.forEach(l => { l.rotation.z = speed ? Math.sin(tt * 10 + l.userData.ph) * .55 : (s.y > 0 ? (l.position.x > 0 ? -.7 : .7) : 0); });
+  // 选中光圈
+  const on = s === selected; s.ring.material.opacity += ((on ? .9 : 0) - s.ring.material.opacity) * Math.min(1, dt * 8);
+  s.ring.scale.setScalar(1 + (on ? Math.sin(t * 4) * .06 : 0)); s.ring.position.y = .02 - s.y;
+}
+// 羊之间互相让一让
+function separate() { for (let i = 0; i < sheep.length; i++) for (let j = i + 1; j < sheep.length; j++) {
+  const a = sheep[i].root.position, b = sheep[j].root.position, dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+  if (d < .95 && d > 0) { const k = (.95 - d) / 2 / d; a.x -= dx * k; a.z -= dz * k; b.x += dx * k; b.z += dz * k; } } }
+
+/* ============ 交互：选中、面板、点草地让它走过去 ============ */
+let selected = null;
+const panel = document.getElementById("panel"), who = document.getElementById("who"), acts = document.getElementById("acts");
+function paintPanel() {
+  if (!selected) return panel.classList.add("off");
+  panel.classList.remove("off");
+  who.innerHTML = `${selected.name}<span>${STATE_ZH[selected.state]}</span>`;
+  acts.querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.s === selected.state));
+}
+acts.addEventListener("click", e => { const b = e.target.closest("button"); if (b && selected) setState(selected, b.dataset.s); });
+document.getElementById("allJump").onclick = () => { sheep.forEach(s => setState(s, "jump")); setTimeout(() => sheep.forEach(s => { if (s.state === "jump") setState(s, ["idle", "graze", "walk"][Math.random() * 3 | 0]); }), 4000); };
+document.getElementById("addOne").onclick = () => { if (sheep.length >= NAMES.length) return; const p = randPoint(); const s = makeSheep(p.x, p.z, NAMES[sheep.length]);
+  s.y = 3; s.vy = 0; selected = s; paintPanel(); };
+
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+let drag = null, yaw = .6, pitch = .62, dist = 16;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, moved: 0 }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => { if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.moved += Math.abs(dx) + Math.abs(dy);
+  yaw -= dx * .006; pitch = Math.max(.25, Math.min(1.25, pitch + dy * .004)); drag.x = e.clientX; drag.y = e.clientY; });
+cv.addEventListener("pointerup", e => {
+  if (drag && drag.moved < 6) {
+    ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1); ray.setFromCamera(ndc, camera);
+    const hit = ray.intersectObjects(sheep.map(s => s.root), true)[0];
+    if (hit) { selected = hit.object.userData.sheep; paintPanel(); }
+    else if (selected) { const p = new THREE.Vector3(); if (ray.ray.intersectPlane(groundPlane, p) && Math.hypot(p.x, p.z) < R - .7) { setState(selected, "walk"); selected.target = p; paintPanel(); } else { selected = null; paintPanel(); } }
+  }
+  drag = null;
+});
+cv.addEventListener("wheel", e => { e.preventDefault(); dist = Math.max(7, Math.min(22, dist + e.deltaY * .01)); }, { passive: false });
+
+function resize() { renderer.setSize(innerWidth, innerHeight, false); camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); }
+addEventListener("resize", resize); resize();
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000), t = now / 1000; last = now;
+  if (!still) { sheep.forEach(s => update(s, dt, t)); separate(); clouds.forEach(c => { c.position.x += c.userData.v * dt; if (c.position.x > 16) c.position.x = -16; });
+    trees.forEach((tr, i) => tr.rotation.z = Math.sin(t * 1.3 + i) * .02); if (!drag && !selected) yaw += dt * .05; }
+  const d = dist * (innerWidth < 640 ? 1.35 : 1);
+  camera.position.set(Math.sin(yaw) * Math.cos(pitch) * d, Math.sin(pitch) * d, Math.cos(yaw) * Math.cos(pitch) * d);
+  camera.lookAt(0, .2, 0);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+window.__farm = { sheep, camera, THREE };   // 方便在控制台里调试
+</script>
+</body>
+</html>

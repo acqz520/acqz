@@ -1,0 +1,27 @@
+{
+  "no": 4,
+  "slug": "gacha-machine",
+  "title": "大促扭蛋机",
+  "titleEn": "GACHA MACHINE",
+  "summary": "一台 3D 扭蛋机：转旋钮、扭蛋在玻璃罩里真实碰撞，扭出一颗再拧开，亮出一张优惠券。可以拖动换视角。",
+  "tags": [
+    "three.js",
+    "物理引擎",
+    "需联网"
+  ],
+  "offline": false,
+  "prompts": [
+    {
+      "label": "换成会员福利奖池",
+      "text": "请改造我上传的 index.html：把 RARITY 里四档的奖品改成会员福利：legend 'VIP 一年卡'、epic '免费升级配送'、rare '积分翻倍券'、common '满 50 减 5'，sub、bg、ink 配套改写；概率 w 保持 5/15/30/50 不变。保留 ORDER、pickRarity、START、spin → dispense → open → showPrize 的流程和 3D 交互，不要改物理参数。不引入新依赖，importmap 保持原样。改完请告诉我：概率胶囊是否同步更新，抽到每一档时奖品卡颜色是否正常。"
+    },
+    {
+      "label": "多放几颗蛋，摇得更猛",
+      "text": "请改造我上传的 index.html：把 START 改成 legend 3、epic 6、rare 10、common 18，并把 DOME_R 相应略微加大一点；把摇罐 agitate 的时长从 1.25 秒加到 1.8 秒，冲量略增。保留 keepInsideDome 约束和 R_CAP 不变。不引入新依赖；改完请检查扭蛋不会穿出玻璃罩，补新蛋后总数合理，并确认手机窄屏帧率仍然流畅，不流畅就把数量降回一半。"
+    },
+    {
+      "label": "粉色机器换招牌",
+      "text": "请改造我上传的 index.html：把 M.body 的颜色改成 '#ff6fa8'、M.bodyDk 改成 '#e0457f'，招牌 canvas 里的字改成 'LUCKY ✦ PINK'，对应填充色改成深一点的酒红；扭蛋和奖品卡的颜色保持不变。保留 RoundedBoxGeometry 的圆角和所有玻璃材质参数。不引入新依赖；改完请检查招牌字没有被裁切、机器在亮暗背景下都看得清。"
+    }
+  ]
+}

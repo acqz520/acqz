@@ -12,6 +12,13 @@ description: "Things I've built."
 - **技术栈**：Astro、Tailwind CSS、Cloudflare Pages
 - **链接**：[GitHub](https://github.com/acqz520/acqz)
 
+## 好玩代码铺 · Code & Play
+
+一间能把作品带走的代码展厅：圣诞树、收藏卡、开卡包、扭蛋机、复古打字机等十几件浏览器小作品，都能在线试玩、下载源码包，每个包里附一份给 AI 看的改造指南，拿回去让 AI 改成自己的版本。
+
+- **技术栈**：原生 HTML / CSS / JS、Canvas、WebGL（three.js）、Web Audio
+- **链接**：[进入展厅](/playground/)
+
 ## 示例项目二
 
 一句话描述这个项目解决了什么问题。

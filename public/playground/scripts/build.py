@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+"""根据 works/*/work.json 生成展厅：作品架、魔改提示词数据、源码包，可选重拍封面。
+
+    python3 scripts/build.py            # 重写 index.html 里的作品架和提示词，重新打所有 zip
+    python3 scripts/build.py --covers   # 另外给缺封面的作品截图（需要本机装了 Chrome 和 cwebp）
+    python3 scripts/build.py --covers --force   # 所有封面都重拍
+
+只用标准库。index.html 里 <!-- WORKS:START --> … <!-- WORKS:END --> 和
+<!-- REMIX:START --> … <!-- REMIX:END --> 之间的内容每次都会被覆盖，别手改。
+"""
+import argparse
+import html
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WORKS = ROOT / "works"
+ASSETS = ROOT / "assets"
+INDEX = ROOT / "index.html"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+COVER_SIZE = (1200, 800)
+REQUIRED = ("no", "slug", "title", "titleEn", "summary", "tags", "offline", "prompts")
+SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
+e = partial(html.escape, quote=True)
+
+
+def load_works():
+    works = []
+    for f in sorted(WORKS.glob("*/work.json")):
+        w = json.loads(f.read_text(encoding="utf-8"))
+        missing = [k for k in REQUIRED if k not in w]
+        if missing:
+            sys.exit(f"{f}: 缺字段 {missing}")
+        if w["slug"] != f.parent.name or not SLUG.match(w["slug"]):
+            sys.exit(f"{f}: slug 必须和目录名一致，且只用小写字母、数字和连字符")
+        if len(w["prompts"]) != 3 or not all(p.get("label") and p.get("text") for p in w["prompts"]):
+            sys.exit(f"{f}: prompts 要正好 3 条，每条有 label 和 text")
+        for name in ("index.html", "AI-GUIDE.md"):
+            if not (f.parent / name).is_file():
+                sys.exit(f"{f.parent}: 缺 {name}")
+        works.append(w)
+    nos = [w["no"] for w in works]
+    if len(set(nos)) != len(nos):
+        sys.exit(f"作品编号重复：{sorted(nos)}")
+    return sorted(works, key=lambda w: w["no"])
+
+
+def card(w):
+    s, t = w["slug"], e(w["title"])
+    href = f"works/{s}/index.html"
+    tags = "".join(f"<li>{e(x)}</li>" for x in w["tags"])
+    note = "解压后双击 <code>index.html</code>" + ("" if w["offline"] else "，首次打开需联网")
+    return (
+        f'    <article class="work-card" id="work-{s}">\n'
+        f'      <a class="work-thumb" href="{href}" data-play="{t}" aria-label="在线试玩{t}">'
+        f'<img src="assets/{s}.webp" width="{COVER_SIZE[0]}" height="{COVER_SIZE[1]}" alt="" loading="lazy"><span aria-hidden="true">▶</span></a>\n'
+        f'      <div class="work-info"><p class="mono catalog">{w["no"]:03d} / {e(w["titleEn"])}</p><h3>{t}</h3><p>{e(w["summary"])}</p>'
+        f'<ul class="tags" aria-label="作品信息">{tags}</ul></div>\n'
+        f'      <div class="work-actions"><a class="button plain" href="{href}" data-play="{t}">在线试玩 <svg><use href="#up-right"/></svg></a>'
+        f'<a class="button primary" href="downloads/{s}.zip" download="{s}.zip">下载源码包 <svg><use href="#down"/></svg></a>'
+        f'<div class="work-foot"><a class="text-link" href="#remix" data-remix="{s}">魔改点子 <svg><use href="#arrow"/></svg></a><small>{note}</small></div></div>\n'
+        f'    </article>\n'
+    )
+
+
+def remix_block(works):
+    first = works[0]
+    options = "".join(
+        f'<option value="{w["slug"]}"{" selected" if w is first else ""}>{w["no"]:03d} · {e(w["title"])}</option>' for w in works
+    )
+    buttons = "".join(
+        f'<button type="button" data-prompt="{i}" aria-pressed="{str(i == 0).lower()}"><span>0{i + 1}</span> {e(p["label"])}</button>'
+        for i, p in enumerate(first["prompts"])
+    )
+    data = {w["slug"]: {"title": w["title"], "prompts": w["prompts"]} for w in works}
+    blob = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
+    return (
+        '      <div class="remix-side"><label class="mono" for="remix-work">WORK / 先选一件作品</label>'
+        f'<select id="remix-work">{options}</select>'
+        '<span class="mono">REMIX / 再选一个起点</span>'
+        f'<div class="prompts" id="prompt-options" role="group" aria-label="选择魔改方向">{buttons}</div></div>\n'
+        '      <div class="prompt-panel"><label class="mono" for="prompt-text">PROMPT / 可直接复制的改造指令</label>'
+        f'<textarea id="prompt-text" rows="5" readonly>{e(first["prompts"][0]["text"])}</textarea>'
+        '<div class="prompt-actions"><button class="button dark" id="copy-prompt" type="button">复制提示词 <svg><use href="#copy"/></svg></button>'
+        '<a class="text-link" id="remix-download" href="downloads/' + first["slug"] + '.zip" download>下载这件的源码包 <svg><use href="#down"/></svg></a>'
+        '<span id="copy-status" role="status"></span></div></div>\n'
+        f'      <script type="application/json" id="works-data">{blob}</script>\n'
+    )
+
+
+def replace_between(text, name, body):
+    pat = re.compile(rf"(<!-- {name}:START -->\n).*?(\s*<!-- {name}:END -->)", re.S)
+    if not pat.search(text):
+        sys.exit(f"index.html 里找不到 <!-- {name}:START --> / <!-- {name}:END --> 标记")
+    return pat.sub(lambda m: m.group(1) + body.rstrip("\n") + m.group(2), text, count=1)
+
+
+def write_index(works):
+    text = INDEX.read_text(encoding="utf-8")
+    text = replace_between(text, "WORKS", "".join(card(w) for w in works))
+    text = replace_between(text, "REMIX", remix_block(works))
+    text = re.sub(r'(<b class="count">)\d+(</b>)', rf"\g<1>{len(works)}\g<2>", text)
+    INDEX.write_text(text, encoding="utf-8")
+
+
+def package(works):
+    for w in works:
+        subprocess.run(["sh", str(ROOT / "scripts/package-work.sh"), w["slug"]], check=True)
+
+
+def covers(works, force):
+    todo = [w for w in works if force or not (ASSETS / f'{w["slug"]}.webp').exists()]
+    if not todo:
+        print("封面都在，跳过（--force 可重拍）")
+        return
+    for tool in (CHROME, shutil.which("cwebp")):
+        if not tool or not os.path.exists(tool):
+            sys.exit("拍封面需要 Google Chrome 和 cwebp（brew install webp）")
+    class Quiet(SimpleHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(ROOT)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    with tempfile.TemporaryDirectory() as tmp:
+        for w in todo:
+            png = Path(tmp) / f'{w["slug"]}.png'
+            subprocess.run([
+                CHROME, "--headless=new", "--use-angle=metal", "--hide-scrollbars", "--mute-audio",
+                f"--user-data-dir={tmp}/profile", f"--window-size={COVER_SIZE[0]},{COVER_SIZE[1]}",
+                "--virtual-time-budget=6000", f"--screenshot={png}",
+                f'http://127.0.0.1:{port}/works/{w["slug"]}/index.html',
+            ], check=True, capture_output=True, timeout=120)
+            subprocess.run(["cwebp", "-quiet", "-q", "82", str(png), "-o", str(ASSETS / f'{w["slug"]}.webp')], check=True)
+            print(f'封面 assets/{w["slug"]}.webp')
+    srv.shutdown()
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--covers", action="store_true", help="给缺封面的作品截图")
+    ap.add_argument("--force", action="store_true", help="和 --covers 一起用：所有封面重拍")
+    args = ap.parse_args()
+    works = load_works()
+    if args.covers:
+        covers(works, args.force)
+    missing = [w["slug"] for w in works if not (ASSETS / f'{w["slug"]}.webp').exists()]
+    if missing:
+        sys.exit(f"这些作品还没有封面：{missing}（跑 --covers）")
+    write_index(works)
+    package(works)
+    print(f"完成：{len(works)} 件作品")
+
+
+if __name__ == "__main__":
+    main()

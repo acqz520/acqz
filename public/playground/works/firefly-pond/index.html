@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>萤火池塘</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#081a1a;color:#e8ffe4;font:1rem system-ui}main{max-width:50rem;margin:auto;padding:clamp(1rem,5vw,3rem)}a{color:#aef9af}h1{font-size:clamp(2.7rem,10vw,5rem);margin:.25em 0}canvas{display:block;width:100%;height:min(58vh,30rem);min-height:14rem;border:1px solid #548472;border-radius:1rem;cursor:crosshair;touch-action:manipulation}button{margin:1rem .5rem 0 0;padding:.65rem 1rem;min-height:44px;background:#c4f6b3;color:#082318;border:0;border-radius:100px;font:inherit;cursor:pointer}:focus-visible{outline:3px solid #ffdd8b;outline-offset:4px}p{color:#c0d9cd}
+</style>
+<main><h1>萤火池塘</h1><p>往水里点一下，萤火虫会循着涟漪飞来。点得越多，池塘越亮。</p><canvas id="pond" aria-label="夜色里有萤火虫的池塘"></canvas><button id="light">在池中央点灯</button><button id="quiet">让水面安静</button></main>
+<script>
+const canvas=document.getElementById('pond'),ctx=canvas.getContext('2d'),motion=matchMedia('(prefers-reduced-motion: reduce)');
+const bugs=Array.from({length:36},()=>({x:Math.random(),y:Math.random(),phase:Math.random()*6.28}));
+let width,height,ripples=[],last=0,frame=0;
+function resize(){const box=canvas.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);width=box.width;height=box.height;canvas.width=Math.round(width*dpr);canvas.height=Math.round(height*dpr);ctx.setTransform(dpr,0,0,dpr,0,0);draw(performance.now());}
+function draw(t){
+ const dt=Math.min(.04,Math.max(0,(t-last)/1000));last=t;
+ const bg=ctx.createLinearGradient(0,0,0,height);bg.addColorStop(0,'#112e2d');bg.addColorStop(1,'#071318');ctx.fillStyle=bg;ctx.fillRect(0,0,width,height);
+ if(!motion.matches)ripples=ripples.filter(p=>t-p.t<3000);
+ ripples.forEach(p=>{const age=motion.matches?.32:(t-p.t)/3000;const radius=12+age*165;for(const k of [1,.72,.43]){ctx.beginPath();ctx.ellipse(p.x*width,p.y*height,radius*k,radius*k*.54,0,0,Math.PI*2);ctx.strokeStyle=`rgba(164,255,201,${Math.max(0,(1-age)*.6)})`;ctx.stroke();}});
+ const target=ripples.at(-1);
+ bugs.forEach(b=>{if(!motion.matches){const sway=t/1400+b.phase;b.x+=(Math.cos(sway)*.042+(target?(target.x-b.x)*.64:0))*dt;b.y+=(Math.sin(sway*1.2)*.051+(target?(target.y-b.y)*.64:0))*dt;b.x=Math.max(.015,Math.min(.985,b.x));b.y=Math.max(.03,Math.min(.97,b.y));}const glow=motion.matches?.7:.53+.4*Math.sin(t/580+b.phase);ctx.shadowBlur=15;ctx.shadowColor='#aaff86';ctx.fillStyle=`rgba(230,255,153,${glow})`;ctx.beginPath();ctx.arc(b.x*width,b.y*height,1.5+glow,0,2*Math.PI);ctx.fill();ctx.shadowBlur=0;});
+}
+function loop(t){draw(t);frame=requestAnimationFrame(loop);}
+function syncMotion(){cancelAnimationFrame(frame);last=performance.now();if(motion.matches)draw(last);else frame=requestAnimationFrame(loop);}
+function spark(x,y){const now=performance.now();ripples.push({x,y,t:now});if(ripples.length>12)ripples.shift();if(motion.matches)draw(now);}
+canvas.addEventListener('pointerdown',e=>{const rect=canvas.getBoundingClientRect();spark((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height);});
+document.getElementById('light').onclick=()=>spark(.5,.54);
+document.getElementById('quiet').onclick=()=>{ripples=[];draw(performance.now());};
+new ResizeObserver(resize).observe(canvas);motion.addEventListener('change',syncMotion);resize();syncMotion();
+</script></html>

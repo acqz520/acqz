@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>表情订单徽章</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=Inter+Tight:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f0efea; --glow:#ffffff; --ink:#161616; --muted:#7a776f; --sheet:#ffffff; --line:#ebe8e1; --hl:#fff8d6;
+  --num:"Bricolage Grotesque","Inter Tight",system-ui,sans-serif;
+  --ui:"Inter Tight",system-ui,-apple-system,"PingFang SC",sans-serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c0b10;--glow:#211a35;--ink:#f3f2ef;--muted:#8f8b97;--sheet:#16141c;--line:#26232d;--hl:#2a2540;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c0b10;--glow:#211a35;--ink:#f3f2ef;--muted:#8f8b97;--sheet:#16141c;--line:#26232d;--hl:#2a2540;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{overflow-x:hidden}
+body{background:radial-gradient(700px 500px at 50% 30%,var(--glow),transparent 70%),var(--bg);color:var(--ink);font-family:var(--ui);min-height:100vh;-webkit-font-smoothing:antialiased;padding:0 16px 56px}
+header{max-width:860px;margin:auto;padding:30px 8px 10px}
+h1{font:800 clamp(30px,4.4vw,50px)/1 var(--num);letter-spacing:-.035em}
+header p{color:var(--muted);margin-top:10px;font-size:15px;line-height:1.5}
+
+.hero{display:flex;flex-direction:column;align-items:center;gap:22px;padding:46px 0 34px}
+.flow{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.flow button{border:0;border-radius:99px;padding:7px 11px;font:800 12px/1 var(--ui);background:var(--sheet);color:var(--muted);cursor:pointer;box-shadow:inset 0 0 0 1px var(--line);transition:all .25s}
+.flow button.on{background:var(--ink);color:var(--sheet);box-shadow:none}
+
+/* ============ 徽章：尺寸全用 em，改 font-size 就能整体缩放 ============ */
+.badge{--b:#eee;--f:#666;display:inline-flex;align-items:center;gap:.4em;height:2em;padding:0 .75em 0 .3em;border-radius:99px;background:var(--b);color:var(--f);
+  font:800 15px/1 var(--ui);cursor:pointer;border:0;user-select:none;transition:background-color .45s,color .45s,transform .3s var(--spring);position:relative}
+.badge:hover{transform:translateY(-1px) scale(1.03)}
+.badge.big{font-size:30px}
+.badge .face{width:1.5em;height:1.5em;flex:none;overflow:visible}
+.badge .face *{transition:fill .45s,stroke .45s,opacity .35s}
+.face .head{fill:var(--f)}
+.face .feat{fill:var(--b)}
+.face .brow{stroke:var(--b);stroke-width:1.2;stroke-linecap:round;fill:none;opacity:0}
+.face .extra{opacity:0}
+.badge[data-s="refund"] .brow{opacity:1}
+.badge[data-s="refund"] .sweat{opacity:1;animation:drip 1.4s ease-in infinite}
+.badge[data-s="cancelled"] .zzz{opacity:1}
+.badge[data-s="cancelled"] .zzz text{animation:zz 2.2s ease-in-out infinite}
+.badge[data-s="cancelled"] .zzz text:nth-child(2){animation-delay:.7s}
+.badge[data-s="shipping"] .speed{opacity:1;animation:speed .5s linear infinite}
+.badge[data-s="shipping"]{animation:bounce .55s ease-in-out infinite}
+.badge[data-s="delivered"] .spark{opacity:1;animation:pop 1.6s ease-in-out infinite}
+.badge[data-s="packing"] .gear{opacity:1;animation:spin 2s linear infinite;transform-origin:21px 4px;transform-box:view-box}
+.badge[data-s="pending"] .eyes{animation:look 2.4s ease-in-out infinite}
+.badge .eyes{animation:blink 4s infinite}
+@keyframes look{0%,40%{transform:translateX(0)}50%,70%{transform:translateX(-1.4px)}80%,100%{transform:translateX(1.2px)}}
+@keyframes blink{0%,46%,50%,100%{transform:scaleY(1)}48%{transform:scaleY(.1)}}
+.badge .eyes{transform-origin:12px 10px;transform-box:view-box}
+@keyframes drip{0%{transform:translateY(-1px);opacity:0}30%{opacity:1}100%{transform:translateY(4px);opacity:0}}
+@keyframes zz{0%{transform:translate(0,0);opacity:0}30%{opacity:1}100%{transform:translate(3px,-6px);opacity:0}}
+@keyframes speed{from{transform:translateX(2px)}to{transform:translateX(-3px)}}
+@keyframes bounce{50%{transform:translateY(-2px)}}
+@keyframes pop{0%,100%{transform:scale(.6);opacity:.3}50%{transform:scale(1.1);opacity:1}}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.badge .lbl{position:relative;height:1.2em;overflow:hidden;display:inline-block;transition:width .4s var(--spring);white-space:nowrap}
+.badge .lbl span{display:block;line-height:1.2em}
+.badge .lbl span.out{position:absolute;left:0;top:0;animation:rollOut .35s ease-in forwards}
+.badge .lbl span.in{animation:rollIn .45s var(--spring)}
+@keyframes rollOut{to{transform:translateY(-110%);opacity:0}}
+@keyframes rollIn{from{transform:translateY(110%);opacity:0}}
+.measure{position:absolute;visibility:hidden;white-space:nowrap;font:800 15px var(--ui)}
+
+.list{max-width:720px;margin:0 auto;background:var(--sheet);border-radius:24px;padding:8px 18px;box-shadow:0 24px 70px rgba(20,12,40,.12)}
+.lhead{display:flex;justify-content:space-between;align-items:center;padding:14px 0 10px;border-bottom:1px solid var(--line)}
+.lhead b{font:800 18px var(--num)}
+.toggle{display:flex;align-items:center;gap:8px;font:700 13px var(--ui);color:var(--muted);cursor:pointer}
+.toggle input{accent-color:#7a3ff0;width:16px;height:16px}
+.order{display:grid;grid-template-columns:1fr auto auto;gap:14px;align-items:center;padding:14px 8px;border-bottom:1px solid var(--line);border-radius:12px;transition:background .6s}
+.order:last-child{border-bottom:0}
+.order.flash{background:var(--hl);transition:none}
+.order .id{font:800 14px var(--ui)}.order .it{font:600 12px var(--ui);color:var(--muted);margin-top:3px}
+.order .amt{font:800 16px var(--num);font-variant-numeric:tabular-nums}
+.order .badge{justify-self:end;min-width:0}
+@media (max-width:560px){.order{grid-template-columns:1fr auto}.order .amt{display:none}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>表情订单徽章</h1>
+  <p>订单状态不只换颜色和文字，徽章里的小脸也会跟着换表情：待付款在左右张望、运输中跑得一颠一颠、签收后乐开花、退款中直冒汗、取消了就睡着。点任意一个徽章能手动推进状态；下方列表默认每隔几秒随机推进一单。</p>
+</header>
+
+<section class="hero">
+  <button class="badge big" id="heroBadge" type="button"></button>
+  <div class="flow" id="flow"></div>
+</section>
+
+<section class="list">
+  <div class="lhead"><b>今日订单</b><label class="toggle"><input type="checkbox" id="live" checked>模拟实时更新</label></div>
+  <div id="orders"></div>
+</section>
+<span class="measure" id="measure"></span>
+
+<script>
+/* ============ 状态表：颜色 + 表情参数（嘴：上唇/下唇控制点 y，眼睛：竖向半径） ============ */
+const S = {
+  pending:   { zh:"待付款", b:"#fff1c4", f:"#b06a00", top:15,   bot:15,  eye:1.7 },
+  paid:      { zh:"已付款", b:"#dcf6e3", f:"#1a8a4c", top:14.4, bot:18.5, eye:1.5 },
+  packing:   { zh:"备货中", b:"#e1eaff", f:"#2f5bd8", top:14.8, bot:16.4, eye:1.1 },
+  shipping:  { zh:"运输中", b:"#eee0ff", f:"#7a3ff0", top:13.4, bot:20,  eye:2.1 },
+  delivered: { zh:"已签收", b:"#d2f9ec", f:"#078a68", top:13.6, bot:21,  eye:.45 },
+  refund:    { zh:"退款中", b:"#ffe0d9", f:"#d23b1f", top:16.6, bot:13.6, eye:1.8 },
+  cancelled: { zh:"已取消", b:"#ebebeb", f:"#6f6f6f", top:15.2, bot:16.2, eye:.25 },
+};
+const NEXT = { pending:"paid", paid:"packing", packing:"shipping", shipping:"delivered", delivered:"refund", refund:"cancelled", cancelled:"pending" };
+const FLOW = Object.keys(S);
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+const FACE = `<svg class="face" viewBox="0 0 24 24" aria-hidden="true">
+  <circle class="head" cx="12" cy="12" r="11"/>
+  <g class="eyes"><ellipse class="feat eL" cx="8.4" cy="10" rx="1.5" ry="1.7"/><ellipse class="feat eR" cx="15.6" cy="10" rx="1.5" ry="1.7"/></g>
+  <path class="brow" d="M6.2 7.6 L9.8 6.2 M17.8 7.6 L14.2 6.2"/>
+  <path class="feat mouth" d="M7.6 15 Q12 15 16.4 15 Q12 15 7.6 15Z"/>
+  <path class="extra sweat" d="M20.2 4.5 q1.6 2.4 0 3.6 q-1.6 -1.2 0 -3.6Z" fill="#7cc6ff"/>
+  <g class="extra zzz" fill="currentColor" font-family="Inter Tight,system-ui" font-weight="800"><text x="19" y="5" font-size="6">z</text><text x="22" y="1" font-size="4.5">z</text></g>
+  <g class="extra speed" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M-2 8h-4M-1 12h-6M-2 16h-4"/></g>
+  <g class="extra spark" fill="#ffc21a"><path d="M21 1l.9 2.1 2.1.9-2.1.9L21 7l-.9-2.1L18 4l2.1-.9z"/><path d="M2 19l.6 1.4 1.4.6-1.4.6L2 23l-.6-1.4L0 21l1.4-.6z"/></g>
+  <g class="extra gear" fill="currentColor"><circle cx="21" cy="4" r="2.4"/><circle cx="21" cy="4" r="1" fill="#fff"/></g>
+</svg>`;
+
+/* ============ 徽章组件 ============ */
+const measure = document.getElementById("measure");
+function makeBadge(el, s) {
+  el.innerHTML = FACE + `<span class="lbl"><span>${S[s].zh}</span></span>`;
+  el.cur = { top: S[s].top, bot: S[s].bot, eye: S[s].eye };
+  paint(el, s, true);
+}
+function textWidth(el, txt) { measure.style.fontSize = getComputedStyle(el).fontSize; measure.textContent = txt; return measure.getBoundingClientRect().width; }
+function paint(el, s, instant) {
+  const st = S[s];
+  el.dataset.s = s; el.style.setProperty("--b", st.b); el.style.setProperty("--f", st.f);
+  el.setAttribute("aria-label", "订单状态：" + st.zh);
+  const lbl = el.querySelector(".lbl");
+  if (!instant) {
+    const old = lbl.lastElementChild, nu = document.createElement("span");
+    nu.textContent = st.zh; nu.className = "in"; old.className = "out"; lbl.appendChild(nu);
+    setTimeout(() => old.remove(), 360);
+  }
+  lbl.style.width = textWidth(el, st.zh) + "px";
+  morph(el, { top: st.top, bot: st.bot, eye: st.eye }, instant || still ? 0 : 380);
+}
+/* 表情插值：嘴的两条二次曲线 + 眼睛竖向半径，一起补间 */
+function morph(el, to, ms) {
+  const from = { ...el.cur }, t0 = performance.now(), mouth = el.querySelector(".mouth"), eyes = el.querySelectorAll(".eyes ellipse");
+  const set = v => {
+    mouth.setAttribute("d", `M7.6 15 Q12 ${v.top} 16.4 15 Q12 ${v.bot} 7.6 15Z`);
+    eyes.forEach(e => e.setAttribute("ry", v.eye));
+    el.cur = v;
+  };
+  if (!ms) return set(to);
+  const step = now => {
+    const k = Math.min(1, (now - t0) / ms), e = 1 - Math.pow(1 - k, 3);
+    const v = {}; for (const key in to) v[key] = from[key] + (to[key] - from[key]) * e;
+    set(v); if (k < 1) requestAnimationFrame(step);
+  };
+  requestAnimationFrame(step);
+}
+function advance(el) { paint(el, NEXT[el.dataset.s]); }
+
+/* ============ 大徽章：自动轮播所有状态 ============ */
+const hero = document.getElementById("heroBadge"), flow = document.getElementById("flow");
+makeBadge(hero, "pending");
+flow.innerHTML = FLOW.map(s => `<button type="button" data-s="${s}">${S[s].zh}</button>`).join("");
+const syncFlow = () => flow.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.s === hero.dataset.s));
+syncFlow();
+let heroTimer;
+const heroAuto = () => { clearInterval(heroTimer); if (!still) heroTimer = setInterval(() => { if (!hero.matches(":hover")) { advance(hero); syncFlow(); } }, 1900); };
+hero.addEventListener("click", () => { advance(hero); syncFlow(); heroAuto(); });
+flow.addEventListener("click", e => { const b = e.target.closest("button"); if (b) { paint(hero, b.dataset.s); syncFlow(); heroAuto(); } });
+heroAuto();
+
+/* ============ 订单列表 ============ */
+const ORDERS = [
+  ["#BF2026-0418", "极光香薰灯 · 云朵抱枕 ×2", 1261, "pending"],
+  ["#BF2026-0417", "手冲咖啡套装", 302, "paid"],
+  ["#BF2026-0415", "露营折叠椅 ×4", 1196, "packing"],
+  ["#BF2026-0412", "柴犬牵引绳 · 冻干零食", 189, "shipping"],
+  ["#BF2026-0409", "保湿精华 50ml", 468, "delivered"],
+  ["#BF2026-0406", "运动跑鞋 42 码", 699, "refund"],
+];
+const wrap = document.getElementById("orders");
+wrap.innerHTML = ORDERS.map(([id, it, amt]) => `<div class="order"><div><div class="id">${id}</div><div class="it">${it}</div></div>
+  <div class="amt">¥${amt.toLocaleString()}</div><button class="badge" type="button"></button></div>`).join("");
+const rows = [...wrap.querySelectorAll(".order")];
+rows.forEach((r, i) => { const b = r.querySelector(".badge"); makeBadge(b, ORDERS[i][3]); b.addEventListener("click", () => bump(r)); });
+function bump(row) {
+  advance(row.querySelector(".badge"));
+  row.classList.add("flash"); requestAnimationFrame(() => requestAnimationFrame(() => row.classList.remove("flash")));
+}
+// 模拟实时：大多数订单往前走，偶尔有退款
+setInterval(() => {
+  if (!document.getElementById("live").checked || still) return;
+  const r = rows[Math.random() * rows.length | 0], b = r.querySelector(".badge"), s = b.dataset.s;
+  if (s === "delivered" && Math.random() < .7) return;
+  if (s === "paid" && Math.random() < .2) { paint(b, "refund"); r.classList.add("flash"); requestAnimationFrame(() => requestAnimationFrame(() => r.classList.remove("flash"))); return; }
+  bump(r);
+}, 2600);
+</script>
+</body>
+</html>

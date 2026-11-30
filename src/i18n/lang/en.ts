@@ -9,6 +9,7 @@ export default {
     projects: "Projects",
     resume: "Resume",
     guestbook: "Guestbook",
+    playground: "Playground",
     archives: "Archives",
     search: "Search",
   },

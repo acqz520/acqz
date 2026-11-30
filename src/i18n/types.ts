@@ -7,6 +7,7 @@ export interface UIStrings {
     projects: string;
     resume: string;
     guestbook: string;
+    playground: string;
     archives: string;
     search: string;
   };

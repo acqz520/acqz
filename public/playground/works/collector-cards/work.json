@@ -1,0 +1,27 @@
+{
+  "no": 2,
+  "slug": "collector-cards",
+  "title": "商家收藏卡",
+  "titleEn": "COLLECTOR CARDS",
+  "summary": "鼠标划过或拖动卡片，看 3D 倾斜、彩虹全息反光和会跟着光走的金色卡框；左边的大卡会翻面换角色。",
+  "tags": [
+    "单文件 HTML",
+    "vanilla-tilt",
+    "需联网"
+  ],
+  "offline": false,
+  "prompts": [
+    {
+      "label": "改成咖啡店排行榜",
+      "text": "请改造我上传的 index.html：把 HERO 的 name 改成 'Bean Lab'、initials 改成 'BL'，三个 roles 的 role 分别改为 'Roaster'、'Barista'、'Regular'，stats 换成杯数、复购率、连续营业天数三类数字；GRID 里四张卡也改成咖啡店名字和对应数据。保留 art 字段不动，保留 PAL 配色、倾斜、全息反光和大卡 3.2 秒自动换角色。不要引入新依赖，不要改 vanilla-tilt 的引用。改完请告诉我：大卡名字是否仍在一行内放得下，三个按钮切换是否正常。"
+    },
+    {
+      "label": "新增钻石稀有度",
+      "text": "请改造我上传的 index.html：在现有 gold / holo / 普通三档之外新增一档 'diamond'：CSS 里仿照 `.card.gold` 和 `.card.holo` 写 `.card.diamond .frame`（冰蓝到银白渐变，随 --px 移动高光）和 `.card.diamond{--foil-max:.5}`，`.badge` 也加一条对应底色；再把 GRID 里 Kite Outdoor 那张卡的 cls 改成 'diamond'、rar 改成 'DIAMOND'。保留 `paint`、`bindTilt` 和 `--px/--py` 的写法，不要整体替换卡片的 innerHTML。不引入新依赖；改完用鼠标移动检查这张卡的卡框高光是否跟着指针走。"
+    },
+    {
+      "label": "加深浅色切换",
+      "text": "请改造我上传的 index.html：在页面右上角加一个主题切换按钮，点击时切换 `<html>` 的 data-theme 为 'light' 或 'dark'，并把选择记在 localStorage（读写都要 try/catch）。颜色只通过 `:root` 里的 CSS 变量改，不要改卡片内部的配色；保留对 `prefers-color-scheme` 的默认跟随。不引入新依赖；改完分别在两种主题下检查标题、角色按钮和卡片是否都看得清。"
+    }
+  ]
+}

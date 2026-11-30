@@ -1,0 +1,27 @@
+{
+  "no": 14,
+  "slug": "firefly-pond",
+  "title": "萤火池塘",
+  "titleEn": "FIREFLY POND",
+  "summary": "往水里点一下，涟漪一圈圈荡开，三十几只萤火虫循着水波飞来；点得越多，池塘越亮。",
+  "tags": [
+    "单文件 HTML",
+    "Canvas",
+    "可离线"
+  ],
+  "offline": true,
+  "prompts": [
+    {
+      "label": "萤火虫换颜色",
+      "text": "请改造我上传的 index.html：把 `bugs` 里的萤火虫分成三种颜色（淡黄绿、淡蓝、粉）：在每只虫的对象里加 `hue` 字段，并修改 `draw` 里 `ctx.fillStyle` 和 `ctx.shadowColor` 使用它。数量 `36` 保持不变，涟漪和飞向 `target` 的逻辑不变，保留 `prefers-reduced-motion` 的静止画面。不要引入新依赖。改完请告诉我怎么验证三种颜色都出现。"
+    },
+    {
+      "label": "点一下多放几圈涟漪",
+      "text": "请改造我上传的 index.html：修改 `spark` 和 `draw` 里涟漪部分：每次点击额外延迟 200ms 和 400ms 再放两圈更小的涟漪，`ripples` 上限 `12` 改成 18，寿命 `3000` 毫秒保持不变。`#quiet` 按钮仍然能清空所有涟漪。不要引入新依赖。改完请告诉我怎么验证连点多次后性能和显示都正常。"
+    },
+    {
+      "label": "加一个夜空和月亮",
+      "text": "请改造我上传的 index.html：在 `draw` 里背景渐变之后画一个有光晕的月亮（位置和大小随 `width`、`height` 变化），并在水面下方画它的倒影，随涟漪轻轻抖动。保留 `bugs`、`ripples`、两个按钮和 `resize` 里的 `devicePixelRatio` 处理。不要引入新依赖、不加载图片。改完请告诉我怎么验证窗口缩放后月亮位置仍然正确。"
+    }
+  ]
+}

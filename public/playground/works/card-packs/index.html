@@ -1,0 +1,568 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>开卡包</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=Inter+Tight:ital,wght@0,600;0,700;0,800;1,800&display=swap" rel="stylesheet">
+<style>
+/* ============ tokens ============ */
+:root{
+  --bg:#efeee9; --glow:#ffffff; --ink:#161616; --muted:#77746f; --pill:#161616; --pill-ink:#fff;
+  --frame:#f1ead8; --plate:#0f0f10;
+  --num:"Bricolage Grotesque","Inter Tight",system-ui,sans-serif;
+  --ui:"Inter Tight",system-ui,-apple-system,"PingFang SC",sans-serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#0b0a10;--glow:#2a1d4d;--ink:#f3f2ef;--muted:#8d8a94;--pill:#f3f2ef;--pill-ink:#161616;color-scheme:dark}
+}
+:root[data-theme="dark"]{--bg:#0b0a10;--glow:#2a1d4d;--ink:#f3f2ef;--muted:#8d8a94;--pill:#f3f2ef;--pill-ink:#161616;color-scheme:dark}
+
+*{box-sizing:border-box;margin:0}
+html,body{overflow-x:hidden}
+body{background:radial-gradient(700px 520px at 50% 52%,var(--glow),transparent 72%),var(--bg);color:var(--ink);font-family:var(--ui);min-height:100vh;-webkit-font-smoothing:antialiased}
+header{max-width:1100px;margin:auto;padding:30px 24px 0}
+h1{font:800 clamp(32px,4.4vw,52px)/1 var(--num);letter-spacing:-.035em}
+header p{color:var(--muted);margin-top:10px;font-size:15px}
+
+.table{position:relative;max-width:1200px;height:min(64vh,640px);min-height:440px;margin:8px auto 0;perspective:1400px}
+.controls{display:flex;flex-direction:column;align-items:center;gap:12px;padding:0 16px 40px;text-align:center}
+.hint{font:700 14px/1.4 var(--ui);color:var(--muted);min-height:20px}
+.summary{display:flex;gap:6px;flex-wrap:wrap;justify-content:center}
+.summary span{background:var(--pill);color:var(--pill-ink);border-radius:999px;padding:7px 12px;font:800 12px/1 var(--ui);letter-spacing:.04em}
+.cta{border:3px solid var(--ink);background:#ffd23f;color:#161616;border-radius:999px;padding:15px 32px 14px;font:800 20px/1 var(--num);cursor:pointer;box-shadow:0 6px 0 var(--ink);transition:transform .15s,box-shadow .15s,opacity .2s}
+.cta:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 8px 0 var(--ink)}
+.cta:active:not(:disabled){transform:translateY(4px);box-shadow:0 2px 0 var(--ink)}
+.cta:disabled{opacity:.5;cursor:default}
+@media (max-width:640px){header{padding:20px 16px 0}.table{height:62vh}}
+
+/* ============ 卡包 ============ */
+.pack{position:absolute;left:50%;top:50%;width:var(--pw);aspect-ratio:26/40;translate:-50% -50%;z-index:3;container-type:size;cursor:grab;--p:0;--px:50;
+  animation:float 3.6s ease-in-out infinite;filter:drop-shadow(0 24px 30px rgba(20,10,40,.35))}
+.pack.torn{animation:none;pointer-events:none}  /* 撕开后包身虽然透明了，但飞到下面会盖住按钮，必须不吃点击 */
+@keyframes float{50%{transform:translateY(-10px) rotate(-1.5deg)}}
+.pack-top,.pack-body{position:absolute;left:0;right:0;overflow:hidden}
+.pack-top{top:0;height:15%;z-index:2;transform-origin:100% 100%;transform:rotate(calc(var(--p) * -6deg)) translateY(calc(var(--p) * -5px));
+  -webkit-mask:conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/16px 8px repeat-x,linear-gradient(#000 0 0) 0 8px/100% 100% no-repeat;
+  mask:conic-gradient(from 135deg at top,#0000,#000 1deg 89deg,#0000 90deg) top/16px 8px repeat-x,linear-gradient(#000 0 0) 0 8px/100% 100% no-repeat}
+.pack-body{top:15%;bottom:0;z-index:1;
+  -webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/16px 8px repeat-x,linear-gradient(#000 0 0) top/100% calc(100% - 8px) no-repeat;
+  mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) bottom/16px 8px repeat-x,linear-gradient(#000 0 0) top/100% calc(100% - 8px) no-repeat}
+.skin{position:absolute;left:0;width:100cqw;height:100cqh;
+  background:radial-gradient(60cqw 50cqh at calc(var(--px)*1%) 30%,rgba(255,255,255,.35),transparent 60%),linear-gradient(160deg,#25104f 0%,#6b2bd9 38%,#ff5fa2 72%,#ffbf2e 100%)}
+.pack-body .skin{top:-15cqh}
+.skin::before{content:"";position:absolute;inset:0;mix-blend-mode:color-dodge;opacity:.32;
+  background:repeating-linear-gradient(115deg,#ff2e88 0%,#ffcf3a 5%,#39ffb0 10%,#3ab8ff 15%,#b03aff 20%,#ff2e88 25%) calc(var(--px)*1%) 50%/300% 300%}
+.skin::after{content:"";position:absolute;inset:0;background:radial-gradient(circle,rgba(0,0,0,.22) 1px,transparent 1.5px) 0 0/7px 7px;-webkit-mask:linear-gradient(to bottom,transparent 40%,#000);mask:linear-gradient(to bottom,transparent 40%,#000)}
+.skin .rays{position:absolute;left:50%;top:50%;width:160cqw;height:160cqw;translate:-50% -50%;background:repeating-conic-gradient(rgba(255,255,255,.14) 0 6deg,transparent 6deg 14deg);animation:spin 40s linear infinite}
+.skin .tearhere{position:absolute;top:5.2cqh;left:0;right:0;text-align:center;font:800 4.4cqw/1 var(--ui);letter-spacing:.3em;color:rgba(255,255,255,.85)}
+.skin .emblem{position:absolute;left:50%;top:44cqh;width:56cqw;aspect-ratio:1;translate:-50% -50%;border-radius:50%;background:center 25%/cover no-repeat var(--art);
+  box-shadow:0 0 0 2.4cqw #fff,0 0 0 4cqw #161616,0 3cqw 6cqw rgba(0,0,0,.4)}
+.skin .title{position:absolute;left:0;right:0;top:65cqh;text-align:center;rotate:-5deg;font:800 14cqw/.9 var(--num);letter-spacing:-.04em;color:#fff;
+  -webkit-text-stroke:2.4cqw #161616;paint-order:stroke fill;text-shadow:0 1.6cqw 0 #161616}
+.skin .chip{position:absolute;left:50%;top:85.5cqh;translate:-50% 0;background:#161616;color:#ffd23f;border-radius:999px;padding:1.8cqw 4cqw;font:800 4cqw/1 var(--ui);letter-spacing:.18em;white-space:nowrap}
+.skin .meta{position:absolute;left:0;right:0;top:93cqh;text-align:center;font:800 3.4cqw/1 var(--ui);letter-spacing:.2em;color:rgba(255,255,255,.9)}
+.tearline{position:absolute;left:0;right:0;top:calc(15% - 1px);height:2px;z-index:4;pointer-events:none;
+  background:repeating-linear-gradient(90deg,rgba(255,255,255,.9) 0 8px,transparent 8px 14px)}
+.tearline::after{content:"";position:absolute;left:0;top:-2px;height:6px;width:calc(var(--p)*100%);background:#fff;border-radius:3px;box-shadow:0 0 12px 4px rgba(255,230,140,.9);opacity:calc(var(--p) * 30)}
+.pack.torn .tearline{display:none}
+
+/* ============ 卡牌：背面 + 正面（正面版式与 cards.html 一致） ============ */
+.slot{position:absolute;left:50%;top:50%;width:var(--cw);aspect-ratio:5/7.3;z-index:2;cursor:pointer;perspective:1100px;container-type:inline-size}
+.slot.hidden{visibility:hidden}
+.tiltwrap,.flipper{position:relative;width:100%;height:100%;transform-style:preserve-3d}
+.flipper{transition:transform .85s cubic-bezier(.3,1.35,.45,1)}
+.slot.flipped .flipper{transform:rotateY(180deg)}
+.slot.flipped{cursor:grab}
+.face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;border-radius:7cqw}  /* cqw 相对 .slot：容器自身的 cqw 会退回视口单位 */
+.front{transform:rotateY(180deg)}
+.back{background:var(--frame);padding:3.6cqw;box-shadow:0 2cqw 6cqw rgba(0,0,0,.35),inset 0 0 0 1px rgba(0,0,0,.08)}
+.back-in{position:relative;height:100%;border-radius:4.6cqw;overflow:hidden;background:radial-gradient(circle at 50% 42%,#8b5cff,#3b1680 62%,#1d0a45)}
+.back-in::before{content:"";position:absolute;inset:-30%;background:repeating-conic-gradient(from 0deg at 50% 50%,rgba(255,255,255,.12) 0 6deg,transparent 6deg 14deg)}
+.back-in::after{content:"";position:absolute;inset:0;background:radial-gradient(circle,rgba(255,255,255,.16) 1px,transparent 1.5px) 0 0/3.2cqw 3.2cqw}
+.back-logo{position:absolute;left:50%;top:44%;translate:-50% -50%;width:40cqw;aspect-ratio:1;border-radius:50%;background:#ffd23f;display:grid;place-items:center;z-index:1;
+  box-shadow:0 0 0 2cqw #fff,0 0 0 3.6cqw #161616;font:800 22cqw/1 var(--num);color:#161616}
+.back-name{position:absolute;left:0;right:0;bottom:12%;text-align:center;z-index:1;font:800 8cqw/1 var(--num);letter-spacing:-.02em;color:#fff;-webkit-text-stroke:1.4cqw #161616;paint-order:stroke fill}
+/* 翻牌前蓄力：抖动 + 稀有度颜色的光圈 */
+.slot .aura{position:absolute;inset:-35%;border-radius:50%;pointer-events:none;opacity:0;z-index:-1;
+  background:conic-gradient(from 0deg,transparent,var(--glow-c) 10%,transparent 20%,var(--glow-c) 30%,transparent 40%,var(--glow-c) 50%,transparent 60%,var(--glow-c) 70%,transparent 80%,var(--glow-c) 90%,transparent);
+  -webkit-mask:radial-gradient(closest-side,#000 30%,transparent);mask:radial-gradient(closest-side,#000 30%,transparent);animation:spin 3s linear infinite}
+.slot.charge .aura{opacity:.95;transition:opacity .3s}
+.slot.charge .tiltwrap{animation:shake .12s linear infinite}
+.slot.charge .back{box-shadow:0 0 0 .6cqw var(--glow-c),0 0 12cqw 4cqw var(--glow-c)}
+.slot.flipped .aura{opacity:.55;animation-duration:8s}
+.slot[data-r="common"].flipped .aura,.slot[data-r="rare"].flipped .aura{opacity:0}
+@keyframes shake{25%{transform:translate(1.5px,-1px) rotate(-1deg)}75%{transform:translate(-1.5px,1px) rotate(1deg)}}
+@keyframes spin{to{transform:rotate(360deg)}}
+
+.card{position:absolute;inset:0;border-radius:7cqw;--px:50;--py:50;--hov:0}
+.frame{position:absolute;inset:0;border-radius:7cqw;background:var(--frame);padding:3.6cqw 3.6cqw 0;display:flex;flex-direction:column;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08),0 3cqw 8cqw rgba(0,0,0,.35)}
+.card.gold .frame{background:linear-gradient(125deg,#fff3c4 0%,#e3b54e 24%,#fff8de calc(var(--px)*1%),#c8922f 80%,#f7e7a1 100%)}
+.card.holo .frame{background:linear-gradient(125deg,#f4eefc 0%,#dcd3f2 30%,#ffffff calc(var(--px)*1%),#d6ccef 75%,#efe9fb 100%)}
+.art{position:relative;flex:1;border-radius:4.6cqw;overflow:hidden;background:#111;isolation:isolate}
+.art > *{position:absolute}
+.photo{inset:-5%;background:center 30%/cover no-repeat;transform:translate(calc((var(--px) - 50) * -.12cqw),calc((var(--py) - 50) * -.1cqw))}
+.foil{inset:0;pointer-events:none;mix-blend-mode:color-dodge;opacity:calc(var(--hov) * var(--foil-max,.15));transition:opacity .45s;
+  background:radial-gradient(circle at calc(var(--px)*1%) calc(var(--py)*1%),rgba(255,255,255,.32),transparent 38%),
+    repeating-linear-gradient(115deg,#ff2e88 0%,#ffcf3a 5%,#39ffb0 10%,#3ab8ff 15%,#b03aff 20%,#ff2e88 25%) calc(var(--px)*1%) calc(var(--py)*1%)/280% 280%}
+.card.holo{--foil-max:.42}.card.gold{--foil-max:.3}
+.shade{inset:0;background:linear-gradient(to bottom,transparent 46%,rgba(0,0,0,.6) 100%)}
+.rar{top:2.6cqw;right:2.6cqw;font:800 2.8cqw/1 var(--ui);letter-spacing:.14em;padding:1.3cqw 2.2cqw;border-radius:99px;background:rgba(0,0,0,.5);color:#fff}
+.who{left:0;bottom:23.5cqw;display:flex;flex-direction:column;align-items:flex-start}
+.role{background:var(--plate);color:#fff;font:800 4cqw/1 var(--ui);letter-spacing:.05em;text-transform:uppercase;padding:1.7cqw 2.8cqw 1.3cqw}
+.name{background:var(--plate);color:#fff;font:italic 800 10.4cqw/1 var(--ui);letter-spacing:-.03em;text-transform:uppercase;white-space:nowrap;padding:1.2cqw 7cqw 1.9cqw 2.8cqw;clip-path:polygon(0 0,100% 0,calc(100% - 4.5cqw) 100%,0 100%)}
+.stats{left:2.4cqw;right:2.4cqw;bottom:2.4cqw;background:var(--plate);border-radius:3.6cqw;display:grid;grid-template-columns:repeat(3,1fr);padding:2.8cqw 0 2.4cqw}
+.stats div{text-align:center}.stats div+div{border-left:1px solid #2c2c31}
+.stats b{display:flex;align-items:center;justify-content:center;gap:1cqw;font:800 6.4cqw/1 var(--num);color:#fff;letter-spacing:-.02em}
+.stats small{display:block;margin-top:1.3cqw;font:800 2.7cqw/1 var(--ui);letter-spacing:.16em;color:#a9a6b0}
+.foot{height:11.5cqw;display:flex;align-items:center;justify-content:center;font:800 4cqw/1 var(--ui);color:#2a2620}
+.badge{position:absolute;z-index:3;top:-2cqw;left:-2cqw;width:16cqw;height:16cqw;border-radius:50%;background:var(--frame);padding:1.4cqw}
+.card.gold .badge{background:#f3d98a}.card.holo .badge{background:#ece5fa}
+.badge span{width:100%;height:100%;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 35% 30%,var(--a3),var(--a1) 55%,var(--a2));font:800 5.2cqw/1 var(--num);color:var(--plate)}
+.js-tilt-glare{border-radius:calc(var(--cw) * .07)}
+
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:20}
+.flash{position:fixed;inset:0;pointer-events:none;z-index:19;background:radial-gradient(circle at 50% 50%,rgba(255,236,170,.95),rgba(255,255,255,0) 70%);opacity:0}
+
+/* ============ 震撼感：光柱、震屏、主角特写、冲击波、横幅 ============ */
+header{position:relative}
+.mute{position:absolute;top:30px;right:24px;border:2px solid var(--ink);background:transparent;color:var(--ink);border-radius:999px;padding:8px 14px;font:800 13px/1 var(--ui);cursor:pointer}
+.beam{position:absolute;left:50%;bottom:50%;width:calc(var(--pw) * .9);height:120vh;translate:-50% 0;transform-origin:50% 100%;pointer-events:none;z-index:1;opacity:0;
+  background:linear-gradient(to top,var(--bc) 0%,color-mix(in srgb,var(--bc) 55%,transparent) 30%,transparent 85%);filter:blur(10px);mix-blend-mode:screen}
+.beam::after{content:"";position:absolute;left:30%;right:30%;top:0;bottom:0;background:linear-gradient(to top,#fff,rgba(255,255,255,.4) 40%,transparent 80%);filter:blur(4px)}
+.pack.tremble{animation:tremble .07s linear infinite}
+@keyframes tremble{25%{transform:translate(2px,-1px) rotate(-.8deg)}75%{transform:translate(-2px,1px) rotate(.8deg)}}
+.tearline::after{background:#fff;box-shadow:0 0 14px 5px var(--bc,#ffe68c),0 0 40px 10px var(--bc,#ffe68c)}
+.ring{position:absolute;left:50%;top:50%;width:40px;height:40px;border-radius:50%;translate:-50% -50%;border:5px solid var(--gc,#fff);pointer-events:none;z-index:9}
+.fxstage{position:fixed;inset:0;z-index:15;pointer-events:none}
+.fxstage[hidden]{display:none}
+.fxstage .dim{position:absolute;inset:0;pointer-events:auto;background:radial-gradient(circle at 50% 46%,rgba(16,8,36,.55),rgba(4,2,10,.94) 70%);opacity:0}
+.fxstage .godrays{position:absolute;left:50%;top:46%;width:240vmax;height:240vmax;translate:-50% -50%;opacity:0;mix-blend-mode:screen;
+  background:repeating-conic-gradient(from 0deg,var(--gc) 0 3deg,transparent 3deg 13deg);
+  -webkit-mask:radial-gradient(closest-side,#000 0%,rgba(0,0,0,.5) 25%,transparent 60%);mask:radial-gradient(closest-side,#000 0%,rgba(0,0,0,.5) 25%,transparent 60%);animation:spin 22s linear infinite}
+.fxstage .halo{position:absolute;left:50%;top:46%;width:min(90vw,720px);aspect-ratio:1;translate:-50% -50%;border-radius:50%;opacity:0;
+  background:radial-gradient(circle,var(--gc) 0%,color-mix(in srgb,var(--gc) 40%,transparent) 30%,transparent 65%)}
+.fxstage .shock{position:absolute;left:50%;top:46%;width:60px;height:60px;translate:-50% -50%;border-radius:50%;border:8px solid #fff;box-shadow:0 0 30px 8px var(--gc);opacity:0}
+.show{position:absolute;left:50%;top:46%;width:var(--sw);aspect-ratio:5/7.3;container-type:inline-size;perspective:1200px}
+.show .shaker{position:relative;width:100%;height:100%;transform-style:preserve-3d}
+.show .aura{position:absolute;inset:-45%;border-radius:50%;opacity:0;z-index:-1;
+  background:conic-gradient(from 0deg,transparent,var(--gc) 10%,transparent 20%,var(--gc) 30%,transparent 40%,var(--gc) 50%,transparent 60%,var(--gc) 70%,transparent 80%,var(--gc) 90%,transparent);
+  -webkit-mask:radial-gradient(closest-side,#000 30%,transparent);mask:radial-gradient(closest-side,#000 30%,transparent);animation:spin 2s linear infinite}
+.banner{position:absolute;left:0;right:0;bottom:7vh;text-align:center;opacity:0}
+.banner b{display:block;font:800 clamp(52px,11vw,132px)/.9 var(--num);letter-spacing:-.04em;color:transparent;background:var(--bt);-webkit-background-clip:text;background-clip:text;
+  filter:drop-shadow(0 4px 0 #161616) drop-shadow(0 0 24px var(--gc))}
+.banner span{display:inline-block;margin-top:12px;background:#161616;color:#fff;border-radius:999px;padding:8px 16px;font:800 13px/1 var(--ui);letter-spacing:.14em}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <button class="mute" id="mute" type="button">🔊 音效</button>
+  <h1>开卡包</h1>
+  <p>按住卡包顶部，沿虚线从左往右划开；或者直接点下面的按钮。开出来后点卡片翻开，越稀有的卡翻开前蓄力越久。</p>
+</header>
+
+<main class="table" id="table">
+  <div class="beam" id="beam"></div>
+  <div id="slots"></div>
+  <div class="pack" id="pack" role="button" aria-label="卡包，沿虚线划开">
+    <div class="pack-top"><div class="skin" id="skinTop"></div></div>
+    <div class="pack-body"><div class="skin" id="skinBody"></div></div>
+    <div class="tearline"></div>
+  </div>
+</main>
+<div class="controls">
+  <div class="hint" id="hint">✂ 沿虚线划开卡包</div>
+  <div class="summary" id="summary"></div>
+  <button class="cta" id="cta">撕开卡包 ✂</button>
+</div>
+<div class="flash" id="flash"></div>
+<div class="fxstage" id="fxstage" hidden>
+  <div class="dim"></div><div class="godrays"></div><div class="halo"></div><div class="shock"></div>
+  <div class="show" id="show"></div>
+  <div class="banner" id="banner"><b></b><span></span></div>
+</div>
+<canvas id="fx"></canvas>
+
+<script src="https://cdn.jsdelivr.net/npm/vanilla-tilt@1.8.1/dist/vanilla-tilt.min.js" defer></script>
+<script defer>
+/* ============ 卡池：插画在 art/，与 cards.html 共用 ============ */
+const PAL = { gold:["#ffbf2e","#ff6a13","#fff1b8"], violet:["#a55cff","#4b1bb8","#f2d8ff"], teal:["#21d4c4","#0b6c8f","#d4fff6"], ember:["#ff7a45","#c8133f","#ffe0b8"], lime:["#b6f23a","#1f8a4c","#f2ffd0"] };
+const POOL = [
+  { ini:"AH", name:"Aurora Home",  role:"Champion", pal:"gold",   art:"art/hero-champion.jpg",  stats:[["★","$2.41M","GMV"],["","6.8%","CVR"],["🔥","21","DAYS"]] },
+  { ini:"AH", name:"Aurora Home",  role:"Rocket",   pal:"violet", art:"art/hero-rocket.jpg",    stats:[["↑","312%","GROWTH"],["","18.9K","ORDERS"],["🔥","34","DAYS"]] },
+  { ini:"AH", name:"Aurora Home",  role:"Sniper",   pal:"teal",   art:"art/hero-sniper.jpg",    stats:[["◎","7.4x","ROAS"],["","3.2%","CTR"],["🔥","12","DAYS"]] },
+  { ini:"NC", name:"North & Co",   role:"Marathon", pal:"ember",  art:"art/north-marathon.jpg", stats:[["","1,204","NEW SKU"],["","4.1%","CVR"],["🔥","90","DAYS"]] },
+  { ini:"LB", name:"Luma Beauty",  role:"Rocket",   pal:"violet", art:"art/luma-rocket.jpg",    stats:[["↑","268%","GROWTH"],["","9.7K","ORDERS"],["🔥","18","DAYS"]] },
+  { ini:"KO", name:"Kite Outdoor", role:"Sniper",   pal:"teal",   art:"art/kite-sniper.jpg",    stats:[["◎","5.9x","ROAS"],["","2.7%","CTR"],["🔥","9","DAYS"]] },
+  { ini:"MP", name:"Mochi Pets",   role:"Flash",    pal:"lime",   art:"art/mochi-flash.jpg",    stats:[["⚡","3m 12s","SELL-OUT"],["","1,980","UNITS"],["🔥","5","DROPS"]] },
+];
+/* 稀有度：w 为单张概率（%）；每包最后一张保底稀有以上。big=true 的走「主角特写」 */
+const RAR = {
+  common:{ w:55, cls:"",     chip:"COMMON", zh:"普通", glow:"#ffffff", charge:0,   big:false },
+  rare:  { w:28, cls:"",     chip:"RARE",   zh:"稀有", glow:"#6fa8ff", charge:.25, big:false },
+  holo:  { w:12, cls:"holo", chip:"HOLO",   zh:"全息", glow:"#d070ff", charge:1.1, big:true, title:"HOLO RARE",
+           text:"linear-gradient(100deg,#ff5fa2,#ffd23f,#39ffb0,#3ab8ff,#b884f5)" },
+  gold:  { w:5,  cls:"gold", chip:"GOLD",   zh:"金卡", glow:"#ffc21a", charge:1.7, big:true, title:"LEGENDARY",
+           text:"linear-gradient(180deg,#fffbe0 0%,#ffd23f 45%,#ff8a00 100%)" },
+};
+const RANK = ["common","rare","holo","gold"];
+const roll = min => { for (;;) { let r = Math.random() * 100; for (const k of RANK) if ((r -= RAR[k].w) < 0) { if (RANK.indexOf(k) >= RANK.indexOf(min)) return k; break; } } };
+
+/* ============ 卡包外观 ============ */
+const skin = `<div class="rays"></div><div class="tearhere">✂ TEAR HERE</div><div class="emblem" style="--art:url(art/hero-champion.jpg)"></div>
+  <div class="title">LUCKY<br>DROP</div><div class="chip">BOOSTER PACK</div><div class="meta">SEASON 2026 · 5 CARDS</div>`;
+document.getElementById("skinTop").innerHTML = skin;
+document.getElementById("skinBody").innerHTML = skin;
+
+const $ = s => document.querySelector(s);
+const table = $("#table"), pack = $("#pack"), slotsEl = $("#slots"), cta = $("#cta"), hint = $("#hint"), summary = $("#summary"), beam = $("#beam");
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ============ 音效：Web Audio 现场合成，不加载任何音频文件 ============ */
+const SND = (() => {
+  let ctx, out, buf, on = true;
+  try { on = localStorage.getItem("pack-sound") !== "off"; } catch (e) {}
+  const ac = () => {
+    if (!ctx) { ctx = new (window.AudioContext || window.webkitAudioContext)(); out = ctx.createGain(); out.gain.value = .55; out.connect(ctx.destination);
+      buf = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate); const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    if (ctx.state === "suspended") ctx.resume();
+    return ctx;
+  };
+  const env = (g, t, vol, dur, atk = .008) => { g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + atk); g.gain.exponentialRampToValueAtTime(.0001, t + dur); };
+  const noise = (dur, f0, f1, { q = 1, vol = .4, type = "bandpass", at = 0 } = {}) => {
+    const c = ac(), t = c.currentTime + at, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = buf; s.loop = true; f.type = type; f.Q.value = q;
+    f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    env(g, t, vol, dur); s.connect(f).connect(g).connect(out); s.start(t); s.stop(t + dur + .05);
+  };
+  const tone = (f0, dur, { type = "sine", vol = .25, at = 0, f1, atk } = {}) => {
+    const c = ac(), t = c.currentTime + at, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); if (f1) o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    env(g, t, vol, dur, atk); o.connect(g).connect(out); o.start(t); o.stop(t + dur + .05);
+  };
+  const play = fn => (...a) => { if (on && !still) try { fn(...a); } catch (e) {} };
+  return {
+    get on() { return on; },
+    toggle() { on = !on; try { localStorage.setItem("pack-sound", on ? "on" : "off"); } catch (e) {} if (on) ac(); return on; },
+    rumble: play(d => { noise(d, 60, 220, { type: "lowpass", vol: .5, q: .7 }); tone(55, d, { vol: .25, f1: 90, atk: d * .8 }); }),
+    tear: play(() => { noise(.5, 900, 5200, { q: 2.5, vol: .7 }); noise(.35, 200, 700, { type: "lowpass", vol: .5 }); }),
+    boomSoft: play(() => { tone(150, .6, { vol: .55, f1: 45 }); noise(.5, 1800, 200, { type: "lowpass", vol: .35 }); }),
+    whoosh: play((at = 0) => noise(.45, 300, 2600, { q: 1.4, vol: .3, at })),
+    tick: play(i => tone(700 + i * 110, .09, { type: "triangle", vol: .16 })),
+    charge: play(d => { tone(110, d, { type: "sawtooth", vol: .07, f1: 1200, atk: d * .9 }); noise(d, 400, 6000, { q: 3, vol: .18, atk: d * .9 }); }),
+    common: play(() => tone(620, .2, { vol: .2, f1: 840 })),
+    rare: play(() => { [880, 1320, 1760].forEach((f, i) => tone(f, .7, { vol: .16, at: i * .06 })); }),
+    holo: play(() => { tone(140, .9, { vol: .5, f1: 50 }); [523, 659, 784, 1047, 1319, 1568].forEach((f, i) => tone(f, .9, { type: "triangle", vol: .13, at: .05 + i * .055 })); }),
+    gold: play(() => {
+      tone(110, 1.4, { vol: .7, f1: 35 }); noise(1.1, 3000, 120, { type: "lowpass", vol: .55 });
+      [261.6, 329.6, 392, 523.3, 659.3].forEach(f => { tone(f, 2.4, { type: "sawtooth", vol: .035, atk: .05 }); tone(f * 1.005, 2.4, { type: "sawtooth", vol: .03, atk: .05 }); });
+      [1047, 1319, 1568, 2093, 2637].forEach((f, i) => tone(f, 1.2, { type: "triangle", vol: .1, at: .25 + i * .07 }));
+    }),
+  };
+})();
+const muteBtn = $("#mute");
+const paintMute = () => muteBtn.textContent = SND.on ? "🔊 音效" : "🔇 静音";
+muteBtn.addEventListener("click", () => { SND.toggle(); paintMute(); }); paintMute();
+
+/* ============ 震屏 ============ */
+function quake(px, ms) {
+  if (still) return;
+  const k = []; for (let i = 0; i < 12; i++) { const a = px * (1 - i / 12); k.push({ transform: `translate(${(Math.random() - .5) * 2 * a}px,${(Math.random() - .5) * 2 * a}px) rotate(${(Math.random() - .5) * a * .08}deg)` }); }
+  k.push({ transform: "none" });
+  ["main", "#fxstage"].forEach(q => document.querySelector(q).animate(k, { duration: ms, easing: "linear" }));
+}
+
+/* ============ 尺寸：桌面一排 5 张，窄屏 3+2 两排 ============ */
+let L = {};
+function layout() {
+  const W = table.clientWidth, H = table.clientHeight, gap = W < 640 ? 10 : 22;
+  const row = W >= 640;
+  const cw = row ? Math.min(210, (W - 48 - gap * 4) / 5, H * .78 / 1.46) : Math.min(150, (W - 28 - gap * 2) / 3, H * .44 / 1.46);
+  const ch = cw * 1.46;
+  const pos = row
+    ? [0,1,2,3,4].map(i => ({ x: (i - 2) * (cw + gap), y: Math.abs(i - 2) * 10, r: (i - 2) * 3 }))
+    : [[-1,-1],[0,-1],[1,-1],[-.5,1],[.5,1]].map(([c, r]) => ({ x: c * (cw + gap), y: r * (ch / 2 + gap / 2), r: c * 2 }));
+  L = { cw, ch, pw: Math.min(cw * 1.32, 280), pos };
+  table.style.setProperty("--cw", cw + "px");
+  table.style.setProperty("--pw", L.pw + "px");
+}
+new ResizeObserver(() => { layout(); if (state === "dealt" || state === "done") slots.forEach((s, i) => place(s, L.pos[i])); }).observe(table);
+layout();
+const tf = ({ x = 0, y = 0, r = 0, s = 1 }) => `translate(-50%,-50%) translate(${x}px,${y}px) rotate(${r}deg) scale(${s})`;
+const place = (el, p) => { el.style.transform = tf(p); };
+
+/* ============ 卡牌 DOM。卡包一出现就先抽好，这样撕包时的光就能「剧透」最高稀有度 ============ */
+let slots = [], drawn = [], flippedN = 0, best = "common";
+function cardHTML(d, rk) {
+  const [a1, a2, a3] = PAL[d.pal], R = RAR[rk];
+  return `<div class="card ${R.cls}" style="--a1:${a1};--a2:${a2};--a3:${a3}"><div class="frame">
+    <div class="art"><div class="photo" style="background-image:url('${d.art}')"></div><div class="foil"></div><div class="shade"></div>
+      <span class="rar">${R.chip}</span>
+      <div class="who"><span class="role">${d.role}</span><span class="name">${d.name}</span></div>
+      <div class="stats">${d.stats.map(([i, v, l]) => `<div><b>${i ? `<i style="font-style:normal">${i}</i>` : ""}${v}</b><small>${l}</small></div>`).join("")}</div>
+    </div><div class="foot">Code &amp; Play · 2026</div><div class="badge"><span>${d.ini}</span></div></div></div>`;
+}
+function buildSlots() {
+  slotsEl.innerHTML = ""; slots = []; flippedN = 0;
+  const arts = [...POOL].sort(() => Math.random() - .5).slice(0, 5);
+  const rks = [0,1,2,3].map(() => roll("common")); rks.push(roll("rare"));
+  rks.sort((a, b) => RANK.indexOf(a) - RANK.indexOf(b));     // 越稀有越靠后，留到最后翻
+  drawn = rks; best = rks[4];
+  arts.forEach((d, i) => {
+    const s = document.createElement("div");
+    s.className = "slot hidden"; s.dataset.r = rks[i]; s.dataset.name = `${d.name} · ${d.role}`; s.style.setProperty("--glow-c", RAR[rks[i]].glow);
+    s.innerHTML = `<div class="aura"></div><div class="tiltwrap"><div class="flipper">
+      <div class="face back"><div class="back-in"><div class="back-logo">✦</div><div class="back-name">LUCKY DROP</div></div></div>
+      <div class="face front">${cardHTML(d, rks[i])}</div></div></div>`;
+    s.addEventListener("click", () => flip(s));
+    slotsEl.appendChild(s); slots.push(s);
+  });
+  const bc = best === "rare" ? "#9cc4ff" : RAR[best].glow;
+  pack.style.setProperty("--bc", bc); beam.style.setProperty("--bc", bc);
+}
+buildSlots();
+
+/* ============ 指针让卡包表面的光泽跟着走 ============ */
+pack.addEventListener("pointermove", e => { const r = pack.getBoundingClientRect(); pack.style.setProperty("--px", ((e.clientX - r.left) / r.width * 100).toFixed(1)); });
+
+/* ============ 撕包：拖动 = 撕开进度 p，过半松手自动撕完 ============ */
+let state = "idle", drag = null;
+const setP = p => pack.style.setProperty("--p", p.toFixed(3));
+pack.addEventListener("pointerdown", e => {
+  if (state !== "idle") return;
+  drag = { x: e.clientX, w: pack.getBoundingClientRect().width };
+  pack.setPointerCapture(e.pointerId); pack.style.cursor = "grabbing";
+});
+pack.addEventListener("pointermove", e => {
+  if (!drag) return;
+  const p = Math.max(0, Math.min(1, (e.clientX - drag.x) / (drag.w * .85)));
+  setP(p);
+  const r = pack.getBoundingClientRect();
+  if (Math.random() < .6) fx.spark(r.left + r.width * p, r.top + r.height * .15, ["#fff", getComputedStyle(pack).getPropertyValue("--bc")], 4, 2.5);
+});
+pack.addEventListener("pointerup", () => {
+  if (!drag) return;
+  const p = +pack.style.getPropertyValue("--p") || 0; drag = null; pack.style.cursor = "";
+  if (p > .55) tear(p); else animP(p, 0, 220);
+});
+function animP(from, to, ms) {
+  return new Promise(res => { const t0 = performance.now();
+    const step = now => { const k = Math.min(1, (now - t0) / ms); setP(from + (to - from) * k); k < 1 ? requestAnimationFrame(step) : res(); };
+    requestAnimationFrame(step); });
+}
+
+/* ============ 流程：idle → tearing → dealt → (逐张翻) → done ============ */
+async function tear(fromP = 0) {
+  if (state !== "idle") return;
+  state = "tearing"; cta.disabled = true; hint.textContent = "";
+  // 1. 蓄力：卡包发抖，撕口漏光，低频轰鸣
+  if (!still) { pack.classList.add("tremble"); SND.rumble(.9); await animP(fromP, 1, 820); pack.classList.remove("tremble"); } else setP(1);
+  // 2. 撕开：顶条飞走、火花、震屏、光柱冲天（颜色 = 这包最高稀有度）
+  SND.tear(); SND.boomSoft(); quake(best === "gold" ? 16 : best === "holo" ? 11 : 7, 520);
+  pack.classList.add("torn");
+  const r = pack.getBoundingClientRect(), bc = getComputedStyle(pack).getPropertyValue("--bc");
+  fx.spark(r.left + r.width * .5, r.top + r.height * .15, ["#fff", bc, "#ffd23f", "#ff5fa2", "#7df9ff"], 120, 9);
+  fx.fountain(r.left + r.width * .5, r.top + r.height * .15, ["#fff", bc], best === "gold" ? 160 : 90);
+  const top = pack.querySelector(".pack-top");
+  top.animate([{ transform: getComputedStyle(top).transform }, { transform: "translate(220px,-260px) rotate(62deg)", opacity: 0 }],
+    { duration: 700, easing: "cubic-bezier(.15,.8,.35,1)", fill: "forwards" });
+  beam.animate([{ opacity: 0, transform: "scaleY(.1) scaleX(.4)" }, { opacity: 1, transform: "scaleY(1) scaleX(1.15)", offset: .35 }, { opacity: .85, transform: "scaleY(1) scaleX(1)" }],
+    { duration: 900, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
+  hint.textContent = { gold: "金光冲天……这包有传说！", holo: "紫光！这包有全息卡", rare: "蓝光，保底稀有" }[best] || "";
+  // 3. 卡片从包里猛地射出，在空中散开
+  const ph = L.pw * 40 / 26, s0 = L.pw * .84 / L.cw;
+  slots.forEach((s, i) => { s.classList.remove("hidden"); place(s, { y: i * 2, s: s0 }); });
+  await wait(180);
+  SND.whoosh(); SND.whoosh(.12);
+  await Promise.all(slots.map((s, i) => s.animate(
+    [{ transform: s.style.transform }, { transform: tf({ x: (i - 2) * 26, y: -ph * .78 - i * 6, r: (i - 2) * 9, s: s0 * 1.04 }) }],
+    { duration: 620, delay: (4 - i) * 45, easing: "cubic-bezier(.2,1.5,.45,1)", fill: "forwards" }).finished));
+  slots.forEach((s, i) => place(s, { x: (i - 2) * 26, y: -ph * .78 - i * 6, r: (i - 2) * 9, s: s0 * 1.04 }));
+  pack.querySelector(".pack-body").animate([{ transform: "none", opacity: 1 }, { transform: "translateY(130%) rotate(12deg)", opacity: 0 }],
+    { duration: 520, easing: "cubic-bezier(.5,0,.75,0)", fill: "forwards" });
+  beam.animate([{ opacity: .85 }, { opacity: 0 }], { duration: 900, delay: 300, fill: "forwards" });
+  await wait(200);
+  // 4. 发牌：一张张甩到桌上，落桌时有轻微震动
+  await Promise.all(slots.map((s, i) => { s.style.zIndex = 2 + i; return s.animate(
+    [{ transform: s.style.transform }, { transform: tf({ ...L.pos[i], s: 1.08 }), offset: .8 }, { transform: tf(L.pos[i]) }],
+    { duration: 560, delay: i * 110, easing: "cubic-bezier(.3,.9,.4,1)", fill: "forwards" }).finished.then(() => { SND.tick(i); }); }));
+  quake(3, 200);
+  slots.forEach((s, i) => { s.getAnimations().forEach(a => a.cancel()); place(s, L.pos[i]); });
+  state = "dealt";
+  hint.textContent = "点卡片逐张翻开，最后一张保底稀有以上";
+  cta.textContent = "全部翻开"; cta.disabled = false;
+}
+
+/* 翻牌排队：特写动画共用一个舞台，两张同时翻会互相打架（按钮失灵、卡被藏起来），所以所有翻牌串行执行 */
+let chain = Promise.resolve(), pending = 0;
+function flip(s) {
+  if (state !== "dealt" || s.classList.contains("flipped") || s.dataset.queued) return chain;
+  s.dataset.queued = 1; pending++; cta.disabled = true;
+  chain = chain.then(() => doFlip(s)).catch(e => console.error("flip failed", e)).finally(() => {
+    pending--; if (state === "dealt" && !pending) cta.disabled = false;
+  });
+  return chain;
+}
+async function doFlip(s) {
+  if (s.classList.contains("flipped")) return;
+  const rk = s.dataset.r, R = RAR[rk];
+  if (R.big && !still) await bigReveal(s);
+  else {
+    if (R.charge && !still) { s.classList.add("charge"); SND.charge(R.charge + .1); await wait(R.charge * 1000); s.classList.remove("charge"); }
+    s.classList.add("flipped");
+    s.animate([{ scale: 1 }, { scale: 1.14, offset: .4 }, { scale: 1 }], { duration: 700, easing: "cubic-bezier(.3,1.4,.5,1)" });
+    await wait(330);
+    const b = s.getBoundingClientRect(), cx = b.left + b.width / 2, cy = b.top + b.height / 2;
+    if (rk === "rare") { SND.rare(); quake(5, 260); ring(s, R.glow); fx.spark(cx, cy, ["#6fa8ff", "#ffffff", "#bfe0ff"], 70, 7); }
+    else { SND.common(); fx.spark(cx, cy, ["#ffffff"], 18, 3); }
+  }
+  enableTilt(s);
+  flippedN++;
+  if (flippedN === slots.length) finish();
+}
+function ring(s, color) {
+  const el = document.createElement("div"); el.className = "ring"; el.style.setProperty("--gc", color);
+  const b = s.getBoundingClientRect(), t = table.getBoundingClientRect();
+  el.style.left = b.left - t.left + b.width / 2 + "px"; el.style.top = b.top - t.top + b.height / 2 + "px";
+  table.appendChild(el);
+  el.animate([{ width: "40px", height: "40px", opacity: 1, borderWidth: "8px" }, { width: b.width * 2.6 + "px", height: b.width * 2.6 + "px", opacity: 0, borderWidth: "1px" }],
+    { duration: 650, easing: "cubic-bezier(.1,.8,.3,1)" }).finished.then(() => el.remove());
+}
+
+/* ============ 主角特写：全息和金卡飞到屏幕中央，暗场蓄力 → 定格 → 旋转翻面 → 冲击波 + 横幅 → 飞回原位 ============ */
+const stage = $("#fxstage"), show = $("#show"), banner = $("#banner");
+async function bigReveal(s) {
+  const rk = s.dataset.r, R = RAR[rk], gold = rk === "gold";
+  const sw = Math.min(innerWidth * .62, innerHeight * .5 / 1.46 * 1.4, 360);
+  stage.style.setProperty("--gc", R.glow); stage.style.setProperty("--sw", sw + "px");
+  banner.style.setProperty("--bt", R.text);
+  banner.querySelector("b").textContent = R.title; banner.querySelector("span").textContent = s.dataset.name.toUpperCase();
+  const b = s.getBoundingClientRect(), cx = innerWidth / 2, cy = innerHeight * .46;
+  const from = `translate(-50%,-50%) translate(${b.left + b.width / 2 - cx}px,${b.top + b.height / 2 - cy}px) scale(${b.width / sw})`;
+  const mid = "translate(-50%,-50%) scale(1)";
+  show.innerHTML = `<div class="aura"></div><div class="shaker"></div>`;
+  const fl = s.querySelector(".flipper").cloneNode(true); fl.style.transition = "none"; fl.style.transform = "rotateY(0deg)";
+  show.querySelector(".shaker").appendChild(fl);
+  const aura = show.querySelector(".aura"), shaker = show.querySelector(".shaker");
+  const [dim, rays, halo, shock] = ["dim", "godrays", "halo", "shock"].map(c => stage.querySelector("." + c));
+  [dim, rays, halo, shock, banner].forEach(el => el.getAnimations().forEach(a => a.cancel()));
+  s.style.visibility = "hidden"; stage.hidden = false;
+
+  // 飞到中央 + 暗场
+  dim.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 450, fill: "forwards" });
+  SND.whoosh();
+  await show.animate([{ transform: from }, { transform: mid }], { duration: 600, easing: "cubic-bezier(.2,1.25,.4,1)", fill: "forwards" }).finished;
+  // 蓄力：抖动越来越猛，光圈和光芒越来越亮
+  const T = R.charge * 1000;
+  SND.charge(R.charge + .15);
+  aura.animate([{ opacity: 0, scale: .6 }, { opacity: 1, scale: 1.15 }], { duration: T, easing: "ease-in", fill: "forwards" });
+  rays.animate([{ opacity: 0 }, { opacity: .35 }], { duration: T, easing: "ease-in", fill: "forwards" });
+  halo.animate([{ opacity: 0, scale: .4 }, { opacity: .55, scale: .9 }], { duration: T, easing: "ease-in", fill: "forwards" });
+  const steps = Math.round(T / 45), k = [];
+  for (let i = 0; i <= steps; i++) { const a = 1 + (i / steps) ** 2 * (gold ? 14 : 9); k.push({ transform: `translate(${(Math.random() - .5) * a}px,${(Math.random() - .5) * a}px) rotate(${(Math.random() - .5) * a * .35}deg)` }); }
+  await shaker.animate(k, { duration: T, easing: "linear" }).finished;
+  for (let i = 0; i < (gold ? 3 : 2); i++) { const bb = show.getBoundingClientRect(); fx.spark(bb.left + Math.random() * bb.width, bb.top + Math.random() * bb.height, [R.glow, "#fff"], 12, 4); }
+  // 定格一下（hit-stop），再旋转翻面
+  await show.animate([{ transform: mid }, { transform: "translate(-50%,-50%) scale(.9)" }], { duration: 140, easing: "ease-in", fill: "forwards" }).finished;
+  show.animate([{ transform: "translate(-50%,-50%) scale(.9)" }, { transform: "translate(-50%,-50%) scale(1.12)", offset: .45 }, { transform: mid }], { duration: 1000, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
+  fl.animate([{ transform: "rotateY(0deg)" }, { transform: `rotateY(${gold ? 900 : 540}deg)` }], { duration: gold ? 1150 : 900, easing: "cubic-bezier(.15,.85,.25,1)", fill: "forwards" });
+  await wait(gold ? 260 : 220);
+  // 爆点
+  gold ? SND.gold() : SND.holo();
+  flash(gold ? 1 : .7);
+  quake(gold ? 22 : 14, gold ? 700 : 500);
+  shock.animate([{ opacity: 1, width: "60px", height: "60px", borderWidth: "14px" }, { opacity: 0, width: "180vmax", height: "180vmax", borderWidth: "1px" }], { duration: 900, easing: "cubic-bezier(.1,.75,.3,1)" });
+  rays.animate([{ opacity: .35 }, { opacity: 1, offset: .15 }, { opacity: .75 }], { duration: 1400, fill: "forwards" });
+  halo.animate([{ opacity: .55, scale: .9 }, { opacity: 1, scale: 1.25, offset: .2 }, { opacity: .7, scale: 1.05 }], { duration: 1400, fill: "forwards" });
+  aura.animate([{ opacity: 1 }, { opacity: .7 }], { duration: 1400, fill: "forwards" });
+  const cols = gold ? ["#ffd23f", "#fff3c4", "#ff9d00", "#ffffff"] : ["#ff2e88", "#ffcf3a", "#39ffb0", "#3ab8ff", "#b03aff", "#ffffff"];
+  fx.spark(cx, cy, cols, gold ? 260 : 180, gold ? 14 : 11);
+  if (gold) { fx.confetti(160); [300, 650, 1000].forEach(ms => setTimeout(() => fx.spark(innerWidth * (.15 + Math.random() * .7), innerHeight * (.15 + Math.random() * .35), cols, 90, 8), ms)); }
+  banner.animate([{ opacity: 0, transform: "scale(2.8)", filter: "blur(10px)" }, { opacity: 1, transform: "scale(.94)", filter: "blur(0)", offset: .55 }, { opacity: 1, transform: "scale(1)" }],
+    { duration: 520, easing: "cubic-bezier(.2,.9,.3,1)", fill: "forwards" });
+  await wait(gold ? 2300 : 1800);
+  // 收场：横幅退出，卡飞回原位
+  banner.animate([{ opacity: 1 }, { opacity: 0, transform: "translateY(20px)" }], { duration: 300, fill: "forwards" });
+  [dim, rays, halo].forEach(el => el.animate([{ opacity: getComputedStyle(el).opacity }, { opacity: 0 }], { duration: 500, fill: "forwards" }));
+  aura.animate([{ opacity: .7 }, { opacity: 0 }], { duration: 300, fill: "forwards" });
+  s.querySelector(".flipper").style.transition = "none";
+  s.classList.add("flipped");
+  await show.animate([{ transform: mid }, { transform: from }], { duration: 520, easing: "cubic-bezier(.5,0,.3,1)", fill: "forwards" }).finished;
+  s.style.visibility = ""; stage.hidden = true; show.innerHTML = "";
+  requestAnimationFrame(() => s.querySelector(".flipper").style.transition = "");
+  quake(4, 180); ring(s, R.glow);
+}
+
+function enableTilt(s) {
+  const tw = s.querySelector(".tiltwrap"), card = s.querySelector(".card");
+  tw.addEventListener("mouseenter", () => card.style.setProperty("--hov", 1));
+  tw.addEventListener("mouseleave", () => card.style.setProperty("--hov", 0));
+  tw.addEventListener("tiltChange", e => { card.style.setProperty("--px", e.detail.percentageX.toFixed(1)); card.style.setProperty("--py", e.detail.percentageY.toFixed(1)); });
+  if (window.VanillaTilt && !still) VanillaTilt.init(tw, { max: 16, speed: 600, perspective: 900, scale: 1.06, glare: true, "max-glare": .3 });
+}
+function finish() {
+  state = "done";
+  const count = RANK.slice().reverse().map(k => [k, drawn.filter(x => x === k).length]).filter(([, n]) => n);
+  summary.innerHTML = count.map(([k, n]) => `<span>${RAR[k].zh} × ${n}</span>`).join("");
+  hint.textContent = "把鼠标移到卡上看倾斜和反光";
+  cta.textContent = "再开一包 ↻"; cta.disabled = false; ctaLock = performance.now() + 600;
+}
+function reset() {
+  slots.forEach(s => s.querySelector(".tiltwrap").vanillaTilt?.destroy());
+  summary.innerHTML = "";
+  pack.classList.remove("torn"); setP(0);
+  pack.querySelectorAll(".pack-top,.pack-body").forEach(el => el.getAnimations().forEach(a => a.cancel()));
+  beam.getAnimations().forEach(a => a.cancel());
+  buildSlots();
+  pack.animate([{ opacity: 0, transform: "translateY(40px) scale(.9)" }, { opacity: 1, transform: "none" }], { duration: 500, easing: "cubic-bezier(.3,1.4,.5,1)" });
+  chain = Promise.resolve(); pending = 0; ctaLock = performance.now() + 600;
+  state = "idle"; hint.textContent = "✂ 沿虚线划开卡包"; cta.textContent = "撕开卡包 ✂"; cta.disabled = false;
+}
+let ctaLock = 0;
+cta.addEventListener("click", async () => {
+  if (performance.now() < ctaLock) return;
+  if (state === "idle") tear(0);
+  else if (state === "dealt") { for (const s of slots) if (!s.classList.contains("flipped") && !s.dataset.queued) { flip(s); chain = chain.then(() => wait(RAR[s.dataset.r].big ? 300 : 180)); } }
+  else if (state === "done") reset();
+});
+function flash(a = 1) { $("#flash").animate([{ opacity: 0 }, { opacity: a, offset: .12 }, { opacity: 0 }], { duration: 1000, easing: "ease-out" }); }
+
+/* ============ 粒子：全屏 canvas，火花 + 喷泉 + 彩带 ============ */
+const fx = (() => {
+  const c = $("#fx"), g = c.getContext("2d"), P = [];
+  const size = () => { const d = Math.min(devicePixelRatio, 2); c.width = innerWidth * d; c.height = innerHeight * d; g.setTransform(d, 0, 0, d, 0, 0); };
+  addEventListener("resize", size); size();
+  const loop = () => {
+    g.clearRect(0, 0, innerWidth, innerHeight);
+    g.globalCompositeOperation = "lighter";
+    for (let i = P.length - 1; i >= 0; i--) {
+      const p = P[i]; p.t += 1 / 60; p.vy += p.g; p.vx *= p.drag; p.vy *= p.drag; p.x += p.vx; p.y += p.vy; p.rot += p.vr;
+      const a = Math.max(0, 1 - p.t / p.life);
+      if (a <= 0 || p.y > innerHeight + 40) { P.splice(i, 1); continue; }
+      g.globalAlpha = a; g.fillStyle = p.c;
+      if (p.kind === "ribbon") { g.globalCompositeOperation = "source-over"; g.save(); g.translate(p.x, p.y); g.rotate(p.rot); g.fillRect(-p.s, -p.s * .4, p.s * 2, p.s * .8 * Math.abs(Math.cos(p.t * 8))); g.restore(); g.globalCompositeOperation = "lighter"; }
+      else if (p.kind === "streak") { g.strokeStyle = p.c; g.lineWidth = p.s; g.beginPath(); g.moveTo(p.x, p.y); g.lineTo(p.x - p.vx * 3, p.y - p.vy * 3); g.stroke(); }
+      else { g.beginPath(); g.arc(p.x, p.y, p.s * a + .5, 0, 6.283); g.fill(); }
+    }
+    g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; requestAnimationFrame(loop);
+  };
+  requestAnimationFrame(loop);
+  return {
+    spark(x, y, cols, n, speed) { if (still) return; for (let i = 0; i < n; i++) { const a = Math.random() * 6.283, v = speed * (.3 + Math.random());
+      P.push({ kind: i % 3 ? "dot" : "streak", x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - speed * .25, g: .14, drag: .975, s: 1.4 + Math.random() * 2.6, c: cols[i % cols.length], t: 0, life: .7 + Math.random() * .9, rot: 0, vr: 0 }); } },
+    fountain(x, y, cols, n) { if (still) return; for (let i = 0; i < n; i++) {
+      P.push({ kind: "streak", x: x + (Math.random() - .5) * 40, y, vx: (Math.random() - .5) * 3, vy: -6 - Math.random() * 10, g: .18, drag: .985, s: 1.2 + Math.random() * 2, c: cols[i % cols.length], t: 0, life: 1.1 + Math.random() * .8, rot: 0, vr: 0 }); } },
+    confetti(n) { if (still) return; const cols = ["#ffd23f", "#ff5fa2", "#7df9ff", "#b884f5", "#7cffb2", "#ffffff"];
+      for (let i = 0; i < n; i++) P.push({ kind: "ribbon", x: Math.random() * innerWidth, y: -20 - Math.random() * 260, vx: (Math.random() - .5) * 2, vy: 2 + Math.random() * 3, g: .05, drag: .995,
+        s: 4 + Math.random() * 5, c: cols[i % cols.length], t: 0, life: 4.5, rot: Math.random() * 6, vr: (Math.random() - .5) * .3 }); },
+  };
+})();
+</script>
+</body>
+</html>

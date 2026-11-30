@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>滑动支付</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=Inter+Tight:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+/* 这一页是「等离子」主题，明暗模式下都用深色背景，粒子用叠加发光才好看 */
+:root{--bg:#07060b;--glow:#1d1440;--ink:#f3f2ef;--muted:#8f8b97;--phone:#0f0e15;--line:#242130;
+  --num:"Bricolage Grotesque","Inter Tight",system-ui,sans-serif;--ui:"Inter Tight",system-ui,-apple-system,"PingFang SC",sans-serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{overflow-x:hidden}
+body{background:radial-gradient(700px 600px at 50% 45%,var(--glow),transparent 70%),var(--bg);color:var(--ink);font-family:var(--ui);min-height:100vh;-webkit-font-smoothing:antialiased;padding:0 16px 48px}
+header{max-width:960px;margin:auto;padding:30px 8px 22px}
+h1{font:800 clamp(30px,4.4vw,50px)/1 var(--num);letter-spacing:-.035em}
+header p{color:var(--muted);margin-top:10px;font-size:15px;line-height:1.5}
+
+.phone{position:relative;max-width:390px;margin:0 auto;aspect-ratio:390/760;max-height:78vh;background:var(--phone);border-radius:48px;padding:70px 24px 28px;
+  box-shadow:0 0 0 10px #1a1822,0 0 0 11px #2c2937,0 40px 120px rgba(60,30,160,.35);display:flex;flex-direction:column;overflow:hidden}
+.island{position:absolute;left:50%;top:14px;translate:-50% 0;width:118px;height:34px;border-radius:20px;background:#000;z-index:3;display:flex;align-items:center;gap:10px;padding:0 12px;overflow:hidden;
+  transition:width .55s var(--spring),height .55s var(--spring),border-radius .55s,box-shadow .5s}
+.island.open{width:min(320px,86%);height:64px;border-radius:32px;box-shadow:0 0 30px rgba(125,249,255,.35)}
+.island .logo{flex:none;width:40px;height:40px;border-radius:50%;display:grid;place-items:center;opacity:0;transform:scale(.4);transition:all .4s var(--spring) .15s;
+  background:conic-gradient(from 0deg,#7df9ff,#b884f5,#ff5fa2,#7df9ff);box-shadow:0 0 18px #7df9ff}
+.island .logo b{width:32px;height:32px;border-radius:50%;background:#000;display:grid;place-items:center;font:800 16px var(--ui);color:#7df9ff}
+.island .txt{opacity:0;transform:translateY(6px);transition:all .35s .2s;white-space:nowrap}
+.island .txt b{display:block;font:800 15px/1.1 var(--num)}.island .txt small{font:700 11px var(--ui);color:var(--muted)}
+.island.open .logo,.island.open .txt{opacity:1;transform:none}
+
+.to{display:flex;align-items:center;gap:12px}
+.avatar{width:48px;height:48px;border-radius:50%;background:radial-gradient(circle at 35% 30%,#fff1b8,#ffbf2e 55%,#ff6a13);display:grid;place-items:center;font:800 17px var(--num);color:#2a1300}
+.to small{display:block;color:var(--muted);font:700 12px var(--ui)}.to b{font:800 17px var(--ui)}
+.amount{margin-top:auto;text-align:center;transition:opacity .2s}
+.amount .lbl{color:var(--muted);font:700 13px var(--ui);letter-spacing:.1em}
+.amount .v{font:800 clamp(54px,15vw,72px)/1.05 var(--num);letter-spacing:-.04em;margin-top:8px;font-variant-numeric:tabular-nums;display:inline-block}
+.amount .note{display:inline-block;margin-top:12px;background:#1c1a24;border-radius:99px;padding:7px 12px;font:700 12px var(--ui);color:#c9c5d2}
+.amount.gone{opacity:0}
+.done{position:absolute;left:0;right:0;top:44%;text-align:center;opacity:0;transform:scale(.8);transition:all .5s var(--spring);pointer-events:none}
+.done.on{opacity:1;transform:none}
+.done .ok{width:74px;height:74px;margin:0 auto;border-radius:50%;display:grid;place-items:center;font:800 34px var(--ui);color:#07060b;background:linear-gradient(135deg,#7df9ff,#7cffb2);box-shadow:0 0 40px rgba(125,249,255,.6)}
+.done b{display:block;margin-top:14px;font:800 24px var(--num)}.done small{color:var(--muted);font:700 13px var(--ui)}
+.bal{margin-top:auto;display:flex;justify-content:space-between;align-items:center;background:#16141d;border:1px solid var(--line);border-radius:18px;padding:14px 16px}
+.bal small{color:var(--muted);font:700 12px var(--ui)}.bal b{font:800 20px var(--num);font-variant-numeric:tabular-nums}
+.bal b.drop{color:#7df9ff;text-shadow:0 0 14px rgba(125,249,255,.7)}
+
+.slider{position:relative;margin-top:14px;height:68px;border-radius:999px;background:#1a1822;border:1px solid var(--line);overflow:hidden;touch-action:none;user-select:none}
+.slider .fill{position:absolute;inset:0;width:calc(var(--p,0) * (100% - 64px) + 64px);border-radius:999px;background:linear-gradient(90deg,#5b3df5,#b884f5,#ff5fa2);opacity:.85}
+.slider .hint{position:absolute;inset:0;display:grid;place-items:center;font:800 16px var(--ui);letter-spacing:.06em;color:transparent;
+  background:linear-gradient(90deg,#6d6979 0%,#fff 45%,#6d6979 60%) 0 0/200% 100%;-webkit-background-clip:text;background-clip:text;animation:shine 2.2s linear infinite;opacity:calc(1 - var(--p,0) * 1.6)}
+@keyframes shine{to{background-position:-200% 0}}
+.slider .thumb{position:absolute;left:4px;top:4px;width:60px;height:60px;border-radius:50%;border:0;background:#fff;color:#161616;font:800 22px var(--ui);cursor:grab;
+  transform:translateX(calc(var(--p,0) * (var(--w,300px) - 68px)));box-shadow:0 4px 14px rgba(0,0,0,.4)}
+.slider.snap .thumb,.slider.snap .fill{transition:transform .45s var(--spring),width .45s var(--spring)}
+.slider.paid .thumb{background:#7cffb2}
+.again{display:block;margin:16px auto 0;border:0;background:none;color:var(--muted);font:800 13px var(--ui);text-decoration:underline;cursor:pointer;visibility:hidden}
+.again.on{visibility:visible}
+#fx{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:40}
+.flash{position:fixed;inset:0;pointer-events:none;z-index:39;background:radial-gradient(circle at 50% 40%,rgba(125,249,255,.55),transparent 60%);opacity:0}
+</style>
+</head>
+<body>
+<header>
+  <h1>滑动支付</h1>
+  <p>把白色圆钮拖到最右边完成支付（也可以先点圆钮再按回车）。金额会炸成等离子粒子，被吸进顶部的「灵动岛」，然后余额扣掉。</p>
+</header>
+
+<main class="phone" id="phone">
+  <div class="island" id="island"><div class="logo"><b>✓</b></div><div class="txt"><b id="iAmt">已支付 ¥2,500.00</b><small>Aurora Home 旗舰店</small></div></div>
+  <div class="to"><div class="avatar">AH</div><div><small>付款给</small><b>Aurora Home 旗舰店</b></div></div>
+  <div class="amount" id="amount"><div class="lbl">支付金额</div><div class="v" id="amtV">¥2,500</div><br><span class="note">大促订单 #BF2026-0418</span></div>
+  <div class="done" id="done"><div class="ok">✓</div><b>支付成功</b><small>订单已同步给商家</small></div>
+  <div class="bal"><small>钱包余额</small><b id="bal">¥8,420.00</b></div>
+  <div class="slider" id="slider"><div class="fill"></div><div class="hint">滑动支付 →→</div><button class="thumb" id="thumb" type="button" aria-label="拖到右边完成支付">→</button></div>
+  <button class="again" id="again" type="button">再付一次</button>
+</main>
+<div class="flash" id="flash"></div>
+<canvas id="fx"></canvas>
+
+<script>
+const $ = s => document.querySelector(s);
+const AMOUNT = 2500, BAL = 8420;
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const fmt = n => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+/* ============ 滑块 ============ */
+const slider = $("#slider"), thumb = $("#thumb");
+let p = 0, drag = null, paid = false;
+const setP = v => { p = v; slider.style.setProperty("--p", v.toFixed(4)); };
+const measure = () => slider.style.setProperty("--w", slider.clientWidth + "px");
+new ResizeObserver(measure).observe(slider); measure();
+thumb.addEventListener("pointerdown", e => { if (paid) return; drag = { x: e.clientX, p0: p }; slider.classList.remove("snap"); thumb.setPointerCapture(e.pointerId); thumb.style.cursor = "grabbing"; });
+thumb.addEventListener("pointermove", e => { if (!drag) return; setP(Math.max(0, Math.min(1, drag.p0 + (e.clientX - drag.x) / (slider.clientWidth - 68)))); });
+thumb.addEventListener("pointerup", () => { if (!drag) return; drag = null; thumb.style.cursor = ""; slider.classList.add("snap"); if (p > .9) { setP(1); pay(); } else setP(0); });
+thumb.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && !paid) { e.preventDefault(); slider.classList.add("snap"); setP(1); pay(); } });
+
+/* ============ 等离子粒子：从金额文字的像素里生成，炸开后螺旋着被吸进灵动岛 ============ */
+const cv = $("#fx"), g = cv.getContext("2d");
+let parts = [], rings = [], raf = 0;
+const size = () => { const d = Math.min(devicePixelRatio, 2); cv.width = innerWidth * d; cv.height = innerHeight * d; g.setTransform(d, 0, 0, d, 0, 0); };
+addEventListener("resize", size); size();
+function textPixels(el, step) {
+  const r = el.getBoundingClientRect(), cs = getComputedStyle(el), c = document.createElement("canvas"), x = c.getContext("2d");
+  c.width = Math.ceil(r.width); c.height = Math.ceil(r.height);
+  x.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; x.textBaseline = "middle"; x.fillStyle = "#fff";
+  x.fillText(el.textContent, 0, r.height / 2);
+  const d = x.getImageData(0, 0, c.width, c.height).data, pts = [];
+  for (let y = 0; y < c.height; y += step) for (let xx = 0; xx < c.width; xx += step) if (d[(y * c.width + xx) * 4 + 3] > 120) pts.push([r.left + xx, r.top + y]);
+  return pts;
+}
+function explode() {
+  const src = $("#amtV"), r = src.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const ir = $("#island").getBoundingClientRect(), ix = ir.left + ir.width / 2, iy = ir.top + ir.height / 2;
+  const pts = textPixels(src, innerWidth < 600 ? 2 : 2), t0 = performance.now();
+  parts = pts.map(([x, y], i) => {
+    const a = Math.atan2(y - cy, x - cx) + (Math.random() - .5) * 1.2, v = 380 + Math.random() * 900;
+    return { x0: x, y0: y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 120, ix, iy, t0, delay: Math.random() * .08,
+      spin: (Math.random() < .5 ? -1 : 1) * (4 + Math.random() * 5), rad: 60 + Math.random() * 160, a0: Math.random() * 6.28,
+      hue: 180 + Math.random() * 150, s: 1.2 + Math.random() * 2.4, life: 1.55 + Math.random() * .4 };
+  });
+  rings = [{ x: cx, y: cy, t0, c: "125,249,255" }, { x: cx, y: cy, t0: t0 + 120, c: "184,132,245" }];
+  if (!raf) raf = requestAnimationFrame(tick);
+}
+const smooth = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
+let absorbed = false;
+function tick(now) {
+  // 用 destination-out 一点点擦掉上一帧，留下拖尾
+  g.globalCompositeOperation = "destination-out"; g.fillStyle = "rgba(0,0,0,.24)"; g.fillRect(0, 0, innerWidth, innerHeight);
+  g.globalCompositeOperation = "lighter";
+  let alive = 0;
+  for (const q of parts) {
+    const t = (now - q.t0) / 1000 - q.delay; if (t < 0) { alive++; continue; }
+    if (t > q.life) continue; alive++;
+    const ex = q.x0 + q.vx * (1 - Math.exp(-t * 3.2)) / 3.2, ey = q.y0 + q.vy * (1 - Math.exp(-t * 3.2)) / 3.2 + 40 * t * t;
+    const s = smooth((t - .5) / (q.life - .55));
+    const ang = q.a0 + q.spin * s * 1.4, rr = q.rad * (1 - s);
+    const tx = q.ix + Math.cos(ang) * rr, ty = q.iy + Math.sin(ang) * rr * .55;
+    const x = ex + (tx - ex) * s, y = ey + (ty - ey) * s;
+    const a = Math.min(1, t * 6) * (1 - smooth((t - q.life + .25) / .25));
+    g.fillStyle = `hsla(${q.hue + t * 40},100%,${60 + 20 * (1 - s)}%,${a})`;
+    g.beginPath(); g.arc(x, y, q.s * (1 - s * .5), 0, 6.283); g.fill();
+  }
+  for (const rg of rings) {
+    const t = (now - rg.t0) / 1000; if (t < 0 || t > .9) continue; alive++;
+    g.strokeStyle = `rgba(${rg.c},${(1 - t / .9) * .9})`; g.lineWidth = 6 * (1 - t / .9) + 1;
+    g.beginPath(); g.arc(rg.x, rg.y, 20 + t * 520, 0, 6.283); g.stroke();
+  }
+  if (!absorbed && parts.length && now - parts[0].t0 > 1350) { absorbed = true; onAbsorb(); }
+  if (alive) raf = requestAnimationFrame(tick); else { raf = 0; g.clearRect(0, 0, innerWidth, innerHeight); }
+}
+
+/* ============ 流程 ============ */
+function flash() { $("#flash").animate([{ opacity: 0 }, { opacity: 1, offset: .15 }, { opacity: 0 }], { duration: 700, easing: "ease-out" }); }
+function countBal(from, to) {
+  const el = $("#bal"), t0 = performance.now(); el.classList.add("drop");
+  const step = now => { const k = Math.min(1, (now - t0) / 900), e = 1 - Math.pow(1 - k, 3); el.textContent = "¥" + fmt(from + (to - from) * e); if (k < 1) requestAnimationFrame(step); else setTimeout(() => el.classList.remove("drop"), 600); };
+  requestAnimationFrame(step);
+}
+function pay() {
+  if (paid) return; paid = true; slider.classList.add("paid"); thumb.textContent = "✓";
+  navigator.vibrate?.(30);
+  if (still) { $("#amount").classList.add("gone"); onAbsorb(); return; }
+  absorbed = false; flash(); explode();
+  requestAnimationFrame(() => $("#amount").classList.add("gone"));
+  $("#phone").animate([{ transform: "translate(0,0)" }, { transform: "translate(-6px,4px)" }, { transform: "translate(5px,-3px)" }, { transform: "translate(-3px,2px)" }, { transform: "none" }], { duration: 380 });
+}
+function onAbsorb() {
+  const isl = $("#island"); isl.classList.add("open");
+  $("#done").classList.add("on");
+  countBal(BAL, BAL - AMOUNT);
+  setTimeout(() => isl.classList.remove("open"), 2600);
+  setTimeout(() => $("#again").classList.add("on"), 900);
+}
+$("#again").addEventListener("click", () => {
+  paid = false; slider.classList.remove("paid"); thumb.textContent = "→"; setP(0);
+  $("#amount").classList.remove("gone"); $("#done").classList.remove("on"); $("#again").classList.remove("on");
+  $("#island").classList.remove("open"); $("#bal").textContent = "¥" + fmt(BAL);
+});
+</script>
+</body>
+</html>

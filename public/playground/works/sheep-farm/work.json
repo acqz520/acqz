@@ -1,0 +1,27 @@
+{
+  "no": 12,
+  "slug": "sheep-farm",
+  "title": "小羊牧场",
+  "titleEn": "SHEEP FARM",
+  "summary": "点一只小羊选中它，安排发呆、吃草、散步或蹦跶；点草地让它走过去，拖动转视角，滚轮缩放。",
+  "tags": [
+    "three.js",
+    "需联网",
+    "3D"
+  ],
+  "offline": false,
+  "prompts": [
+    {
+      "label": "给牧场加只小狗",
+      "text": "请改造我上传的 index.html：在 `makeSheep` 旁边新增一个 `makeDog` 函数，用 `SphereGeometry` 和 `CylinderGeometry` 拼一只小狗，加入 `sheep` 数组，状态机沿用 `update`，名字放进 `NAMES`。保留点选、`acts` 面板的四个动作、点草地走过去和 `separate` 互相避让。继续使用现有 importmap 里的 three@0.160.0，不要引入新依赖。改完请告诉我怎么在页面里验证小狗能被选中。"
+    },
+    {
+      "label": "增加一个「睡觉」动作",
+      "text": "请改造我上传的 index.html：在 `STATE_ZH` 和 `acts` 的按钮里增加 `sleep` 状态：羊趴下（降低 `body.position.y`、收起 `legs`）、头低下，并让呼吸 `breathe` 更慢。`setState`、`paintPanel` 要跟着改，保留原有四个动作和选中光圈。不要引入新依赖。改完请告诉我怎么验证切换到睡觉再切回其他状态是否正常。"
+    },
+    {
+      "label": "把牧场改成夜晚",
+      "text": "请改造我上传的 index.html：把天空渐变、`HemisphereLight`、`sun` 的颜色改成夜晚的蓝紫色，给 `scene` 加一些小星星，并在 `rail` 旁边放几盏发光的小灯。不改 `update` 的行为逻辑，保留拖动、缩放和暗色模式的 CSS。不要引入新依赖，不加载外部图片。改完请告诉我怎么验证阴影和羊的颜色是否仍然清楚。"
+    }
+  ]
+}

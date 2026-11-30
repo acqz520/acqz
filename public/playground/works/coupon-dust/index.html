@@ -1,0 +1,224 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>优惠券化尘</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700..800&family=Inter+Tight:wght@600;700;800&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f0efea; --glow:#ffffff; --ink:#161616; --muted:#7a776f; --sheet:#ffffff; --line:#ebe8e1; --chip:#f3f1ec;
+  --num:"Bricolage Grotesque","Inter Tight",system-ui,sans-serif;
+  --ui:"Inter Tight",system-ui,-apple-system,"PingFang SC",sans-serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0c0b10;--glow:#251c3d;--ink:#f3f2ef;--muted:#8f8b97;--sheet:#17151d;--line:#28252f;--chip:#211e28;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#0c0b10;--glow:#251c3d;--ink:#f3f2ef;--muted:#8f8b97;--sheet:#17151d;--line:#28252f;--chip:#211e28;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{overflow-x:hidden}
+body{background:radial-gradient(700px 600px at 50% 40%,var(--glow),transparent 70%),var(--bg);color:var(--ink);font-family:var(--ui);min-height:100vh;-webkit-font-smoothing:antialiased;padding:0 16px 48px}
+header{max-width:960px;margin:auto;padding:30px 8px 22px}
+h1{font:800 clamp(30px,4.4vw,50px)/1 var(--num);letter-spacing:-.035em}
+header p{color:var(--muted);margin-top:10px;font-size:15px;line-height:1.5}
+
+.sheet{max-width:440px;margin:0 auto;background:var(--sheet);border-radius:28px;padding:22px 20px 20px;box-shadow:0 30px 80px rgba(20,12,40,.16),0 2px 0 rgba(0,0,0,.03)}
+.top{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:14px}
+.top b{font:800 22px/1 var(--num);letter-spacing:-.02em}.top span{color:var(--muted);font:700 13px var(--ui)}
+.item{display:grid;grid-template-columns:52px 1fr auto;gap:12px;align-items:center;padding:10px 0;border-bottom:1px solid var(--line)}
+.thumb{width:52px;height:52px;border-radius:14px;background:var(--t);display:grid;place-items:center;font:800 20px var(--num);color:rgba(0,0,0,.55)}
+.item .n{font:800 15px/1.2 var(--ui)}.item .s{font:600 12px/1.4 var(--ui);color:var(--muted);margin-top:3px}
+.item .p{font:800 16px var(--num)}
+
+.sec{display:flex;justify-content:space-between;align-items:baseline;margin:18px 0 10px;font:800 13px var(--ui)}
+.sec small{color:var(--muted);font-weight:700}
+.coupons{display:flex;gap:10px;overflow-x:auto;padding:4px 2px 10px;margin:0 -2px;scrollbar-width:none}
+.coupon{position:relative;height:86px;border:0;cursor:pointer;color:#fff;text-align:left;padding:12px 12px 10px 14px;border-radius:12px;
+  background:linear-gradient(120deg,var(--c0),var(--c1));
+  -webkit-mask:radial-gradient(circle 6px at 0 50%,#0000 95%,#000) left/51% 16px repeat-y,radial-gradient(circle 6px at 100% 50%,#0000 95%,#000) right/51% 16px repeat-y;
+  mask:radial-gradient(circle 6px at 0 50%,#0000 95%,#000) left/51% 16px repeat-y,radial-gradient(circle 6px at 100% 50%,#0000 95%,#000) right/51% 16px repeat-y;
+  transition:opacity .12s,transform .25s var(--spring)}
+.coupon:hover{transform:translateY(-3px) rotate(-1deg)}
+.coupon b{display:block;font:800 26px/1 var(--num);letter-spacing:-.03em}
+.coupon b small{font-size:14px}
+.coupon span{display:block;margin-top:6px;font:700 11px/1.3 var(--ui);opacity:.92}
+.coupon i{position:absolute;right:10px;top:10px;font:800 10px/1 var(--ui);font-style:normal;background:rgba(0,0,0,.22);padding:4px 6px;border-radius:99px;letter-spacing:.06em}
+.coupon.used{opacity:0;pointer-events:none}
+.slot{position:relative;flex:1 0 112px;height:86px}
+.slot .ghost{position:absolute;inset:0;border:2px dashed var(--line);border-radius:12px;display:grid;place-items:center;font:800 12px var(--ui);color:var(--muted);opacity:0;transition:opacity .3s}
+.slot.empty .ghost{opacity:1}
+.slot .coupon{position:absolute;inset:0}
+
+.sum{margin-top:6px;border-top:1px solid var(--line);padding-top:12px}
+.row{display:flex;justify-content:space-between;align-items:center;font:700 14px/1 var(--ui);color:var(--muted);padding:6px 0}
+.row b{font:800 15px var(--num);color:var(--ink)}
+.disc{overflow:hidden;max-height:0;opacity:0;transition:max-height .45s var(--spring),opacity .3s,padding .3s;padding:0}
+.disc.on{max-height:44px;opacity:1;padding:6px 0}
+.disc .tag{display:inline-flex;align-items:center;gap:6px;background:var(--chip);color:var(--ink);border-radius:99px;padding:5px 6px 5px 10px;font:800 12px var(--ui)}
+.disc .tag button{border:0;background:var(--ink);color:var(--sheet);width:18px;height:18px;border-radius:50%;font:800 11px/1 var(--ui);cursor:pointer}
+.disc b{color:#e8442f}
+.total{display:flex;justify-content:space-between;align-items:flex-end;margin-top:10px;padding-top:12px;border-top:1px dashed var(--line)}
+.total > span{font:800 14px var(--ui);padding-bottom:8px}
+.total b{font:800 44px/1 var(--num);letter-spacing:-.04em;font-variant-numeric:tabular-nums;transition:text-shadow .4s}
+.total b.hit{text-shadow:0 0 18px var(--hit),0 0 2px var(--hit)}
+.total b small{font-size:22px;margin-right:2px}
+.save{height:18px;text-align:right;font:800 12px var(--ui);color:#e8442f;margin-top:4px}
+.pay{width:100%;margin-top:14px;border:3px solid var(--ink);background:#ffd23f;color:#161616;border-radius:999px;padding:15px;font:800 18px/1 var(--num);cursor:pointer;box-shadow:0 5px 0 var(--ink)}
+.pay:active{transform:translateY(3px);box-shadow:0 2px 0 var(--ink)}
+#dust{position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:50}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1>优惠券化尘</h1>
+  <p>点一张优惠券：它会碎成彩色粉尘，飞进「合计」里把金额扣掉。点「优惠」那行的 ✕ 撤销，粉尘会飞回去重新拼成券。换一张券时，旧券会先自己飞回去。</p>
+</header>
+
+<main class="sheet">
+  <div class="top"><b>确认订单</b><span>3 件商品</span></div>
+  <div class="item"><div class="thumb" style="--t:linear-gradient(135deg,#ffd3a5,#ff8a65)">香</div><div><div class="n">极光香薰灯</div><div class="s">落日橙 · 220V</div></div><div class="p">¥599</div></div>
+  <div class="item"><div class="thumb" style="--t:linear-gradient(135deg,#d6c8ff,#8f7cff)">枕</div><div><div class="n">云朵抱枕 × 2</div><div class="s">雾紫 · 45cm</div></div><div class="p">¥398</div></div>
+  <div class="item"><div class="thumb" style="--t:linear-gradient(135deg,#c8f5e6,#3ccfb0)">咖</div><div><div class="n">手冲咖啡套装</div><div class="s">新手入门款</div></div><div class="p">¥302</div></div>
+
+  <div class="sec">可用优惠券 <small>点一张试试</small></div>
+  <div class="coupons" id="coupons"></div>
+
+  <div class="sum">
+    <div class="row">商品小计 <b>¥1,299.00</b></div>
+    <div class="row">运费 <b id="ship">¥12.00</b></div>
+    <div class="row disc" id="disc"><span class="tag"><span id="dname"></span><button type="button" id="undo" aria-label="撤销优惠">✕</button></span><b id="damt"></b></div>
+    <div class="total"><span>合计</span><b id="total"><small>¥</small><span id="tnum">1,311.00</span></b></div>
+    <div class="save" id="save"></div>
+  </div>
+  <button class="pay" type="button">提交订单</button>
+</main>
+<canvas id="dust"></canvas>
+
+<script>
+/* ============ 数据 ============ */
+const SUBTOTAL = 1299, SHIP = 12;
+const COUPONS = [
+  { id:"c50",  big:"50",  unit:"¥", cond:"满 299 可用", name:"满减券 ¥50", tag:"满减", c:["#ff5f6d","#ffb347"], off:() => 50 },
+  { id:"c90",  big:"9",   unit:"折", cond:"全场通用，最高减 200", name:"9 折券", tag:"折扣", c:["#8e54e9","#ff5fa2"], off:() => Math.min(200, SUBTOTAL * .1) },
+  { id:"cfs",  big:"免邮", unit:"", cond:"满 99 包邮", name:"免运费券", tag:"运费", c:["#11b5a4","#9be15d"], off:() => SHIP },
+];
+const $ = s => document.querySelector(s);
+const fmt = n => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+$("#coupons").innerHTML = COUPONS.map(c => `<div class="slot" id="slot-${c.id}"><div class="ghost">已使用</div>
+  <button class="coupon" type="button" data-id="${c.id}" style="--c0:${c.c[0]};--c1:${c.c[1]}">
+    <i>${c.tag}</i><b>${c.unit === "¥" ? `<small>¥</small>${c.big}` : c.big + (c.unit ? `<small>${c.unit}</small>` : "")}</b><span>${c.cond}</span></button></div>`).join("");
+
+/* ============ 粒子画布 ============ */
+const cv = $("#dust"), g = cv.getContext("2d");
+let P = [], running = false;
+const size = () => { const d = Math.min(devicePixelRatio, 2); cv.width = innerWidth * d; cv.height = innerHeight * d; g.setTransform(d, 0, 0, d, 0, 0); };
+addEventListener("resize", size); size();
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t));
+const ease = t => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+
+function loop(now) {
+  g.clearRect(0, 0, innerWidth, innerHeight);
+  let alive = 0;
+  for (const p of P) {
+    const t = (now - p.t0) / 1000 - p.delay;
+    if (t < 0) { if (!p.rev) draw(p, p.sx, p.sy, 1, 0); alive++; continue; }  // 还没轮到它：原地当「券」的一个像素（飞回时不画）
+    const k = Math.min(1, t / p.dur);
+    if (k >= 1) { if (!p.done) { p.done = true; p.onArrive?.(); } continue; }
+    alive++;
+    const e = ease(k), u = 1 - e;
+    // 先往外炸一点，再沿二次贝塞尔飞过去
+    const jx = Math.sin(k * Math.PI) * p.jx, jy = Math.sin(k * Math.PI) * p.jy;
+    const x = u * u * p.sx + 2 * u * e * p.cx + e * e * p.tx + jx;
+    const y = u * u * p.sy + 2 * u * e * p.cy + e * e * p.ty + jy;
+    draw(p, x, y, 1 - k * .35, k);
+  }
+  P = P.filter(p => !p.done);
+  if (alive || P.length) requestAnimationFrame(loop); else { running = false; g.clearRect(0, 0, innerWidth, innerHeight); }
+}
+function draw(p, x, y, s, k) {
+  // 飞行中颜色往彩虹方向偏：同一颗粒子按自身相位在色相环上转半圈，到终点前再收回
+  const hue = (p.h + Math.sin(k * Math.PI) * 160) % 360;
+  g.fillStyle = k > 0 && k < 1 ? `hsla(${hue},95%,${62 + Math.sin(k * Math.PI) * 14}%,${.95 - k * .25})` : `rgb(${p.rgb})`;
+  g.fillRect(x - p.r * s / 2, y - p.r * s / 2, p.r * s, p.r * s);
+}
+const kick = () => { if (!running) { running = true; requestAnimationFrame(loop); } };
+
+/* 把一个矩形区域拆成粒子，飞向另一个矩形；reverse=true 时方向反过来（从合计飞回券） */
+function dust(couponEl, targetEl, cfg, reverse, onFirstArrive, onAllArrive) {
+  const r = couponEl.getBoundingClientRect(), tr = targetEl.getBoundingClientRect();
+  const c0 = hexRGB(cfg.c[0]), c1 = hexRGB(cfg.c[1]);
+  const step = innerWidth < 600 ? 4 : 3.4, t0 = performance.now(), list = [];
+  for (let y = r.top + 2; y < r.bottom - 2; y += step) for (let x = r.left + 2; x < r.right - 2; x += step) {
+    const fx = (x - r.left) / r.width, fy = (y - r.top) / r.height;
+    const rgb = mix(c0, c1, fx * .8 + fy * .2);
+    const ex = tr.left + tr.width * (.15 + Math.random() * .8), ey = tr.top + tr.height * (.2 + Math.random() * .6);
+    const [sx, sy, tx, ty] = reverse ? [ex, ey, x, y] : [x, y, ex, ey];
+    list.push({ sx, sy, tx, ty, cx: (sx + tx) / 2 + (Math.random() - .5) * 260, cy: Math.min(sy, ty) - 60 - Math.random() * 160,
+      jx: (Math.random() - .5) * 46, jy: (Math.random() - .5) * 46, rgb: rgb.join(","), h: (fx * 300 + Math.random() * 60) % 360,
+      r: 2 + Math.random() * 1.6, t0, rev: reverse, delay: (reverse ? (1 - fx) : fx) * .38 + Math.random() * .12, dur: .8 + Math.random() * .35 });
+  }
+  // 第一批到达 / 全部到达的回调
+  const sorted = [...list].sort((a, b) => (a.delay + a.dur) - (b.delay + b.dur));
+  sorted[Math.floor(sorted.length * .15)].onArrive = onFirstArrive;
+  sorted[sorted.length - 1].onArrive = onAllArrive;
+  P.push(...list); kick();
+}
+
+/* ============ 金额滚动 ============ */
+let shown = SUBTOTAL + SHIP;
+function setTotal(to, color) {
+  const from = shown, t0 = performance.now(), el = $("#tnum"), tb = $("#total");
+  shown = to;
+  if (color) { tb.style.setProperty("--hit", color); tb.classList.add("hit"); setTimeout(() => tb.classList.remove("hit"), 900); }
+  const step = now => { const k = Math.min(1, (now - t0) / 750); el.textContent = fmt(from + (to - from) * ease(k)); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
+
+/* ============ 应用 / 撤销 ============ */
+let applied = null, busy = false;
+const cfgOf = id => COUPONS.find(c => c.id === id);
+const btnOf = id => document.querySelector(`.coupon[data-id="${id}"]`);
+
+async function apply(id) {
+  if (busy || applied === id) return;
+  busy = true;
+  if (applied) await undo(true);
+  const cfg = cfgOf(id), btn = btnOf(id), off = cfg.off();
+  applied = id;
+  if (still) { finishApply(cfg, off); busy = false; return; }
+  await new Promise(res => {
+    dust(btn, $("#total"), cfg, false, () => finishApply(cfg, off), res);
+    requestAnimationFrame(() => { btn.classList.add("used"); btn.parentElement.classList.add("empty"); });
+  });
+  busy = false;
+}
+function finishApply(cfg, off) {
+  const btn = btnOf(cfg.id); btn.classList.add("used"); btn.parentElement.classList.add("empty");
+  $("#dname").textContent = cfg.name; $("#damt").textContent = "−¥" + fmt(off);
+  $("#disc").classList.add("on");
+  if (cfg.id === "cfs") $("#ship").innerHTML = `<s style="opacity:.5">¥12.00</s> ¥0.00`;
+  setTotal(SUBTOTAL + SHIP - off, cfg.c[0]);
+  $("#save").textContent = `已省 ¥${fmt(off)}`;
+}
+function undo(chained) {
+  if (!applied) return Promise.resolve();
+  if (busy && !chained) return Promise.resolve();
+  const cfg = cfgOf(applied), btn = btnOf(applied);
+  applied = null;
+  $("#disc").classList.remove("on"); $("#save").textContent = "";
+  $("#ship").textContent = "¥12.00";
+  setTotal(SUBTOTAL + SHIP);
+  if (still) { btn.classList.remove("used"); btn.parentElement.classList.remove("empty"); return Promise.resolve(); }
+  return new Promise(res => dust(btn, $("#total"), cfg, true, null, () => { btn.classList.remove("used"); btn.parentElement.classList.remove("empty"); res(); }));
+}
+$("#coupons").addEventListener("click", e => { const b = e.target.closest(".coupon"); if (b) apply(b.dataset.id); });
+$("#undo").addEventListener("click", async () => { if (busy) return; busy = true; await undo(true); busy = false; });
+</script>
+</body>
+</html>
