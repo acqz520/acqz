@@ -7,9 +7,8 @@
   "tags": [
     "three.js",
     "着色器",
-    "需联网"
+    "字符画"
   ],
-  "offline": false,
   "prompts": [
     {
       "label": "加一个马克杯",

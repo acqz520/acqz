@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   改造说明：烦恼纸团 · Worry Toss
-  three.js 和 cannon-es 通过 importmap 从 jsDelivr 加载，需要联网。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。纹理是 canvas 现画的，音效是 Web Audio 合成的。
+  three.js 和 cannon-es 通过 importmap 从 jsDelivr 加载。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。纹理是 canvas 现画的，音效是 Web Audio 合成的。
 
   改哪里（在文件里搜这些名字）：
   - 提示语：HINTS；纸上印的字：PAPER_HEAD、PAPER_FOOT
@@ -155,7 +155,7 @@ body{background:var(--night);color:var(--ink);font-family:var(--ui);-webkit-font
 /* 3D 库从 CDN 加载；太久没好就说清楚原因，不让人对着空白页干等 */
 setTimeout(function () {
   var l = document.getElementById("loading");
-  if (l && !l.hidden) l.innerHTML = "<div><b>纸还没铺好</b>这个作品要联网加载 three.js 和 cannon-es。<br>如果一直停在这里，请检查网络后刷新。</div>";
+  if (l && !l.hidden) l.innerHTML = "<div><b>纸还没铺好</b>three.js 还没加载好，刷新试试。</div>";
 }, 10000);
 </script>
 

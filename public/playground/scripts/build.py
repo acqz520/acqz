@@ -28,7 +28,7 @@ ASSETS = ROOT / "assets"
 INDEX = ROOT / "index.html"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 COVER_SIZE = (1200, 800)
-REQUIRED = ("no", "slug", "title", "titleEn", "summary", "tags", "offline", "prompts")
+REQUIRED = ("no", "slug", "title", "titleEn", "summary", "tags", "prompts")
 SLUG = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 e = partial(html.escape, quote=True)
 
@@ -60,7 +60,7 @@ def card(w):
     s, t = w["slug"], e(w["title"])
     href = f"works/{s}/index.html"
     tags = "".join(f"<li>{e(x)}</li>" for x in w["tags"])
-    note = "解压后双击 <code>index.html</code>" + ("" if w["offline"] else "，首次打开需联网")
+    note = "解压后双击 <code>index.html</code>"
     return (
         f'    <article class="work-card" id="work-{s}">\n'
         f'      <a class="work-thumb" href="{href}" data-play="{t}" aria-label="在线试玩{t}">'

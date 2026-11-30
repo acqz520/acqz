@@ -7,9 +7,8 @@
   "tags": [
     "单文件 HTML",
     "有音效",
-    "可离线"
+    "键盘交互"
   ],
-  "offline": true,
   "prompts": [
     {
       "label": "改成每行 40 字",

@@ -7,9 +7,8 @@
   "tags": [
     "单文件 HTML",
     "vanilla-tilt",
-    "需联网"
+    "全息卡面"
   ],
-  "offline": false,
   "prompts": [
     {
       "label": "改成咖啡店排行榜",

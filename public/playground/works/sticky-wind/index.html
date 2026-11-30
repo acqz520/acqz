@@ -1,12 +1,12 @@
 <!doctype html>
 <!--
   改造说明：风中便利贴 · Sticky Wind
-  three.js 通过 importmap 从 jsDelivr 加载，需要联网。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
+  three.js 通过 importmap 从 jsDelivr 加载。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
 
   改哪里（在文件里搜这些名字）：
   - 示例便利贴：SAMPLE_NOTES（stick 是粘性，越小越容易被吹走）；窄屏张数在 seedBoard
   - 纸色：PALETTE；纸上的字和涂鸦：paintNote、wrapText、HAND
-  - 风力：BIG_GUST_PEAK、SWIPE_MAX、GLUE_BASE、GLUE_PER_STICK；风场 windAt、addGust、updateWind
+  - 风力：BIG_GUST_PEAK、SWIPE_MAX、GLUE_BASE、GLUE_PER_STICK；背胶疲劳 CREEP、FATIGUE_RATE、FATIGUE_WEAKEN（updateGlue）；风场 windAt、addGust、updateWind
   - 纸的手感：GRID、ITERS、BEND_K、CURL、LIFT、AERO、CARRY；物理一步在 simNote
   - 交互：pointerdown、endPointer、createAt、beginEdit、commitEdit
   - 软木板和镜头：corkCanvas、woodCanvas、layout、notePx；上限 MAX_NOTES；音效 sfx
@@ -144,7 +144,7 @@ header p{margin:7px 0 0;color:var(--muted);font-size:13px;line-height:1.5}
 setTimeout(function(){
   if (window.__stickyReady) return;
   var l = document.getElementById("loading");
-  if (l) l.innerHTML = '<div class="fail" style="position:static"><div><b>便利贴没能贴上</b>3D 库要从网络加载，请联网后刷新；如果一直这样，可能是浏览器不支持 WebGL。</div></div>';
+  if (l) l.innerHTML = '<div class="fail" style="position:static"><div><b>便利贴没能贴上</b>刷新试试；如果一直这样，可能是浏览器不支持 WebGL。</div></div>';
 }, 10000);
 </script>
 <script type="importmap">
@@ -192,6 +192,9 @@ const DAMP_STUCK = .972, DAMP_FREE = .986;
 const BEND_K = .42;                           // 纸的抗弯程度（越大越硬）
 const ZMAX = 1.3;
 const GLUE_BASE = 2.4, GLUE_PER_STICK = 13;   // 粘性阈值 = GLUE_BASE + GLUE_PER_STICK × stick
+// 背胶疲劳：风力超过阈值的 CREEP 倍就开始慢慢变松，松了不会自己恢复（贴回去才重置）。
+// 所以再粘的便利贴，被风一直吹也迟早会掉，只是比不粘的晚得多。
+const CREEP = .45, FATIGUE_RATE = .12, FATIGUE_WEAKEN = .6;
 const BIG_GUST_PEAK = 12;                     // 「起风」按钮的风力峰值
 const SWIPE_MAX = 11;                         // 划一下能产生的最大风力
 
@@ -326,7 +329,7 @@ function layout() {
 
   // 已有便利贴挪回板内；地上那堆重新落一次
   for (const nt of notes) {
-    if (nt.state === "stuck") { const a = clampAnchor(nt.anchor.x, nt.anchor.y); if (a.x !== nt.anchor.x || a.y !== nt.anchor.y) { nt.anchor = a; nt.home = { ...a }; restPose(nt, nt.p); nt.q.set(nt.p); setPins(nt); } }
+    if (nt.state === "stuck") { const a = clampAnchor(nt.anchor.x, nt.anchor.y); if (a.x !== nt.anchor.x || a.y !== nt.anchor.y) { nt.anchor = a; nt.home = { ...a }; restPose(nt, nt.p); nt.q.set(nt.p); const f = nt.fatigue; setPins(nt); nt.fatigue = f; } }
     else if (nt.state === "piled") { nt.state = "falling"; nt.airT = 0; nt.still = 0; }
     const h = clampAnchor(nt.home.x, nt.home.y); nt.home = h;
   }
@@ -421,7 +424,7 @@ function restPose(nt, out, lift = 0) {
 function setPins(nt) {
   const N = GRID; nt.pin.fill(0); nt.inv.fill(1);
   for (let k = 0; k < N; k++) { nt.pin[k] = 1; nt.inv[k] = 0; }
-  nt.glue.fill(1); updatePinTargets(nt, 0);
+  nt.glue.fill(1); nt.fatigue = 0; updatePinTargets(nt, 0);
 }
 function updatePinTargets(nt, lift) {
   const N = GRID, c = Math.cos(nt.rot), s = Math.sin(nt.rot);
@@ -436,7 +439,7 @@ function makeNote({ text, color, stick, x, y, rot }) {
   const nt = {
     id: ++uid, seed: (Math.random() * 1e9) | 0, text, color, stick, rot, anchor: clampAnchor(x, y), layer: ++layerCounter, zBase: .006,
     p: new Float32Array(n * 3), q: new Float32Array(n * 3), inv: new Float32Array(n).fill(1), pin: new Uint8Array(n), pinT: new Float32Array(N * 3),
-    glue: new Float32Array(N).fill(1), state: "stuck", still: 0, airT: 0, flapT: 0, lastVz: 0, ret: null, grab: -1, grabT: new Float32Array(3), lift: 0, locked: false,
+    glue: new Float32Array(N).fill(1), fatigue: 0, state: "stuck", still: 0, airT: 0, flapT: 0, lastVz: 0, ret: null, grab: -1, grabT: new Float32Array(3), lift: 0, locked: false,
   };
   nt.home = { ...nt.anchor };
   nt.cv = document.createElement("canvas"); nt.cv.width = nt.cv.height = TEX;
@@ -604,8 +607,9 @@ function simNote(nt, dt, t) {
 /* 背胶：风大过粘性阈值时，顶边一点点被掀开，掀开的点越多越容易整张被吹走 */
 function updateGlue(nt, dt, t) {
   if (nt.locked || nt.grab >= 0 || dragging === nt) return;
-  const N = GRID, thr = GLUE_BASE + GLUE_PER_STICK * nt.stick;
-  let released = 0;
+  const N = GRID, thr0 = GLUE_BASE + GLUE_PER_STICK * nt.stick, creep = thr0 * CREEP;
+  const thr = thr0 * (1 - FATIGUE_WEAKEN * nt.fatigue);
+  let released = 0, peak = 0;
   for (let k = 0; k < N; k++) {
     if (!nt.pin[k]) { released++; continue; }
     const ix = k * 3; windAt(nt.p[ix], nt.p[ix + 1], t);
@@ -613,10 +617,12 @@ function updateGlue(nt, dt, t) {
     if (k > 0 && !nt.pin[k - 1]) load += thr * .5;
     if (k < N - 1 && !nt.pin[k + 1]) load += thr * .5;
     if (k === 0 || k === N - 1) load *= 1.12;
+    peak = Math.max(peak, load);
     if (load > thr) nt.glue[k] -= (load - thr) / thr * dt * 3.4;
-    else nt.glue[k] = Math.min(1, nt.glue[k] + dt * .22);
+    else if (load < creep) nt.glue[k] = Math.min(1, nt.glue[k] + dt * .22);
     if (nt.glue[k] <= 0) { nt.pin[k] = 0; nt.inv[k] = 1; released++; sfx.peel(); }
   }
+  if (peak > creep) nt.fatigue = Math.min(1, nt.fatigue + (peak - creep) / thr0 * FATIGUE_RATE * dt);
   if (released >= N - 2) detach(nt);
 }
 function detach(nt) {
@@ -1009,7 +1015,7 @@ hint.classList.remove("off");
 setTimeout(hideHint, 9000);
 ready = true; window.__stickyReady = true;
 // 给自动化测试用：读出每张便利贴的状态和屏幕位置
-window.__stickyDebug = () => notes.map(n => { const c = toScreen(n.p[(GRID * GRID / 2 | 0) * 3], n.p[(GRID * GRID / 2 | 0) * 3 + 1], n.p[(GRID * GRID / 2 | 0) * 3 + 2]), br = toScreen(n.p[(GRID * GRID - 2) * 3], n.p[(GRID * GRID - 2) * 3 + 1], n.p[(GRID * GRID - 2) * 3 + 2]); return { text: n.text, state: n.state, stick: n.stick, cx: c.x, cy: c.y, bx: br.x, by: br.y }; });
+window.__stickyDebug = () => notes.map(n => { const c = toScreen(n.p[(GRID * GRID / 2 | 0) * 3], n.p[(GRID * GRID / 2 | 0) * 3 + 1], n.p[(GRID * GRID / 2 | 0) * 3 + 2]), br = toScreen(n.p[(GRID * GRID - 2) * 3], n.p[(GRID * GRID - 2) * 3 + 1], n.p[(GRID * GRID - 2) * 3 + 2]); return { text: n.text, state: n.state, stick: n.stick, fatigue: +(n.fatigue || 0).toFixed(2), cx: c.x, cy: c.y, bx: br.x, by: br.y }; });
 $("#gust").disabled = false; updateCount();
 requestAnimationFrame(t => { last = t; tick(t); });
 </script>

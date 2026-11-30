@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   改造说明：字符雕塑 · ASCII Sculpture
-  three.js 通过 importmap 从 jsDelivr 加载，需要联网和 WebGL 2。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
+  three.js 通过 importmap 从 jsDelivr 加载，需要 WebGL 2。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
 
   改哪里（在文件里搜这些名字）：
   - 物体：OBJECTS，造型函数 makeDonut、makeKnot、makeGift、makeRobot、makeZi；部件深浅 mat(tone, opt)
@@ -178,7 +178,7 @@ h1{font:900 clamp(34px,4.6vw,56px)/1 var(--title);letter-spacing:.02em}
       <div class="overlay ov-tl"><span id="ovNo">OBJ 01/05</span><b id="ovName">甜甜圈</b></div>
       <div class="overlay ov-br">拖动 旋转 · 滚轮/双指 缩放<br>指针位置 = 光源方向</div>
       <div class="stamp" id="stamp">定格</div>
-      <div class="loading" id="loading">正在把字符装进雕刻台…<br>（需要联网加载 three.js）</div>
+      <div class="loading" id="loading">正在把字符装进雕刻台…</div>
     </div>
   </section>
 
@@ -230,8 +230,8 @@ h1{font:900 clamp(34px,4.6vw,56px)/1 var(--title);letter-spacing:.02em}
 </div>
 
 <script>
-/* 模块加载不到（断网 / CDN 被挡）时给个说法，别一直转圈 */
-setTimeout(function(){ if(!window.__sculptReady){ var l=document.getElementById("loading"); if(l && !l.hidden) l.innerHTML="three.js 没加载上来。<br>这件作品需要联网，检查网络后刷新试试。"; } },9000);
+/* 模块加载不到时给个说法，别一直转圈 */
+setTimeout(function(){ if(!window.__sculptReady){ var l=document.getElementById("loading"); if(l && !l.hidden) l.innerHTML="three.js 没加载上来，刷新试试。"; } },9000);
 </script>
 <script type="importmap">
 {"imports":{
