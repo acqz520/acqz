@@ -1,0 +1,27 @@
+{
+  "no": 10,
+  "slug": "ascii-sculpt",
+  "title": "字符雕塑",
+  "titleEn": "ASCII SCULPTURE",
+  "summary": "把 3D 物体逐格翻译成字符：平面按明暗铺浓淡，轮廓顺着走向写成 / \\ | -。可拖动旋转、换物体换墨水，用自己的一句话当墨水，最后定格导出纯文本或图片。",
+  "tags": [
+    "three.js",
+    "着色器",
+    "需联网"
+  ],
+  "offline": false,
+  "prompts": [
+    {
+      "label": "加一个马克杯",
+      "text": "请改造我上传的 index.html：仿照 makeGift 写一个 makeMug，用 LatheGeometry 车出杯身（杯口略外翻、杯底加一圈厚边），再用半个 TorusGeometry 做把手，杯身 tone 0.7、把手 tone 0.9；把它作为第 6 项加进 OBJECTS，name 写「马克杯」、en 写 'MUG'。保留 mat、switchObject 的打散过渡和自动缩放，不要改 CELL_FRAG。不引入新依赖，importmap 保持原样。改完请告诉我：按数字键 6 能不能切到它，杯口和把手的轮廓是不是出现了 / \\ | - 方向字。"
+    },
+    {
+      "label": "新配色「蓝图」",
+      "text": "请改造我上传的 index.html：在 PALETTES 里加一套 blueprint，name 写「蓝图」，bg '#0d2a5c'、ink '#cfe3ff'、edge '#ffffff'，dim 0.45、scan 0、vig 0.35、invert false、normal false，css 里的整页颜色配成深蓝底白线的工程图风格；把它加到 PAL_ORDER 末尾，并把 .swatches 改成能放下 5 个色块（窄屏时换行）。不要改其他配色。不引入新依赖；改完请检查色块按钮、整页主题和定格导出的 PNG 背景都变成了蓝图配色。"
+    },
+    {
+      "label": "盲文点阵墨水",
+      "text": "请改造我上传的 index.html：在 CHARSETS 里加一个 braille 字符集，name 写「点阵」、sample 写 '⠃⠿⣿'，ramp 用 '⠀⠁⠃⠇⠏⠟⠿⡿⣿'（第一个是盲文空白），edges 用 ['⡇', '⠒', '⡠', '⢄', '⣀']，cjk 设 false；加进 SET_ORDER。保留 inkOf 的自动排序和 exportText 的导出逻辑。不引入新依赖；改完请检查格子没有错位，导出的文本里空白处是盲文空白而不是问号，复制出去对齐正常。"
+    }
+  ]
+}

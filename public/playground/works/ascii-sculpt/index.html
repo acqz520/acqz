@@ -1,0 +1,1121 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>字符雕塑</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@900&text=%E5%AD%97%E7%AC%A6%E9%9B%95%E5%A1%91%E5%AE%9A%E6%A0%BC&display=swap" rel="stylesheet">
+<style>
+/* ============ 配色：由脚本里的 PALETTES 覆盖这几项 ============ */
+:root{
+  --bg:#06100a; --glow:#0f2a17; --surface:#0b1a10; --line:#1f3b27; --ink:#d9ffe3; --muted:#6f9a7a; --accent:#5dff8f; --accent-ink:#04140a;
+  --stage:#050c07;
+  --mono:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;
+  --ui:system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --title:"Noto Serif SC","Songti SC","STSong",serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  --out:cubic-bezier(.16,1,.3,1);
+  color-scheme:dark;
+}
+*{box-sizing:border-box;margin:0}
+html,body{overflow-x:hidden}
+body{background:radial-gradient(900px 600px at 30% 40%,var(--glow),transparent 70%),var(--bg);color:var(--ink);font-family:var(--ui);min-height:100vh;
+  -webkit-font-smoothing:antialiased;transition:background-color .6s,color .4s}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+/* ---------- 顶部 ---------- */
+header{max-width:1240px;margin:auto;padding:26px 24px 0;display:flex;align-items:flex-end;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.brand{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap}
+.no{font:800 12px/1 var(--mono);letter-spacing:.16em;color:var(--accent-ink);background:var(--accent);padding:6px 8px;border-radius:4px;align-self:center}
+h1{font:900 clamp(34px,4.6vw,56px)/1 var(--title);letter-spacing:.02em}
+.en{font:800 13px/1 var(--mono);letter-spacing:.34em;color:var(--muted)}
+.lede{color:var(--muted);font-size:14.5px;line-height:1.6;margin-top:10px;max-width:640px}
+.lede code{font:700 13px var(--mono);color:var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);padding:1px 5px;border-radius:4px}
+.ghost{border:1.5px solid var(--line);background:transparent;border-radius:999px;padding:9px 14px;font:700 13px/1 var(--mono);display:inline-flex;gap:8px;align-items:center;transition:border-color .2s,background .2s}
+.ghost:hover{border-color:var(--accent)}
+.ghost[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+
+/* ---------- 主体 ---------- */
+.layout{max-width:1240px;margin:18px auto 0;padding:0 24px 40px;display:grid;grid-template-columns:minmax(0,1fr) 310px;gap:18px;align-items:start}
+.monitor{border:1.5px solid var(--line);border-radius:14px;background:var(--stage);overflow:hidden;box-shadow:0 30px 80px -30px rgba(0,0,0,.55);transition:background-color .6s,border-color .6s}
+.bar{display:flex;align-items:center;gap:12px;padding:10px 14px;border-bottom:1.5px solid var(--line);font:700 12px/1 var(--mono);color:var(--muted);letter-spacing:.04em}
+.bar .dots{display:flex;gap:6px}
+.bar .dots i{width:9px;height:9px;border-radius:50%;border:1.5px solid var(--muted);opacity:.7}
+.bar .dots i:first-child{background:var(--accent);border-color:var(--accent);opacity:1}
+.bar #barTitle{color:var(--ink)}
+.bar #barInfo{margin-left:auto;white-space:nowrap}
+.stage{position:relative;height:min(68vh,660px);min-height:420px;touch-action:none;cursor:grab;outline:none}
+.stage.drag{cursor:grabbing}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.overlay{position:absolute;pointer-events:none;font:700 11px/1.5 var(--mono);color:var(--muted);letter-spacing:.06em}
+.ov-tl{left:8px;top:6px;padding:6px 8px;border-radius:8px;background:color-mix(in srgb,var(--stage) 78%,transparent);z-index:1}
+.ov-tl b{display:block;font:800 15px/1.2 var(--mono);color:var(--ink);letter-spacing:.02em}
+.ov-br{right:8px;bottom:6px;padding:6px 8px;border-radius:8px;text-align:right;background:color-mix(in srgb,var(--stage) 78%,transparent);z-index:1}
+.loading{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;font:700 14px/1.7 var(--mono);color:var(--muted)}
+.loading[hidden]{display:none}
+.stamp{position:absolute;right:22px;top:20px;border:2.5px solid var(--accent);color:var(--accent);border-radius:6px;padding:6px 10px 5px;font:900 20px/1 var(--title);letter-spacing:.18em;
+  rotate:8deg;opacity:0;scale:1.6;transition:opacity .25s,scale .35s var(--spring);pointer-events:none}
+.stamp.on{opacity:.92;scale:1}
+
+/* ---------- 控制面板 ---------- */
+.panel{display:flex;flex-direction:column;gap:14px}
+.card{border:1.5px solid var(--line);border-radius:14px;padding:14px;background:var(--surface);transition:background-color .6s,border-color .6s}
+.card h2{font:800 11px/1 var(--mono);letter-spacing:.22em;color:var(--muted);margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.card h2 span{letter-spacing:.04em;color:var(--ink);opacity:.8;font-weight:700}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{border:1.5px solid var(--line);background:transparent;border-radius:9px;padding:8px 10px;font:700 13px/1.1 var(--ui);display:inline-flex;align-items:center;gap:7px;
+  transition:border-color .2s,background .2s,color .2s,transform .2s var(--spring)}
+.chip:hover{border-color:var(--accent)}
+.chip:active{transform:scale(.95)}
+.chip .k{font:800 10px/1 var(--mono);color:var(--muted)}
+.chip .g{font:700 12px/1 var(--mono);letter-spacing:.05em;color:var(--muted)}
+.chip[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.chip[aria-pressed="true"] .k,.chip[aria-pressed="true"] .g{color:var(--accent-ink);opacity:.7}
+.custom{display:flex;gap:6px;margin-top:8px}
+.custom input{flex:1;min-width:0;border:1.5px solid var(--line);background:var(--stage);border-radius:9px;padding:9px 10px;font:600 14px/1.2 var(--ui);outline:none}
+.custom input:focus{border-color:var(--accent)}
+.custom button{border:0;background:var(--ink);color:var(--bg);border-radius:9px;padding:0 12px;font:800 13px/1 var(--ui);white-space:nowrap}
+.swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.sw{border:1.5px solid var(--line);border-radius:10px;padding:8px 4px 7px;background:transparent;display:flex;flex-direction:column;align-items:center;gap:6px;font:700 11.5px/1 var(--ui);transition:border-color .2s,transform .2s var(--spring)}
+.sw:active{transform:scale(.95)}
+.sw i{width:100%;max-width:52px;height:26px;border-radius:6px;display:grid;place-items:center;font:800 13px/1 var(--mono);font-style:normal}
+.sw[aria-pressed="true"]{border-color:var(--accent);box-shadow:0 0 0 2px var(--accent) inset}
+.row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.seg{display:inline-flex;border:1.5px solid var(--line);border-radius:9px;overflow:hidden}
+.seg button{border:0;background:transparent;padding:8px 13px;font:700 13px/1 var(--ui)}
+.seg button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink)}
+.toggle{display:inline-flex;align-items:center;gap:8px;border:0;background:transparent;font:700 13px/1 var(--ui);padding:4px 0}
+.toggle .track{width:38px;height:22px;border-radius:999px;background:var(--line);position:relative;transition:background .2s}
+.toggle .track::after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:var(--ink);transition:translate .25s var(--spring)}
+.toggle[aria-pressed="true"] .track{background:var(--accent)}
+.toggle[aria-pressed="true"] .track::after{translate:16px 0;background:var(--accent-ink)}
+.note{font:600 12px/1.55 var(--ui);color:var(--muted);margin-top:8px}
+.note code{font:700 12px var(--mono);color:var(--ink)}
+.cta{border:0;border-radius:14px;background:var(--accent);color:var(--accent-ink);padding:16px 18px;font:900 19px/1 var(--title);letter-spacing:.12em;display:flex;align-items:center;justify-content:center;gap:10px;
+  box-shadow:0 6px 0 color-mix(in srgb,var(--accent) 45%,#000);transition:transform .15s,box-shadow .15s}
+.cta small{font:800 11px/1 var(--mono);letter-spacing:.14em;opacity:.7}
+.cta:hover{transform:translateY(-2px);box-shadow:0 8px 0 color-mix(in srgb,var(--accent) 45%,#000)}
+.cta:active{transform:translateY(4px);box-shadow:0 2px 0 color-mix(in srgb,var(--accent) 45%,#000)}
+.keys{font:600 11.5px/1.7 var(--mono);color:var(--muted);text-align:center}
+
+/* ---------- 定格导出 ---------- */
+.sheet{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.45);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.sheet[hidden]{display:none}
+.paper{width:min(860px,100%);max-height:calc(100vh - 32px);overflow:auto;background:var(--surface);border:1.5px solid var(--line);border-radius:16px;padding:18px;
+  animation:rise .55s var(--out) both;box-shadow:0 40px 120px -30px rgba(0,0,0,.7)}
+@keyframes rise{from{opacity:0;transform:translateY(30px) scale(.96)}}
+.paper header{padding:0;margin:0 0 12px;align-items:center}
+.paper h3{font:900 26px/1 var(--title);letter-spacing:.1em}
+.paper .meta{font:700 12px/1.5 var(--mono);color:var(--muted);letter-spacing:.04em}
+.ticket{font:800 12px/1 var(--mono);letter-spacing:.14em;border:1.5px dashed var(--accent);color:var(--accent);padding:7px 10px;border-radius:6px}
+#asciiOut{width:100%;height:min(46vh,420px);max-height:56vh;resize:vertical;border:1.5px solid var(--line);border-radius:10px;background:var(--stage);color:var(--ink);
+  font:400 9px/1.05 var(--mono);padding:10px;white-space:pre;overflow:auto;letter-spacing:0;tab-size:1;font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0}
+#asciiOut.cjk{font:400 10px/1.12 var(--ui)}
+.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.btn{border:1.5px solid var(--line);background:transparent;border-radius:10px;padding:11px 16px;font:800 14px/1 var(--ui);transition:border-color .2s,transform .15s}
+.btn:hover{border-color:var(--accent)}
+.btn:active{transform:scale(.96)}
+.btn.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.msg{min-height:20px;margin-top:10px;font:700 13px/1.55 var(--ui);color:var(--accent)}
+.shot{margin-top:12px;display:none}
+.shot.on{display:block}
+.shot img{width:100%;border-radius:10px;border:1.5px solid var(--line);display:block}
+
+@media (max-width:900px){
+  .layout{grid-template-columns:1fr;padding:0 16px 32px}
+  header{padding:20px 16px 0}
+  .stage{height:56vh;min-height:340px}
+  .panel{display:grid;grid-template-columns:1fr;gap:12px}
+}
+@media (max-width:420px){
+  .chip{padding:8px 9px;font-size:12.5px}
+  .ov-br{display:none}
+  #asciiOut{font-size:6px}
+  .paper{padding:14px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <div class="brand"><span class="no">NO.10</span><h1>字符雕塑</h1><span class="en">ASCII SCULPTURE</span></div>
+    <p class="lede">一个 3D 物体被逐格翻译成字符：平面按明暗铺上浓淡，轮廓和棱线顺着走向写成 <code>/ \ | - _</code>。拖动旋转、滚轮或双指缩放，指针会带着光走。</p>
+  </div>
+  <button class="ghost" id="soundBtn" type="button" aria-pressed="false">♪ 音效 关</button>
+</header>
+
+<main class="layout">
+  <section class="monitor" id="monitor">
+    <div class="bar"><span class="dots"><i></i><i></i><i></i></span><span id="barTitle">sculpt.txt</span><span id="barInfo">— × —</span></div>
+    <div class="stage" id="stage" tabindex="0" aria-label="字符雕塑画布：拖动旋转，方向键也能转">
+      <div class="overlay ov-tl"><span id="ovNo">OBJ 01/05</span><b id="ovName">甜甜圈</b></div>
+      <div class="overlay ov-br">拖动 旋转 · 滚轮/双指 缩放<br>指针位置 = 光源方向</div>
+      <div class="stamp" id="stamp">定格</div>
+      <div class="loading" id="loading">正在把字符装进雕刻台…<br>（需要联网加载 three.js）</div>
+    </div>
+  </section>
+
+  <aside class="panel">
+    <div class="card">
+      <h2>物体 <span id="objHint">1–5</span></h2>
+      <div class="chips" id="objChips"></div>
+    </div>
+    <div class="card">
+      <h2>字符墨水</h2>
+      <div class="chips" id="setChips"></div>
+      <div class="custom" id="customRow">
+        <input id="customInput" maxlength="24" placeholder="输入一句话，当墨水用" aria-label="自定义字符">
+        <button id="customGo" type="button">用这句</button>
+      </div>
+      <p class="note" id="setNote"></p>
+    </div>
+    <div class="card">
+      <h2>配色</h2>
+      <div class="swatches" id="palChips"></div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <div class="seg" id="densSeg" role="group" aria-label="格子粗细"></div>
+        <button class="toggle" id="shapeBtn" type="button" aria-pressed="true"><span class="track"></span>轮廓字符</button>
+      </div>
+      <p class="note">关掉「轮廓字符」就是单纯按亮度挑字，对比一下边缘的区别。</p>
+    </div>
+    <button class="cta" id="freezeBtn" type="button">定格 <small>导出文本 / 图片</small></button>
+    <p class="keys">键盘：1–5 换物体 · 方向键 旋转 · +/- 缩放</p>
+  </aside>
+</main>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="paper" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+    <header>
+      <div><h3 id="sheetTitle">定格</h3><div class="meta" id="sheetMeta"></div></div>
+      <span class="ticket" id="ticket">No.0001</span>
+    </header>
+    <textarea id="asciiOut" readonly spellcheck="false" aria-label="导出的字符画文本"></textarea>
+    <div class="actions">
+      <button class="btn primary" id="copyBtn" type="button">复制文本</button>
+      <button class="btn" id="imgBtn" type="button">存成图片</button>
+      <button class="btn" id="resumeBtn" type="button">继续雕刻 ↺</button>
+    </div>
+    <div class="msg" id="sheetMsg" role="status"></div>
+    <div class="shot" id="shot"><img id="shotImg" alt="定格画面"></div>
+  </div>
+</div>
+
+<script>
+/* 模块加载不到（断网 / CDN 被挡）时给个说法，别一直转圈 */
+setTimeout(function(){ if(!window.__sculptReady){ var l=document.getElementById("loading"); if(l && !l.hidden) l.innerHTML="three.js 没加载上来。<br>这件作品需要联网，检查网络后刷新试试。"; } },9000);
+</script>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+
+THREE.ColorManagement.enabled = false;   // 颜色按原样进着色器，不做 sRGB→线性换算
+window.__sculptReady = true;
+
+const $ = id => document.getElementById(id);
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+const store = {
+  get(k, d) { try { const v = localStorage.getItem("ascii-sculpt:" + k); return v == null ? d : v; } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem("ascii-sculpt:" + k, v); } catch (e) {} },
+};
+
+/* ============ 字符集：ramp 是平面用的浓淡字（会按实测墨量自动排序），edges 依次是 | - / \ _ 五个方向字 ============ */
+const LATIN_FONT = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
+const CJK_FONT = '"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC",sans-serif';
+const CHARSETS = {
+  ascii:  { name: "经典 ASCII", sample: ".:+#@", cjk: false, ramp: " .,:;~=+*xo#%&@", edges: ["|", "-", "/", "\\", "_"] },
+  blocks: { name: "方块", sample: "░▒▓█", cjk: false, ramp: " ·∙░▒▓█", edges: ["│", "─", "╱", "╲", "▁"] },
+  han:    { name: "汉字笔画", sample: "丶二王", cjk: true, ramp: "　丶一二十工王田国圖", edges: ["丨", "一", "丿", "乀", "＿"] },
+  custom: { name: "自定义", sample: "Aa字", cjk: true, ramp: "", edges: ["丨", "一", "丿", "乀", "＿"] },
+};
+const SET_ORDER = ["ascii", "blocks", "han", "custom"];
+const DEFAULT_SENTENCE = "把一句话雕成立体的样子";
+
+/* ============ 配色：invert=true 表示浅底深字（亮处用稀疏字），normal=true 按法线上色 ============ */
+const PALETTES = {
+  term:   { name: "绿屏终端", bg: "#030a05", ink: "#5dff8f", edge: "#e6ffe9", dim: .32, scan: 1, vig: .55, invert: false, normal: false,
+            css: { "--bg": "#06100a", "--glow": "#0f2a17", "--surface": "#0b1a10", "--line": "#1f3b27", "--ink": "#d9ffe3", "--muted": "#6f9a7a", "--accent": "#5dff8f", "--accent-ink": "#04140a", "--stage": "#030a05" }, scheme: "dark" },
+  paper:  { name: "纸上墨水", bg: "#f2ecdf", ink: "#1d1a16", edge: "#b8321f", dim: 1, scan: 0, vig: .28, invert: true, normal: false,
+            css: { "--bg": "#e9e2d2", "--glow": "#fbf8f1", "--surface": "#f5f0e5", "--line": "#cfc5b0", "--ink": "#1d1a16", "--muted": "#7b7262", "--accent": "#b8321f", "--accent-ink": "#fff6ea", "--stage": "#f2ecdf" }, scheme: "light" },
+  normal: { name: "法线彩色", bg: "#0b0a12", ink: "#ffffff", edge: "#ffffff", dim: .4, scan: 0, vig: .5, invert: false, normal: true,
+            css: { "--bg": "#0b0a12", "--glow": "#2a1b4a", "--surface": "#13111e", "--line": "#2c2840", "--ink": "#f1eefc", "--muted": "#8f88aa", "--accent": "#9d7bff", "--accent-ink": "#0b0a12", "--stage": "#0b0a12" }, scheme: "dark" },
+  amber:  { name: "琥珀显像", bg: "#110902", ink: "#ffb238", edge: "#fff0c9", dim: .3, scan: 1, vig: .6, invert: false, normal: false,
+            css: { "--bg": "#120a03", "--glow": "#3a2108", "--surface": "#1a1006", "--line": "#3b2812", "--ink": "#ffe6bf", "--muted": "#a77f4c", "--accent": "#ffb238", "--accent-ink": "#1a0f02", "--stage": "#110902" }, scheme: "dark" },
+};
+const PAL_ORDER = ["term", "paper", "normal", "amber"];
+
+/* ============ 格子：每格的 CSS 高度（像素），宽度 = 高 × 字形宽高比 ============ */
+const DENSITY = { fine: { name: "细", h: 11, hNarrow: 12 }, mid: { name: "中", h: 14, hNarrow: 13 }, coarse: { name: "粗", h: 19, hNarrow: 20 } };
+const DENS_ORDER = ["fine", "mid", "coarse"];
+const EDGE_THR = 0.06;      // 边缘能量阈值：越小轮廓字越多
+const EDGE_COH = 0.32;      // 方向一致性阈值：越大越只在干净的直边上放方向字
+const MAX_CELLS = 16000;    // 格子总数上限，保帧率
+
+/* ============ 状态 ============ */
+const S = {
+  obj: 0, set: store.get("set", "ascii"), pal: store.get("pal", "term"), dens: store.get("dens", "mid"),
+  shape: true, sound: false, paused: false, custom: store.get("custom", DEFAULT_SENTENCE),
+  scatter: 1, busy: false, freezes: 0,
+};
+if (!CHARSETS[S.set]) S.set = "ascii";
+if (!PALETTES[S.pal]) S.pal = "term";
+if (!DENSITY[S.dens]) S.dens = "mid";
+
+/* ============ WebGL ============ */
+const stage = $("stage");
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: false, alpha: false, powerPreference: "high-performance" });
+  if (!renderer.capabilities.isWebGL2) throw new Error("need webgl2");
+} catch (e) {
+  $("loading").innerHTML = "这台设备的浏览器没有开启 WebGL 2，雕刻台点不亮。<br>换个浏览器（新版 Chrome / Safari / Edge）再试试。";
+  throw e;
+}
+renderer.autoClear = true;
+stage.prepend(renderer.domElement);
+
+/* ---------- 场景物体的着色器：uMode=0 输出明暗，uMode=1 输出法线+深度 ---------- */
+const SHARED = {
+  uMode: { value: 0 }, uLight: { value: new THREE.Vector3(.45, .6, .66).normalize() },
+  uNear: { value: 4 }, uFar: { value: 8 },
+};
+const SCENE_VERT = /* glsl */`
+varying vec3 vN; varying vec3 vV; varying vec3 vObj;
+void main(){
+  vObj = position;
+  vec4 mv = modelViewMatrix * vec4(position, 1.0);
+  vV = mv.xyz;
+  vN = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * mv;
+}`;
+const SCENE_FRAG = /* glsl */`
+uniform float uMode, uTone, uClip, uNear, uFar; uniform vec3 uLight;
+varying vec3 vN; varying vec3 vV; varying vec3 vObj;
+void main(){
+  if (uClip > .5) {                       // 甜甜圈的糖霜：只保留上半圈，边缘做成波浪
+    float a = atan(vObj.y, vObj.x);
+    if (vObj.z < .02 + .09 * sin(a * 7.) + .05 * sin(a * 17. + 1.3)) discard;
+  }
+  vec3 N = normalize(vN); if (!gl_FrontFacing) N = -N;
+  if (uMode < .5) {
+    vec3 L = normalize(uLight), V = normalize(-vV), H = normalize(L + V);
+    float d = max(dot(N, L), 0.);
+    float s = pow(max(dot(N, H), 0.), 48.);
+    float rim = pow(1. - max(dot(N, V), 0.), 3.);
+    float l = uTone * (.07 + .86 * d + .10 * (.5 + .5 * N.y)) + .40 * s + .14 * rim;
+    gl_FragColor = vec4(clamp(l, 0., 1.), uTone, 0., 1.);
+  } else {
+    float z = clamp((-vV.z - uNear) / (uFar - uNear), 0., 1.);
+    gl_FragColor = vec4(N * .5 + .5, z);
+  }
+}`;
+function mat(tone, opt = {}) {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...SHARED, uTone: { value: tone }, uClip: { value: opt.clip ? 1 : 0 } },
+    vertexShader: SCENE_VERT, fragmentShader: SCENE_FRAG,
+    side: opt.double ? THREE.DoubleSide : THREE.FrontSide,
+  });
+}
+const rbox = (w, h, d, r = .05) => new RoundedBoxGeometry(w, h, d, 3, Math.min(r, w / 2.2, h / 2.2, d / 2.2));
+
+/* ============ 物体：每个函数返回一个 Group，之后统一缩放到同样大小 ============ */
+function makeDonut() {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(.95, .42, 56, 140), mat(.58)));
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(.95, .448, 56, 140), mat(.95, { clip: true, double: true })));
+  const sprMat = mat(.35);
+  for (let i = 0; i < 34; i++) {
+    const u = (i / 34) * Math.PI * 2 + Math.sin(i * 7.1) * .12, v = .45 + ((i * 37) % 11) / 11 * 2.2;
+    const r = .455, R = .95;
+    const p = new THREE.Vector3((R + r * Math.cos(v)) * Math.cos(u), (R + r * Math.cos(v)) * Math.sin(u), r * Math.sin(v));
+    const n = new THREE.Vector3(Math.cos(v) * Math.cos(u), Math.cos(v) * Math.sin(u), Math.sin(v));
+    const m = new THREE.Mesh(rbox(.05, .05, .2, .02), sprMat);
+    m.position.copy(p);
+    m.lookAt(p.clone().add(new THREE.Vector3(Math.cos(i * 2.4), Math.sin(i * 2.4), 0).projectOnPlane(n)));
+    g.add(m);
+  }
+  g.rotation.set(-.62, .3, 0);   // 糖霜面朝镜头倾斜约 50°，看得到中间的洞，再侧转一点
+  return g;
+}
+function makeKnot() {
+  const g = new THREE.Group();
+  g.add(new THREE.Mesh(new THREE.TorusKnotGeometry(.8, .27, 360, 44, 2, 3), mat(.85)));
+  return g;
+}
+function makeGift() {
+  const g = new THREE.Group();
+  const body = mat(.5), lid = mat(.72), rib = mat(1);
+  const b = new THREE.Mesh(rbox(1.5, 1.2, 1.5, .04), body); b.position.y = -.3; g.add(b);
+  const l = new THREE.Mesh(rbox(1.64, .32, 1.64, .05), lid); l.position.y = .42; g.add(l);
+  const r1 = new THREE.Mesh(rbox(.28, 1.22, 1.53, .02), rib); r1.position.y = -.3; g.add(r1);
+  const r2 = new THREE.Mesh(rbox(1.53, 1.22, .28, .02), rib); r2.position.y = -.3; g.add(r2);
+  const r3 = new THREE.Mesh(rbox(.29, .34, 1.67, .02), rib); r3.position.y = .42; g.add(r3);
+  const r4 = new THREE.Mesh(rbox(1.67, .34, .29, .02), rib); r4.position.y = .42; g.add(r4);
+  for (const s of [-1, 1]) {
+    const loop = new THREE.Mesh(new THREE.TorusGeometry(.26, .085, 20, 48), rib);
+    loop.position.set(s * .27, .78, 0); loop.rotation.set(0, 0, s * .45); loop.scale.set(1, .8, 1.6);
+    g.add(loop);
+    const tail = new THREE.Mesh(rbox(.12, .4, .05, .02), rib);
+    tail.position.set(s * .2, .66, .2); tail.rotation.set(.5, 0, s * .6); g.add(tail);
+  }
+  const knot = new THREE.Mesh(new THREE.SphereGeometry(.13, 24, 16), rib); knot.position.y = .66; g.add(knot);
+  g.rotation.set(.32, .6, 0);
+  return g;
+}
+function makeRobot() {
+  const g = new THREE.Group();
+  const shell = mat(.78), dark = mat(.12), light = mat(1), mid = mat(.55);
+  const head = new THREE.Mesh(rbox(1.0, .76, .8, .12), shell); head.position.y = .78; g.add(head);
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Mesh(new THREE.CylinderGeometry(.13, .13, .08, 32), dark);
+    eye.rotation.x = Math.PI / 2; eye.position.set(s * .22, .82, .41); g.add(eye);
+    const ear = new THREE.Mesh(new THREE.CylinderGeometry(.12, .12, .12, 24), mid);
+    ear.rotation.z = Math.PI / 2; ear.position.set(s * .56, .8, 0); g.add(ear);
+  }
+  const mouth = new THREE.Mesh(rbox(.36, .06, .04, .02), dark); mouth.position.set(0, .56, .41); g.add(mouth);
+  const ant = new THREE.Mesh(new THREE.CylinderGeometry(.03, .03, .3, 12), mid); ant.position.y = 1.3; g.add(ant);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(.09, 20, 14), light); bulb.position.y = 1.48; g.add(bulb);
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(.15, .18, .18, 24), mid); neck.position.y = .33; g.add(neck);
+  const body = new THREE.Mesh(rbox(1.18, .9, .74, .1), shell); body.position.y = -.18; g.add(body);
+  const panel = new THREE.Mesh(rbox(.5, .32, .06, .03), light); panel.position.set(0, -.1, .38); g.add(panel);
+  for (const s of [-1, 1]) {
+    const arm = new THREE.Mesh(new THREE.CylinderGeometry(.1, .1, .7, 20), mid);
+    arm.position.set(s * .76, -.22, 0); arm.rotation.z = s * .28; g.add(arm);
+    const hand = new THREE.Mesh(new THREE.SphereGeometry(.15, 24, 16), shell); hand.position.set(s * .86, -.6, 0); g.add(hand);
+    const leg = new THREE.Mesh(rbox(.32, .44, .38, .06), mid); leg.position.set(s * .3, -.86, 0); g.add(leg);
+  }
+  g.position.y = -.12;
+  g.rotation.set(.12, -.45, 0);
+  return g;
+}
+function makeZi() {
+  // 「字」：宀 + 子，用圆角方块一笔一笔拼出来。[中心x, 中心y, 宽, 高, 旋转]
+  const strokes = [
+    [.02, .95, .2, .26, -.6],     // 点
+    [-.82, .55, .17, .36, .12],   // 宀 左点
+    [0, .7, 1.8, .17, 0],         // 宀 横
+    [.84, .57, .17, .36, -.25],   // 宀 右钩
+    [-.12, .38, 1.0, .15, 0],     // 子 横
+    [.21, .26, .46, .15, .63],    // 子 撇折
+    [.05, -.36, .17, 1.0, 0],     // 子 竖
+    [-.08, -.8, .32, .14, -.48],  // 子 钩
+    [0, -.06, 1.9, .16, 0],       // 子 长横
+  ];
+  const g = new THREE.Group(), m = mat(.82);
+  for (const [x, y, w, h, r] of strokes) {
+    const s = new THREE.Mesh(rbox(w, h, .42, .05), m);
+    s.position.set(x, y, 0); s.rotation.z = r; g.add(s);
+  }
+  g.rotation.set(-.1, -.35, 0);
+  return g;
+}
+const OBJECTS = [
+  { name: "甜甜圈", en: "DONUT", make: makeDonut },
+  { name: "环面结", en: "TORUS KNOT", make: makeKnot },
+  { name: "礼物盒", en: "GIFT BOX", make: makeGift },
+  { name: "小机器人", en: "ROBOT", make: makeRobot },
+  { name: "「字」", en: "THE GLYPH", make: makeZi },
+];
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(35, 1, .1, 50);
+const root = new THREE.Group();            // 拖动旋转作用在这里
+scene.add(root);
+const built = OBJECTS.map(o => {
+  const g = o.make();
+  const holder = new THREE.Group(); holder.add(g);
+  // 用真实顶点算中心和半径（包围盒的外接球太松，物体会显小）
+  holder.updateMatrixWorld(true);
+  const center = new THREE.Box3().setFromObject(holder).getCenter(new THREE.Vector3());
+  let rad = 0; const v = new THREE.Vector3();
+  holder.traverse(m => {
+    if (!m.isMesh) return;
+    const pos = m.geometry.attributes.position;
+    for (let k = 0; k < pos.count; k += 3) rad = Math.max(rad, v.fromBufferAttribute(pos, k).applyMatrix4(m.matrixWorld).distanceTo(center));
+  });
+  g.position.sub(center);
+  holder.scale.setScalar(1.5 / rad);
+  // 记下一批顶点（开场姿态下的位置），用来算镜头距离，让物体占满画面约 FILL
+  holder.updateMatrixWorld(true);
+  const pts = [];
+  holder.traverse(m => {
+    if (!m.isMesh) return;
+    const pos = m.geometry.attributes.position, step = Math.max(1, Math.floor(pos.count / 600));
+    for (let k = 0; k < pos.count; k += step) { v.fromBufferAttribute(pos, k).applyMatrix4(m.matrixWorld); pts.push(v.x, v.y, v.z); }
+  });
+  holder.userData.pts = pts;
+  return holder;
+});
+let current = null;
+function showObject(i) {
+  if (current) root.remove(current);
+  current = built[i]; current.userData.index = i; root.add(current);
+  $("ovNo").textContent = `OBJ ${String(i + 1).padStart(2, "0")}/${String(OBJECTS.length).padStart(2, "0")}`;
+  $("ovName").textContent = OBJECTS[i].name;
+  $("barTitle").textContent = `sculpt_${OBJECTS[i].en.toLowerCase().replace(/\s+/g, "_")}.txt`;
+}
+
+/* ---------- 第二步：逐格分析。每格读 SX×SY 个子像素：算平均亮度、覆盖率，再用结构张量求边缘方向 ---------- */
+const QUAD_VERT = /* glsl */`void main(){ gl_Position = vec4(position.xy, 0., 1.); }`;
+const CELL_FRAG = /* glsl */`
+uniform sampler2D tLit, tGeo;
+uniform vec2 uSf, uSceneF, uGrid, uAniso;
+#define uS ivec2(uSf)
+#define uScene ivec2(uSceneF)
+uniform float uK, uInvert, uShape, uThr, uCoh, uScatter, uTime, uGamma;
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+vec4 FA(ivec2 q){ q = clamp(q, ivec2(0), uScene - 1); vec4 g = texelFetch(tGeo, q, 0); return vec4(g.xyz, g.w * 4.); }
+vec2 FB(ivec2 q){ q = clamp(q, ivec2(0), uScene - 1); vec4 l = texelFetch(tLit, q, 0); return vec2(l.a * 1.6, l.g * 3.); }
+void main(){
+  vec2 c = floor(gl_FragCoord.xy);
+  vec2 src = c;
+  if (uScatter > .001) {                   // 打散：每格从一个被推开、被打乱的位置取样
+    float s = uScatter * uScatter;
+    vec2 h = vec2(h21(c), h21(c + 17.3)) - .5;
+    vec2 ctr = uGrid * .5;
+    src = ctr + (c - ctr) * (1. - .6 * s) + h * s * uGrid * .55;
+  }
+  ivec2 ci = ivec2(floor(src));
+  if (ci.x < 0 || ci.y < 0 || float(ci.x) >= uGrid.x || float(ci.y) >= uGrid.y) { gl_FragColor = vec4(0.); return; }
+  float sa = 0., sl = 0., jxx = 0., jxy = 0., jyy = 0., et = 0., ey = 0.;
+  for (int j = 0; j < uS.y; j++) for (int i = 0; i < uS.x; i++) {
+    ivec2 q = ci * uS + ivec2(i, j);
+    vec4 l = texelFetch(tLit, q, 0);
+    sa += l.a; sl += l.r * l.a;
+    vec4 ax = FA(q + ivec2(1, 0)) - FA(q - ivec2(1, 0)), ay = FA(q + ivec2(0, 1)) - FA(q - ivec2(0, 1));
+    vec2 bx = FB(q + ivec2(1, 0)) - FB(q - ivec2(1, 0)), by = FB(q + ivec2(0, 1)) - FB(q - ivec2(0, 1));
+    // 只在物体内侧的子像素上记边缘能量：剪影外侧那一格不再出字，轮廓是单线
+    float w = l.a;
+    float gxx = (dot(ax, ax) + dot(bx, bx)) * uAniso.x * uAniso.x * w;
+    float gyy = (dot(ay, ay) + dot(by, by)) * uAniso.y * uAniso.y * w;
+    float gxy = (dot(ax, ay) + dot(bx, by)) * uAniso.x * uAniso.y * w;
+    jxx += gxx; jyy += gyy; jxy += gxy;
+    float e = gxx + gyy; et += e; ey += e * (float(j) + .5);
+  }
+  float n = float(uS.x * uS.y), cov = sa / n;
+  float idx = 0., lum = 0., edge = 0.;
+  if (cov > .07) {
+    float L = clamp(sl / max(sa, 1e-3), 0., 1.);
+    float t = uInvert > .5 ? 1. - L : L;
+    t = pow(t, uGamma);
+    idx = clamp(1. + floor(t * (uK - 1.) * .999), 1., uK - 1.);
+    lum = L;
+  }
+  float E = et / n;
+  if (uShape > .5 && sa > 0. && E > uThr) {
+    float tr = jxx + jyy;
+    float coh = sqrt((jxx - jyy) * (jxx - jyy) + 4. * jxy * jxy) / max(tr, 1e-6);
+    if (coh > uCoh) {
+      float th = .5 * atan(2. * jxy, jxx - jyy);           // 梯度方向
+      float deg = mod((th + 1.5707963) * 57.29578, 180.);  // 线条方向 = 梯度转 90°
+      float b;
+      if (deg < 22.5 || deg >= 157.5) b = (ey / max(et, 1e-6)) / float(uS.y) < .32 ? 4. : 1.;
+      else if (deg < 67.5) b = 2.;
+      else if (deg < 112.5) b = 0.;
+      else b = 3.;
+      idx = uK + b; edge = 1.; lum = max(lum, .65);
+    }
+  }
+  if (uScatter > .001 && idx > .5) {      // 打散途中字形乱跳
+    float f = floor(uTime * 22.);
+    if (h21(c + f * 3.1) < uScatter * .9) { idx = 1. + floor(h21(c * 1.7 + f) * (uK - 1.)); edge = 0.; lum = max(lum, .5); }
+  }
+  gl_FragColor = vec4(idx / 255., lum, cov, edge);
+}`;
+
+/* ---------- 第三步：上屏。按格子查字形图集，按配色上色 ---------- */
+const SCREEN_FRAG = /* glsl */`
+uniform sampler2D tCell, tAtlas, tGeo;
+uniform vec2 uOffset, uRes, uCellPxF, uGridF, uSF;
+#define uCellPx ivec2(uCellPxF)
+#define uGridI ivec2(uGridF)
+#define uS ivec2(uSF)
+uniform vec3 uBg, uInk, uEdgeInk; uniform float uDim, uNormal, uScan, uVig, uFade;
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes;
+  vec3 col = uBg * mix(1., smoothstep(1.25, .2, length((uv - .5) * vec2(1.2, 1.))), uVig);
+  vec2 p = gl_FragCoord.xy - uOffset;
+  ivec2 cf = ivec2(floor(p / vec2(uCellPx)));
+  if (p.x >= 0. && p.y >= 0. && cf.x < uGridI.x && cf.y < uGridI.y) {
+    vec4 d = texelFetch(tCell, cf, 0);
+    int idx = int(d.r * 255. + .5);
+    if (idx > 0) {
+      ivec2 lp = ivec2(p) - cf * uCellPx;
+      float a = texelFetch(tAtlas, ivec2(idx * uCellPx.x + lp.x, lp.y), 0).a;
+      vec3 ink;
+      if (uNormal > .5) {
+        vec3 nn = texelFetch(tGeo, cf * uS + uS / 2, 0).xyz * 2. - 1.;
+        // 法线朝向 → 色相（绕一圈是彩虹），朝向镜头的程度 → 饱和度，亮度跟着明暗走
+        float hue = atan(nn.y, nn.x) / 6.2831853 + .5;
+        vec3 rgb = clamp(abs(mod(hue * 6. + vec3(0., 4., 2.), 6.) - 3.) - 1., 0., 1.);
+        vec3 c = mix(vec3(1.), rgb, clamp(length(nn.xy) * 1.4, .25, 1.));
+        ink = mix(c * (.4 + .85 * d.g), uEdgeInk, d.a * .6);
+      } else {
+        ink = mix(uInk * (uDim + (1. - uDim) * d.g), uEdgeInk, d.a);
+      }
+      col = mix(col, ink, a * uFade);
+    }
+  }
+  col *= 1. - uScan * .1 * step(.5, fract(gl_FragCoord.y / 3.));
+  gl_FragColor = vec4(col, 1.);
+}`;
+
+const quadGeo = new THREE.PlaneGeometry(2, 2);
+const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+const cellMat = new THREE.ShaderMaterial({
+  vertexShader: QUAD_VERT, fragmentShader: CELL_FRAG, depthTest: false, depthWrite: false,
+  uniforms: {
+    tLit: { value: null }, tGeo: { value: null }, uS: { value: new THREE.Vector2(4, 7) }, uScene: { value: new THREE.Vector2(1, 1) },
+    uGrid: { value: new THREE.Vector2(1, 1) }, uAniso: { value: new THREE.Vector2(1, 1) }, uK: { value: 10 }, uInvert: { value: 0 },
+    uShape: { value: 1 }, uThr: { value: EDGE_THR }, uCoh: { value: EDGE_COH }, uScatter: { value: 1 }, uTime: { value: 0 }, uGamma: { value: .9 },
+  },
+});
+const screenMat = new THREE.ShaderMaterial({
+  vertexShader: QUAD_VERT, fragmentShader: SCREEN_FRAG, depthTest: false, depthWrite: false,
+  uniforms: {
+    tCell: { value: null }, tAtlas: { value: null }, tGeo: { value: null },
+    uOffset: { value: new THREE.Vector2() }, uRes: { value: new THREE.Vector2(1, 1) },
+    uCellPx: { value: new THREE.Vector2(8, 14) }, uGridI: { value: new THREE.Vector2(1, 1) }, uS: { value: new THREE.Vector2(4, 7) },
+    uBg: { value: new THREE.Color() }, uInk: { value: new THREE.Color() }, uEdgeInk: { value: new THREE.Color() },
+    uDim: { value: .3 }, uNormal: { value: 0 }, uScan: { value: 0 }, uVig: { value: .5 }, uFade: { value: 1 },
+  },
+});
+const cellScene = new THREE.Scene(); cellScene.add(new THREE.Mesh(quadGeo, cellMat));
+const screenScene = new THREE.Scene(); screenScene.add(new THREE.Mesh(quadGeo, screenMat));
+
+/* ============ 字形图集：每个字画进一个和屏幕格子一样大的槽，像素对像素采样，保证锐利 ============ */
+let atlasTex = null, glyphs = [], rampCount = 2, grid = null;
+const measureCanvas = document.createElement("canvas"); measureCanvas.width = 48; measureCanvas.height = 48;
+const mctx = measureCanvas.getContext("2d", { willReadFrequently: true });
+function inkOf(ch, font) {
+  mctx.clearRect(0, 0, 48, 48);
+  mctx.fillStyle = "#fff"; mctx.font = `700 40px ${font}`; mctx.textAlign = "center"; mctx.textBaseline = "middle";
+  mctx.fillText(ch, 24, 26);
+  const d = mctx.getImageData(0, 0, 48, 48).data; let s = 0;
+  for (let i = 3; i < d.length; i += 4) s += d[i];
+  return s / (255 * 48 * 48);
+}
+function currentSet() {
+  const base = CHARSETS[S.set];
+  if (S.set !== "custom") return base;
+  const chars = [...new Set([...(S.custom || DEFAULT_SENTENCE)].filter(ch => ch.trim() && ch !== "　"))].slice(0, 40);
+  const list = chars.length ? chars : [...DEFAULT_SENTENCE];
+  const cjk = list.some(ch => /[⺀-鿿豈-﫿＀-￯]/.test(ch));
+  return { ...base, cjk, ramp: (cjk ? "　" : " ") + list.join(""), edges: cjk ? CHARSETS.han.edges : CHARSETS.ascii.edges };
+}
+function buildAtlas(cw, ch) {
+  const set = currentSet();
+  const font = set.cjk ? CJK_FONT : LATIN_FONT;
+  const blank = [...set.ramp][0];
+  const rest = [...set.ramp].slice(1).map(c => ({ c, ink: inkOf(c, font) })).sort((a, b) => a.ink - b.ink).map(o => o.c);
+  const ramp = [blank, ...rest];
+  glyphs = ramp.concat(set.edges);
+  rampCount = ramp.length;
+  const cv = document.createElement("canvas");
+  cv.width = cw * glyphs.length; cv.height = ch;
+  const g = cv.getContext("2d");
+  g.fillStyle = "#fff";
+  if (set.cjk) { g.font = `600 ${Math.round(ch * .84)}px ${font}`; g.textBaseline = "middle"; }
+  else { g.font = `700 ${Math.round(ch * .86)}px ${font}`; g.textBaseline = "alphabetic"; }
+  g.textAlign = "center";
+  glyphs.forEach((c, i) => {
+    const isBox = /[─-▟]/.test(c);
+    g.save();
+    g.beginPath(); g.rect(i * cw, 0, cw, ch); g.clip();
+    if (set.cjk) g.fillText(c, i * cw + cw / 2, ch * .53);
+    else if (isBox) { g.textBaseline = "middle"; g.fillText(c, i * cw + cw / 2, ch * .5); g.textBaseline = "alphabetic"; }
+    else g.fillText(c, i * cw + cw / 2, ch * .76);
+    g.restore();
+  });
+  if (atlasTex) atlasTex.dispose();
+  atlasTex = new THREE.CanvasTexture(cv);
+  atlasTex.minFilter = atlasTex.magFilter = THREE.NearestFilter; atlasTex.generateMipmaps = false;
+  screenMat.uniforms.tAtlas.value = atlasTex;
+  cellMat.uniforms.uK.value = rampCount;
+  const sample = rest.length > 8 ? rest.filter((_, i) => i % Math.ceil(rest.length / 8) === 0).join("") : rest.join("");
+  $("setNote").innerHTML = `浓淡 <code>${escapeHtml(sample)}</code> · 轮廓 <code>${escapeHtml(set.edges.slice(0, 4).join(" "))}</code>`;
+}
+function escapeHtml(s) { return s.replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
+
+/* ============ 尺寸与渲染目标 ============ */
+const narrow = () => innerWidth < 640;
+let litRT, geoRT, cellRT;
+function makeRT(w, h) {
+  return new THREE.WebGLRenderTarget(w, h, { minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: true, generateMipmaps: false, type: THREE.UnsignedByteType });
+}
+function layout() {
+  const rect = stage.getBoundingClientRect();
+  const dpr = Math.min(devicePixelRatio || 1, narrow() ? 1.5 : 2);
+  const W = Math.max(1, Math.round(rect.width * dpr)), H = Math.max(1, Math.round(rect.height * dpr));
+  renderer.setPixelRatio(1);
+  renderer.setSize(W, H, false);
+  const set = currentSet();
+  const aspect = set.cjk ? 1 : .6;
+  const d = DENSITY[S.dens];
+  let chCss = narrow() ? d.hNarrow : d.h;
+  if (set.cjk) chCss = Math.round(chCss * 1.15);
+  let chPx = Math.max(6, Math.round(chCss * dpr)), cwPx = Math.max(4, Math.round(chPx * aspect));
+  let cols = Math.floor(W / cwPx), rows = Math.floor(H / chPx);
+  while (cols * rows > MAX_CELLS) { chPx++; cwPx = Math.max(4, Math.round(chPx * aspect)); cols = Math.floor(W / cwPx); rows = Math.floor(H / chPx); }
+  const SX = narrow() ? 3 : 4, SY = Math.max(2, Math.min(10, Math.round(SX * chPx / cwPx)));
+  grid = { W, H, cols, rows, cwPx, chPx, SX, SY, cjk: set.cjk };
+  for (const rt of [litRT, geoRT, cellRT]) rt && rt.dispose();
+  litRT = makeRT(cols * SX, rows * SY); geoRT = makeRT(cols * SX, rows * SY); cellRT = makeRT(cols, rows);
+  camera.aspect = (cols * cwPx) / (rows * chPx); camera.updateProjectionMatrix();
+  if (current) { const old = view.fit; view.fit = fitDist(current.userData.index); view.distT *= view.fit / old; view.dist *= view.fit / old; }
+  const cu = cellMat.uniforms, su = screenMat.uniforms;
+  cu.tLit.value = litRT.texture; cu.tGeo.value = geoRT.texture;
+  cu.uS.value.set(SX, SY); cu.uScene.value.set(cols * SX, rows * SY); cu.uGrid.value.set(cols, rows);
+  const ax = SX / cwPx, ay = SY / chPx, an = Math.max(ax, ay);
+  cu.uAniso.value.set(ax / an, ay / an);
+  su.tCell.value = cellRT.texture; su.tGeo.value = geoRT.texture;
+  su.uOffset.value.set(Math.floor((W - cols * cwPx) / 2), Math.floor((H - rows * chPx) / 2));
+  su.uRes.value.set(W, H); su.uCellPx.value.set(cwPx, chPx); su.uGridI.value.set(cols, rows); su.uS.value.set(SX, SY);
+  buildAtlas(cwPx, chPx);
+  $("barInfo").textContent = `${cols}×${rows}`;
+}
+
+/* three 的 Vector2 按 float 上传；着色器里声明成 vec2，再用 #define 转成 ivec2，这里给同一个 uniform 起着色器里的名字 */
+cellMat.uniforms.uSf = cellMat.uniforms.uS; cellMat.uniforms.uSceneF = cellMat.uniforms.uScene;
+screenMat.uniforms.uCellPxF = screenMat.uniforms.uCellPx; screenMat.uniforms.uGridF = screenMat.uniforms.uGridI; screenMat.uniforms.uSF = screenMat.uniforms.uS;
+
+/* ============ 配色 ============ */
+function applyPalette() {
+  const p = PALETTES[S.pal];
+  for (const [k, v] of Object.entries(p.css)) document.documentElement.style.setProperty(k, v);
+  document.documentElement.style.colorScheme = p.scheme;
+  const su = screenMat.uniforms;
+  su.uBg.value.set(p.bg); su.uInk.value.set(p.ink); su.uEdgeInk.value.set(p.edge);
+  su.uDim.value = p.dim; su.uNormal.value = p.normal ? 1 : 0; su.uScan.value = reduceMotion ? 0 : p.scan; su.uVig.value = p.vig;
+  cellMat.uniforms.uInvert.value = p.invert ? 1 : 0;
+  cellMat.uniforms.uGamma.value = p.invert ? 1.15 : .85;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", p.css["--bg"]);
+}
+
+/* ============ 交互：旋转（带惯性）、缩放、光源跟指针 ============ */
+const FILL = () => narrow() ? .86 : .74;   // 开场物体占画面（高或宽，取紧的那个）的比例；手机上更饱满
+const EDGE_FILL = .88, ZOOM_OUT = 2.3;      // 拉到最近时最多占到 EDGE_FILL（不出画）；最远是开场距离的 ZOOM_OUT 倍
+const DIST_MIN = () => view.fit * FILL() / EDGE_FILL, DIST_MAX = () => view.fit * ZOOM_OUT;
+function fitDist(i) {                // 二分找镜头距离：开场姿态下最外的顶点刚好落在 FILL 处
+  const pts = built[i].userData.pts, tv = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), asp = camera.aspect;
+  const extent = d => { let m = 0; for (let k = 0; k < pts.length; k += 3) { const z = d - pts[k + 2]; m = Math.max(m, Math.abs(pts[k + 1]) / (z * tv), Math.abs(pts[k]) / (z * tv * asp)); } return m; };
+  let lo = 2.2, hi = 30;
+  for (let n = 0; n < 30; n++) { const mid = (lo + hi) / 2; if (extent(mid) > FILL()) lo = mid; else hi = mid; }
+  return hi;
+}
+const view = { fit: 6.2, dist: 6.2, distT: 6.2, velX: 0, velY: 0, lastInput: -10, light: new THREE.Vector2(.45, .55), lightT: new THREE.Vector2(.45, .55) };
+const pointers = new Map();
+let dragging = false, pinch = null, lastMove = 0;
+const qTmp = new THREE.Quaternion(), AX = new THREE.Vector3(1, 0, 0), AY = new THREE.Vector3(0, 1, 0);
+function rotateBy(yaw, pitch) {
+  qTmp.setFromAxisAngle(AY, yaw); root.quaternion.premultiply(qTmp);
+  qTmp.setFromAxisAngle(AX, pitch); root.quaternion.premultiply(qTmp);
+}
+function setLightFrom(e) {
+  const r = stage.getBoundingClientRect();
+  view.lightT.set(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
+}
+stage.addEventListener("pointerdown", e => {
+  if (S.paused) return;
+  stage.focus({ preventScroll: true });
+  try { stage.setPointerCapture(e.pointerId); } catch (err) {}
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 1) { dragging = true; stage.classList.add("drag"); view.velX = view.velY = 0; lastMove = performance.now(); }
+  if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), dist: view.distT }; }
+  view.lastInput = performance.now() / 1000;
+  setLightFrom(e);
+});
+stage.addEventListener("pointermove", e => {
+  if (e.pointerType === "mouse" || pointers.has(e.pointerId)) setLightFrom(e);
+  if (!pointers.has(e.pointerId) || S.paused) return;
+  const prev = pointers.get(e.pointerId);
+  const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
+  pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pointers.size === 2 && pinch) {
+    const [a, b] = [...pointers.values()];
+    const d = Math.hypot(a.x - b.x, a.y - b.y);
+    view.distT = THREE.MathUtils.clamp(pinch.dist * pinch.d / Math.max(d, 1), DIST_MIN(), DIST_MAX());
+  } else if (pointers.size === 1 && dragging) {
+    const now = performance.now(), dt = Math.max((now - lastMove) / 1000, 1 / 240); lastMove = now;
+    const k = 0.0075;
+    rotateBy(dx * k, dy * k);
+    view.velX = THREE.MathUtils.lerp(view.velX, dx * k / dt, .5);
+    view.velY = THREE.MathUtils.lerp(view.velY, dy * k / dt, .5);
+  }
+  view.lastInput = performance.now() / 1000;
+});
+function endPointer(e) {
+  if (!pointers.has(e.pointerId)) return;
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (pointers.size === 0) {
+    dragging = false; stage.classList.remove("drag");
+    if (performance.now() - lastMove > 90) view.velX = view.velY = 0;   // 停住再松手就不甩
+    if (reduceMotion) { view.velX *= .2; view.velY *= .2; }
+  }
+}
+stage.addEventListener("pointerup", endPointer);
+stage.addEventListener("pointercancel", endPointer);
+stage.addEventListener("pointerleave", e => { if (e.pointerType === "mouse" && !pointers.size) view.lightT.set(.45, .55); });
+stage.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (S.paused) return;
+  view.distT = THREE.MathUtils.clamp(view.distT * Math.exp(e.deltaY * .0012), DIST_MIN(), DIST_MAX());
+  view.lastInput = performance.now() / 1000;
+}, { passive: false });
+stage.addEventListener("keydown", e => {
+  if (S.paused) return;
+  const step = .14;
+  if (e.key === "ArrowLeft") rotateBy(-step, 0);
+  else if (e.key === "ArrowRight") rotateBy(step, 0);
+  else if (e.key === "ArrowUp") rotateBy(0, -step);
+  else if (e.key === "ArrowDown") rotateBy(0, step);
+  else if (e.key === "+" || e.key === "=") view.distT = Math.max(DIST_MIN(), view.distT * .9);
+  else if (e.key === "-" || e.key === "_") view.distT = Math.min(DIST_MAX(), view.distT * 1.1);
+  else return;
+  e.preventDefault(); view.lastInput = performance.now() / 1000;
+});
+document.addEventListener("keydown", e => {
+  if (e.target.closest && e.target.closest("input,textarea")) return;
+  if (e.key === "Escape" && S.paused) { resume(); return; }
+  const n = parseInt(e.key, 10);
+  if (n >= 1 && n <= OBJECTS.length && !S.paused) switchObject(n - 1);
+});
+
+/* ============ 声音：全部用 Web Audio 现合成，默认关 ============ */
+let actx = null;
+function audio() {
+  if (!S.sound) return null;
+  try {
+    if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+    if (actx.state === "suspended") actx.resume();
+  } catch (e) { return null; }
+  return actx;
+}
+function blip(freq = 880, dur = .05, vol = .05, type = "square", when = 0) {
+  const a = audio(); if (!a) return;
+  const t = a.currentTime + when, o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + .02);
+}
+function noise(dur, f0, f1, vol = .12, q = 1.2) {
+  const a = audio(); if (!a) return;
+  const t = a.currentTime, len = Math.ceil(a.sampleRate * dur), buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  const src = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = buf; bp.type = "bandpass"; bp.Q.value = q;
+  bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * .3); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+  src.connect(bp).connect(g).connect(a.destination); src.start(t);
+}
+const sfx = {
+  tick() { blip(1320, .03, .035); },
+  scatter() { noise(.5, 600, 4200, .14); },
+  assemble() { for (let i = 0; i < 9; i++) blip(700 + Math.random() * 900, .025, .03, "square", .05 + i * .06 + Math.random() * .03); },
+  shutter() { noise(.09, 3000, 1200, .22, .7); blip(180, .12, .08, "triangle", .02); blip(2400, .05, .03, "square", .1); },
+};
+$("soundBtn").addEventListener("click", () => {
+  S.sound = !S.sound;
+  $("soundBtn").setAttribute("aria-pressed", S.sound);
+  $("soundBtn").textContent = S.sound ? "♪ 音效 开" : "♪ 音效 关";
+  if (S.sound) sfx.tick();
+});
+
+/* ============ 过渡：字符先打散再重组 ============ */
+const ease = { in: t => t * t * t, out: t => 1 - Math.pow(1 - t, 3) };
+let anim = null;   // { t, dur, from, to, ease, then }
+function tweenScatter(to, dur, e, then) { anim = { t: 0, dur, from: S.scatter, to, ease: e, then }; }
+let pendingObj = null;
+function switchObject(i) {
+  if (S.busy) { pendingObj = i; S.obj = i; syncChips(); return; }   // 正在换：记下最后一次点的，换完接着换
+  if (i === current?.userData.index) return;
+  S.busy = true; S.obj = i; syncChips();
+  sfx.scatter();
+  const done = () => {
+    S.busy = false;
+    if (pendingObj != null) { const n = pendingObj; pendingObj = null; switchObject(n); }
+  };
+  if (reduceMotion) { swapIn(i); fade(); done(); return; }
+  tweenScatter(1, .42, ease.in, () => {
+    swapIn(i);
+    sfx.assemble();
+    tweenScatter(0, .9, ease.out, done);
+  });
+}
+function swapIn(i) {
+  if (pendingObj === i) pendingObj = null;
+  showObject(i);
+  root.quaternion.identity();          // 开场姿态写在各自的 make 函数里（g.rotation）
+  view.velX = view.velY = 0; sway.applied = 0; sway.amt = 0;
+  view.fit = fitDist(i); view.distT = view.fit;   // 每换一个物体，镜头回到让它占满画面的距离
+}
+function flash(amount = .55) {      // 换字符集、换配色时的小打散；换物体途中不打扰
+  if (reduceMotion) { fade(); return; }
+  if (S.busy) return;
+  tweenScatter(amount, .16, ease.in, () => tweenScatter(0, .55, ease.out));
+}
+let fadeT = 1;
+function fade() { fadeT = 0; }
+
+/* ============ UI ============ */
+function chip(label, extra, pressed, onClick, key) {
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "chip"; b.setAttribute("aria-pressed", pressed);
+  b.innerHTML = (key ? `<span class="k">${key}</span>` : "") + escapeHtml(label) + (extra ? ` <span class="g">${escapeHtml(extra)}</span>` : "");
+  b.addEventListener("click", onClick);
+  return b;
+}
+function syncChips() {
+  [...$("objChips").children].forEach((b, i) => b.setAttribute("aria-pressed", i === S.obj));
+  [...$("setChips").children].forEach((b, i) => b.setAttribute("aria-pressed", SET_ORDER[i] === S.set));
+  [...$("palChips").children].forEach((b, i) => b.setAttribute("aria-pressed", PAL_ORDER[i] === S.pal));
+  [...$("densSeg").children].forEach((b, i) => b.setAttribute("aria-pressed", DENS_ORDER[i] === S.dens));
+  $("customRow").style.opacity = S.set === "custom" ? 1 : .6;
+}
+OBJECTS.forEach((o, i) => $("objChips").append(chip(o.name, "", i === S.obj, () => { sfx.tick(); switchObject(i); }, i + 1)));
+SET_ORDER.forEach(k => $("setChips").append(chip(CHARSETS[k].name, CHARSETS[k].sample, k === S.set, () => setCharset(k))));
+PAL_ORDER.forEach(k => {
+  const p = PALETTES[k], b = document.createElement("button");
+  b.type = "button"; b.className = "sw"; b.setAttribute("aria-pressed", k === S.pal);
+  const fg = p.normal ? "linear-gradient(90deg,#ff6b8b,#7bd88f,#6aa8ff)" : p.ink;
+  b.innerHTML = `<i style="background:${p.bg};color:${p.ink}"><span style="${p.normal ? `background:${fg};-webkit-background-clip:text;background-clip:text;color:transparent` : ""}">/#\\</span></i>${p.name}`;
+  b.addEventListener("click", () => { if (S.pal === k) return; S.pal = k; store.set("pal", k); sfx.tick(); applyPalette(); syncChips(); flash(.35); });
+  $("palChips").append(b);
+});
+DENS_ORDER.forEach(k => {
+  const b = document.createElement("button"); b.type = "button"; b.textContent = DENSITY[k].name; b.setAttribute("aria-pressed", k === S.dens);
+  b.addEventListener("click", () => { if (S.dens === k) return; S.dens = k; store.set("dens", k); sfx.tick(); layout(); syncChips(); flash(.3); });
+  $("densSeg").append(b);
+});
+function setCharset(k) {
+  if (S.set === k && k !== "custom") return;
+  S.set = k; store.set("set", k); sfx.tick();
+  layout(); syncChips(); flash(.5);
+  if (k === "custom") $("customInput").focus({ preventScroll: true });
+}
+$("customInput").value = S.custom;
+function useCustom() {
+  const v = $("customInput").value.trim();
+  S.custom = v || DEFAULT_SENTENCE;
+  if (!v) $("customInput").value = S.custom;
+  store.set("custom", S.custom);
+  S.set = "custom"; store.set("set", "custom"); sfx.tick();
+  layout(); syncChips(); flash(.6);
+}
+$("customGo").addEventListener("click", useCustom);
+$("customInput").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); useCustom(); } });
+$("shapeBtn").addEventListener("click", () => {
+  S.shape = !S.shape; $("shapeBtn").setAttribute("aria-pressed", S.shape);
+  cellMat.uniforms.uShape.value = S.shape ? 1 : 0; sfx.tick();
+});
+
+/* ============ 定格：暂停 + 导出纯文本 / 图片 ============ */
+function exportText() {
+  const { cols, rows } = grid;
+  const buf = new Uint8Array(cols * rows * 4);
+  renderer.readRenderTargetPixels(cellRT, 0, 0, cols, rows, buf);
+  const blank = grid.cjk ? "　" : " ";
+  const lines = [];
+  for (let y = rows - 1; y >= 0; y--) {
+    let s = "";
+    for (let x = 0; x < cols; x++) {
+      const idx = buf[(y * cols + x) * 4];
+      s += idx > 0 && glyphs[idx] ? glyphs[idx] : blank;
+    }
+    lines.push(s.replace(/[\s　]+$/, ""));
+  }
+  while (lines.length && !lines[0]) lines.shift();
+  while (lines.length && !lines[lines.length - 1]) lines.pop();
+  // 去掉左侧公共空白，复制出去更紧凑
+  const lead = Math.min(...lines.filter(Boolean).map(l => l.match(/^[ 　]*/)[0].length));
+  return lines.map(l => l.slice(Number.isFinite(lead) ? lead : 0)).join("\n");
+}
+function freeze() {
+  if (S.paused) return;
+  if (anim) {            // 过渡途中定格：直接落到终态
+    if (pendingObj != null) { showObject(pendingObj); pendingObj = null; }
+    else if (S.obj !== current.userData.index) showObject(S.obj);
+    anim = null; S.scatter = 0; S.busy = false;
+  }
+  S.paused = true; S.freezes++;
+  view.velX = view.velY = 0;
+  sfx.shutter();
+  renderFrame(0);
+  const text = exportText();
+  $("stamp").classList.add("on");
+  const set = currentSet();
+  $("asciiOut").value = text;
+  $("asciiOut").classList.toggle("cjk", set.cjk);
+  const chars = [...text].filter(c => c.trim() && c !== "　").length;
+  $("sheetMeta").textContent = `${OBJECTS[S.obj].name} · ${CHARSETS[S.set].name} · ${PALETTES[S.pal].name} · ${grid.cols}×${grid.rows} 格 · ${chars} 个字`;
+  $("ticket").textContent = "No." + String(S.freezes).padStart(4, "0");
+  $("sheetMsg").textContent = "";
+  $("shot").classList.remove("on");
+  setTimeout(() => { $("sheet").hidden = false; fitText(text, set.cjk); $("copyBtn").focus({ preventScroll: true }); }, reduceMotion ? 0 : 380);
+}
+function fitText(text, cjk) {      // 字号按最长一行算，让整幅字符画刚好放进文本框
+  const ta = $("asciiOut"), lines = text.split("\n");
+  const longest = Math.max(1, ...lines.map(l => [...l].length));
+  const avail = ta.clientWidth - 24;
+  const byW = avail / (longest * (cjk ? 1.02 : .61)), byH = (innerHeight * .5 - 24) / (lines.length * 1.16);
+  const size = Math.max(5, Math.min(15, Math.floor(Math.min(byW, byH))));
+  ta.style.fontSize = size + "px";
+  ta.style.lineHeight = cjk ? "1.12" : "1.15";
+  ta.style.height = Math.min(Math.round(innerHeight * .5), Math.ceil(lines.length * size * 1.16 + 24)) + "px";
+}
+function resume() {
+  $("sheet").hidden = true; $("stamp").classList.remove("on");
+  S.paused = false; sfx.tick();
+  stage.focus({ preventScroll: true });
+}
+$("freezeBtn").addEventListener("click", freeze);
+$("resumeBtn").addEventListener("click", resume);
+$("sheet").addEventListener("click", e => { if (e.target === $("sheet")) resume(); });
+
+function selectText() {
+  const ta = $("asciiOut");
+  ta.focus({ preventScroll: true }); ta.select(); ta.setSelectionRange(0, ta.value.length);
+}
+async function copyText() {
+  const text = $("asciiOut").value, msg = $("sheetMsg");
+  let ok = false;
+  if (!inFrame && navigator.clipboard && window.isSecureContext) {
+    try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {}
+  }
+  if (!ok) {
+    selectText();
+    try { ok = document.execCommand && document.execCommand("copy"); } catch (e) { ok = false; }
+  }
+  if (ok) { msg.textContent = "已复制。贴到等宽字体的地方（代码块、记事本）效果最好。"; sfx.tick(); }
+  else { selectText(); msg.textContent = "这里不让直接写剪贴板：文字已经帮你全选了，按 Ctrl+C（Mac 上 ⌘+C）复制，手机上长按选「拷贝」。"; }
+}
+$("copyBtn").addEventListener("click", copyText);
+
+function snapshotCanvas() {
+  renderFrame(0);   // 同一帧内画完马上读，不需要 preserveDrawingBuffer
+  const src = renderer.domElement, pad = Math.round(src.width * .035), foot = Math.round(Math.max(44, src.width * .05));
+  const out = document.createElement("canvas");
+  out.width = src.width + pad * 2; out.height = src.height + pad * 2 + foot;
+  const g = out.getContext("2d"), p = PALETTES[S.pal];
+  g.fillStyle = p.bg; g.fillRect(0, 0, out.width, out.height);
+  g.drawImage(src, pad, pad);
+  g.fillStyle = p.normal ? "#e8e4ff" : p.ink;
+  const fs = Math.round(foot * .36);
+  g.font = `700 ${fs}px ${LATIN_FONT}`; g.textBaseline = "middle";
+  g.textAlign = "left"; g.fillText(`字符雕塑 · ${OBJECTS[S.obj].name} · ${CHARSETS[S.set].name}`, pad, src.height + pad + foot / 2 + pad * .3);
+  g.textAlign = "right"; g.fillStyle = p.edge; g.fillText($("ticket").textContent, out.width - pad, src.height + pad + foot / 2 + pad * .3);
+  return out;
+}
+$("imgBtn").addEventListener("click", () => {
+  const msg = $("sheetMsg");
+  let url;
+  try { url = snapshotCanvas().toDataURL("image/png"); }
+  catch (e) { msg.textContent = "这台设备没法把画面转成图片，可以直接截屏保存。"; return; }
+  $("shotImg").src = url; $("shot").classList.add("on");
+  sfx.shutter();
+  if (inFrame) {
+    msg.textContent = "展厅的试玩窗口不允许下载文件：图片已经放在下面，右键「图片另存为」或手机长按保存；也可以在新窗口单独打开本作品后再点「存成图片」。";
+    return;
+  }
+  try {
+    const a = document.createElement("a");
+    a.href = url; a.download = `ascii-sculpt-${OBJECTS[S.obj].en.toLowerCase().replace(/\s+/g, "-")}-${S.freezes}.png`;
+    document.body.append(a); a.click(); a.remove();
+    msg.textContent = "已开始下载 PNG；没反应的话，右键下面的图片另存。";
+  } catch (e) {
+    msg.textContent = "下载被浏览器拦了：右键下面的图片「另存为」即可。";
+  }
+});
+
+/* ============ 主循环 ============ */
+const SWAY = .38, SWAY_SPEED = .55;   // 空闲摆动的幅度（弧度）和速度
+const sway = { phase: 0, amt: 0, applied: 0 };
+let last = performance.now(), fpsAcc = 0, fpsN = 0, fpsT = 0, time = 0;
+function renderFrame(dt) {
+  // 光源：指针位置 → 视图空间方向
+  view.light.lerp(view.lightT, 1 - Math.exp(-dt * 5));
+  SHARED.uLight.value.set(view.light.x * 1.05, view.light.y * .9 + .2, .78).normalize();
+  view.dist += (view.distT - view.dist) * (1 - Math.exp(-dt * 9));
+  camera.position.set(0, 0, view.dist); camera.lookAt(0, 0, 0);
+  SHARED.uNear.value = view.dist - 1.6; SHARED.uFar.value = view.dist + 1.6;
+
+  SHARED.uMode.value = 0;
+  renderer.setRenderTarget(litRT); renderer.setClearColor(0x000000, 0); renderer.render(scene, camera);
+  SHARED.uMode.value = 1;
+  renderer.setRenderTarget(geoRT); renderer.setClearColor(new THREE.Color(.5, .5, 1), 1); renderer.render(scene, camera);
+  cellMat.uniforms.uScatter.value = S.scatter; cellMat.uniforms.uTime.value = time;
+  renderer.setRenderTarget(cellRT); renderer.setClearColor(0x000000, 0); renderer.render(cellScene, quadCam);
+  screenMat.uniforms.uFade.value = fadeT;
+  renderer.setRenderTarget(null); renderer.render(screenScene, quadCam);
+}
+function tick(now) {
+  requestAnimationFrame(tick);
+  const dt = Math.min((now - last) / 1000, 1 / 20); last = now;
+  if (S.paused) return;
+  time += dt;
+  fadeT = Math.min(1, fadeT + dt * 3);
+  if (anim) {
+    anim.t += dt;
+    const k = Math.min(1, anim.t / anim.dur);
+    S.scatter = anim.from + (anim.to - anim.from) * anim.ease(k);
+    if (k >= 1) { const then = anim.then; anim = null; then && then(); }
+  }
+  if (!dragging) {
+    const since = performance.now() / 1000 - view.lastInput;
+    const damp = Math.exp(-dt * 2.2);
+    view.velX *= damp; view.velY *= damp;
+    rotateBy(view.velX * dt, view.velY * dt);
+    // 空闲时左右轻轻摆（不整圈自转，免得甜甜圈转成侧面认不出来）
+    if (!reduceMotion) {
+      sway.amt += ((since > 1.2 ? 1 : 0) - sway.amt) * (1 - Math.exp(-dt * 1.2));
+      sway.phase += dt * SWAY_SPEED * sway.amt;
+    }
+  } else sway.amt += (0 - sway.amt) * (1 - Math.exp(-dt * 6));
+  const target = SWAY * Math.sin(sway.phase) * sway.amt;
+  rotateBy(target - sway.applied, 0); sway.applied = target;
+  renderFrame(dt);
+  fpsAcc += dt; fpsN++;
+  if ((fpsT += dt) > .5) { $("barInfo").textContent = `${grid.cols}×${grid.rows} · ${Math.round(fpsN / fpsAcc)}fps`; fpsAcc = 0; fpsN = 0; fpsT = 0; }
+}
+
+/* ============ 启动 ============ */
+async function boot() {
+  try {
+    await Promise.race([
+      Promise.all([document.fonts.load(`700 20px "JetBrains Mono"`), document.fonts.load(`400 20px "JetBrains Mono"`)]),
+      new Promise(r => setTimeout(r, 1800)),
+    ]);
+  } catch (e) {}
+  applyPalette();
+  showObject(S.obj);
+  layout(); syncChips();
+  $("loading").hidden = true;
+  S.scatter = reduceMotion ? 0 : 1;
+  root.quaternion.identity();
+  view.fit = view.dist = view.distT = fitDist(S.obj);
+  if (!reduceMotion) { S.busy = true; tweenScatter(0, 1.5, ease.out, () => { S.busy = false; if (pendingObj != null) { const n = pendingObj; pendingObj = null; switchObject(n); } }); }
+  let rt;
+  new ResizeObserver(() => { clearTimeout(rt); rt = setTimeout(() => { layout(); if (S.paused) renderFrame(0); }, 80); }).observe(stage);
+  requestAnimationFrame(t => { last = t; tick(t); });
+  window.__sculpt = { S, grid: () => grid, exportText };
+}
+boot();
+</script>
+</body>
+</html>

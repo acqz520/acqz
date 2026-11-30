@@ -1,0 +1,1040 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>烦恼纸团</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=ZCOOL+KuaiLe&display=swap" rel="stylesheet">
+<style>
+:root{
+  --ink:#2b1d12; --cream:#fff8ea; --cream-2:#f3e6cc; --accent:#e2583c; --blue:#26407f; --muted:#7a6550;
+  --night:#24170e;
+  --hand:"Ma Shan Zheng","Kaiti SC","STKaiti","KaiTi",cursive;
+  --fun:"ZCOOL KuaiLe","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+  --ui:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  color-scheme:light;
+}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;overscroll-behavior:none}
+body{background:var(--night);color:var(--ink);font-family:var(--ui);-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}
+#stage{position:fixed;inset:0}
+#stage canvas{display:block;width:100%;height:100%;touch-action:none;cursor:default}
+#stage canvas.grab{cursor:grab}
+#stage canvas.grabbing{cursor:grabbing}
+
+/* ---------- 顶部：标题 + 计数 + 音效 ---------- */
+.brand{position:fixed;left:max(16px,env(safe-area-inset-left));top:max(14px,env(safe-area-inset-top));color:var(--cream);pointer-events:none;text-shadow:0 2px 12px rgba(0,0,0,.45)}
+.brand h1{font:400 clamp(26px,3.2vw,36px)/1 var(--fun);letter-spacing:.04em}
+.brand p{font:700 11px/1 var(--ui);letter-spacing:.32em;opacity:.7;margin-top:8px}
+.meta{position:fixed;right:max(16px,env(safe-area-inset-right));top:max(14px,env(safe-area-inset-top));display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+.counter{background:var(--cream);border-radius:14px;padding:9px 14px 8px;box-shadow:0 6px 18px rgba(0,0,0,.28),inset 0 0 0 1.5px rgba(43,29,18,.12);font:700 13px/1 var(--ui);color:var(--muted);display:flex;align-items:baseline;gap:6px;white-space:nowrap}
+.counter b{font:800 24px/1 var(--ui);color:var(--accent);min-width:.7em;text-align:center;display:inline-block}
+.counter.bump b{animation:bump .6s var(--spring)}
+@keyframes bump{30%{transform:scale(1.6) rotate(-8deg)}}
+.sound{border:0;background:rgba(255,248,234,.16);color:var(--cream);border-radius:999px;padding:7px 12px;font:700 12px/1 var(--ui);cursor:pointer;display:flex;gap:6px;align-items:center;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.sound svg{width:14px;height:14px}
+.sound[aria-pressed="true"]{background:var(--cream);color:var(--ink)}
+.sound:focus-visible,.btn:focus-visible,.w-btn:focus-visible{outline:3px solid #ffcf5a;outline-offset:3px}
+
+/* ---------- 底部：提示 + 按钮 ---------- */
+.dock{position:fixed;left:0;right:0;bottom:max(18px,env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:12px;padding:0 16px;pointer-events:none}
+.hint{background:rgba(36,23,14,.62);color:var(--cream);border-radius:999px;padding:9px 16px;font:600 14px/1.35 var(--ui);text-align:center;max-width:min(560px,100%);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);transition:opacity .25s}
+.hint:empty{opacity:0}
+.actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+.btn{pointer-events:auto;border:2.5px solid var(--ink);background:var(--cream);color:var(--ink);border-radius:999px;padding:12px 24px 11px;font:400 19px/1 var(--fun);letter-spacing:.06em;cursor:pointer;
+  box-shadow:0 5px 0 var(--ink);transition:transform .14s,box-shadow .14s,opacity .2s;touch-action:none;white-space:nowrap}
+.btn.primary{background:#ffcf5a}
+.btn.ghost{background:rgba(255,248,234,.82)}
+.btn:hover:not(:disabled){transform:translateY(-2px);box-shadow:0 7px 0 var(--ink)}
+.btn:active:not(:disabled),.btn.pressing{transform:translateY(4px);box-shadow:0 1px 0 var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn[hidden]{display:none}
+
+/* ---------- 写字的便签 ---------- */
+.writer{position:fixed;left:50%;top:max(98px,calc(env(safe-area-inset-top) + 86px));translate:-50% 0;width:min(460px,calc(100% - 32px));z-index:5;
+  background:repeating-linear-gradient(transparent 0 37px,rgba(70,120,190,.28) 37px 39px) 0 52px/100% 100% no-repeat,var(--cream);
+  border-radius:6px 6px 14px 14px;padding:16px 18px 14px;box-shadow:0 22px 50px rgba(0,0,0,.45),0 0 0 1px rgba(43,29,18,.1);animation:drop .45s var(--spring) both}
+.writer[hidden]{display:none}
+.writer::before{content:"";position:absolute;left:50%;top:-10px;width:110px;height:22px;translate:-50% 0;rotate:-2deg;background:rgba(255,214,120,.72);box-shadow:0 1px 3px rgba(0,0,0,.15)}
+.writer label{display:block;font:400 18px/1.2 var(--fun);color:var(--muted);margin-bottom:6px}
+.writer textarea{width:100%;height:116px;resize:none;border:0;outline:0;background:transparent;color:var(--blue);font:400 28px/39px var(--hand);padding:0 2px;user-select:text;-webkit-user-select:text}
+.writer textarea::placeholder{color:rgba(38,64,127,.32)}
+.w-row{display:flex;align-items:center;gap:10px;margin-top:10px}
+.w-count{font:700 12px/1 var(--ui);color:var(--muted);margin-right:auto}
+.w-btn{border:2px solid var(--ink);background:#fff;color:var(--ink);border-radius:999px;padding:9px 16px 8px;font:400 16px/1 var(--fun);cursor:pointer;box-shadow:0 3px 0 var(--ink)}
+.w-btn.primary{background:#ffcf5a}
+.w-btn:active{transform:translateY(2px);box-shadow:0 1px 0 var(--ink)}
+.writer.shake{animation:shake .4s}
+@keyframes drop{from{opacity:0;transform:translateY(-18px) rotate(-2deg)}}
+@keyframes shake{25%{transform:translateX(-8px)}50%{transform:translateX(7px)}75%{transform:translateX(-4px)}}
+
+/* ---------- 投中反馈 ---------- */
+.float b{font:800 .86em/1 var(--ui);letter-spacing:-.02em;margin-left:.08em}
+.float{position:fixed;z-index:4;pointer-events:none;font:400 clamp(34px,5vw,54px)/1 var(--hand);color:#ffcf5a;white-space:nowrap;translate:-50% -50%;
+  -webkit-text-stroke:6px #7a2f17;paint-order:stroke fill;text-shadow:0 4px 0 #5a200e,0 10px 26px rgba(0,0,0,.55);animation:rise 1.6s cubic-bezier(.2,.8,.3,1) forwards}
+@keyframes rise{0%{opacity:0;transform:translateY(20px) scale(.5) rotate(-6deg)}18%{opacity:1;transform:translateY(0) scale(1.15) rotate(3deg)}30%{transform:scale(1) rotate(-2deg)}100%{opacity:0;transform:translateY(-90px) scale(1)}}
+
+.overlay{position:fixed;inset:0;display:grid;place-items:center;color:var(--cream);font:600 15px/1.6 var(--ui);text-align:center;padding:24px;background:var(--night);z-index:9}
+.overlay[hidden]{display:none}
+.overlay b{display:block;font:400 26px/1.3 var(--fun);margin-bottom:8px}
+
+@media (max-width:640px){
+  .brand p{letter-spacing:.2em}
+  .counter{padding:8px 11px 7px;font-size:12px}
+  .counter b{font-size:20px}
+  .btn{font-size:17px;padding:11px 18px 10px}
+  .hint{font-size:13px;padding:8px 14px}
+  .writer textarea{font-size:25px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main id="stage" aria-label="一张书桌，桌上有纸和纸篓"></main>
+
+<div class="brand">
+  <h1>烦恼纸团</h1>
+  <p>WORRY TOSS</p>
+</div>
+<div class="meta">
+  <div class="counter" id="counter" aria-live="polite">已扔掉 <b id="count">0</b> 个烦恼</div>
+  <button class="sound" id="sound" type="button" aria-pressed="false">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9z"/><path id="waves" d="M17 9.5a4 4 0 0 1 0 5M19.5 7a7.5 7.5 0 0 1 0 10" opacity=".3"/></svg>
+    <span id="soundLabel">音效 关</span>
+  </button>
+</div>
+
+<div class="dock">
+  <div class="hint" id="hint" aria-live="polite"></div>
+  <div class="actions">
+    <button class="btn primary" id="write" type="button" hidden>写下烦恼</button>
+    <button class="btn primary" id="crumple" type="button" hidden>揉掉</button>
+    <button class="btn ghost" id="edit" type="button" hidden>改一改</button>
+    <button class="btn primary" id="toss" type="button" hidden>帮我扔</button>
+    <button class="btn ghost" id="again" type="button" hidden>再写一张</button>
+  </div>
+</div>
+
+<form class="writer" id="writer" hidden>
+  <label for="worry">今天让我烦的事：</label>
+  <textarea id="worry" maxlength="60" placeholder="比如：周一的会还没准备好……" enterkeyhint="done"></textarea>
+  <div class="w-row">
+    <span class="w-count" id="wcount">0 / 60</span>
+    <button class="w-btn" id="cancel" type="button">先不写</button>
+    <button class="w-btn primary" id="done" type="button">写好了</button>
+  </div>
+</form>
+
+<div class="overlay" id="loading">正在铺开一张纸……</div>
+
+<script>
+/* 3D 库从 CDN 加载；太久没好就说清楚原因，不让人对着空白页干等 */
+setTimeout(function () {
+  var l = document.getElementById("loading");
+  if (l && !l.hidden) l.innerHTML = "<div><b>纸还没铺好</b>这个作品要联网加载 three.js 和 cannon-es。<br>如果一直停在这里，请检查网络后刷新。</div>";
+}, 10000);
+</script>
+
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/",
+  "cannon-es":"https://cdn.jsdelivr.net/npm/cannon-es@0.20.0/dist/cannon-es.js"
+}}
+</script>
+<script type="module">
+import * as THREE from "three";
+import * as CANNON from "cannon-es";
+import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
+
+const $ = id => document.getElementById(id);
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+const store = {   // 沙盒 iframe 里 localStorage 会直接抛错，一律兜住
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = x => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+const easeOut = x => 1 - Math.pow(1 - x, 3);
+const easeInOut = x => x < .5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+
+/* ============ 文案：提示语都在这里改 ============ */
+const HINTS = {
+  falling: "一张新的纸飘下来了……",
+  blank:   "点一下纸，写下让你烦的事",
+  writing: "写好了按回车，或者点「写好了」",
+  written: "按住纸不放，把它揉成一团（松手会停在半皱）",
+  half:    "还没揉完——继续按住纸，或者点「揉掉」",
+  ball:    "拖住纸团，朝纸篓甩出去！",
+  carry:   "朝纸篓方向一甩，松手",
+  flying:  "",
+  scored:  "进了！这个烦恼已经不归你管了",
+  missed:  "差一点！把纸团捡起来再扔一次",
+};
+const PAPER_HEAD = "今天让我烦的事：";
+const PAPER_FOOT = "写完，揉掉，扔掉。";
+
+/* ============ 尺寸（世界坐标 y 朝上，单位随意，纸宽约 2.1） ============ */
+const PAPER_W = 2.1, PAPER_H = 2.97, SEG_X = 42, SEG_Y = 60;
+const BALL_R = .4;                                     // 揉成团后的半径
+const PAPER_POS = new THREE.Vector3(-.15, 0, 1.0);     // 纸躺在桌上的位置
+const BIN = new THREE.Vector3(1.05, 0, -3.0), BIN_H = 1.45, BIN_RT = .86, BIN_RB = .64;
+const MUG = new THREE.Vector3(-2.3, 0, -1.5), MUG_R = .46, MUG_H = .92;
+const HOLD_Y = 1.15, CARRY_Z_MIN = -.9;                // 拿着纸团时的高度、最远能拿到哪
+const GRAVITY = 26, THROW_GAIN = 2.3, THROW_ANGLE = 52 * Math.PI / 180;
+const CRUMPLE_RATE = .62, AUTO_CRUMPLE_RATE = 1.0;     // 每秒揉皱进度
+const MAX_IN_BIN = 7;
+
+/* ============ WebGL 不可用时给句人话 ============ */
+function makeRenderer() {
+  try {
+    const c = document.createElement("canvas");
+    if (!(c.getContext("webgl2") || c.getContext("webgl"))) return null;
+    return new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+  } catch (e) { return null; }
+}
+const renderer = makeRenderer();
+if (!renderer) {
+  $("loading").innerHTML = "<div><b>这台设备画不了 3D 书桌</b>浏览器没有开启 WebGL。换一个浏览器，或在设置里打开硬件加速后再试。</div>";
+} else {
+  boot();
+}
+
+async function boot() {
+const stage = $("stage");
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.08;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.appendChild(renderer.domElement);
+const canvas = renderer.domElement;
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color("#24170e");
+scene.fog = new THREE.Fog("#24170e", 17, 34);
+scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), .04).texture;
+const camera = new THREE.PerspectiveCamera(36, 1, .1, 80);
+const LOOK = new THREE.Vector3(.35, .2, -1.2);
+const CAM_DIR = new THREE.Vector3(0, .84, 1).normalize();
+
+/* ---------- 灯：一盏偏暖的主光 + 天光 + 角落台灯 ---------- */
+scene.add(new THREE.HemisphereLight("#ffe7c7", "#3d2616", .7));
+const key = new THREE.DirectionalLight("#ffd7a3", 2.7);
+key.position.set(-4.5, 10, 4.5); key.target.position.set(.3, 0, -1.6);
+key.castShadow = true; key.shadow.mapSize.set(2048, 2048);
+Object.assign(key.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 2, far: 26 });
+key.shadow.bias = -.0005; key.shadow.normalBias = .025;
+scene.add(key, key.target);
+const fill = new THREE.DirectionalLight("#b9cdf5", .35); fill.position.set(6, 4, 3); scene.add(fill);
+const lamp = new THREE.PointLight("#ffae5e", 22, 16, 2); lamp.position.set(-3.6, 4.2, -5.2); scene.add(lamp);
+
+/* ---------- 纹理：全部 canvas 现画 ---------- */
+const ANISO = renderer.capabilities.getMaxAnisotropy();
+function woodTexture() {   // 8 条木板，每条用几十根随机起伏的长线画木纹
+  const W = 2048, H = 2048, PL = 8, ph = H / PL, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d"), R = Math.random;
+  for (let k = 0; k < PL; k++) {
+    const y0 = k * ph, hue = 26 + R() * 6, light = 44 + R() * 8;
+    g.save(); g.beginPath(); g.rect(0, y0, W, ph); g.clip();
+    const base = g.createLinearGradient(0, y0, 0, y0 + ph);
+    base.addColorStop(0, `hsl(${hue},48%,${light - 3}%)`); base.addColorStop(.5, `hsl(${hue + 2},52%,${light + 2}%)`); base.addColorStop(1, `hsl(${hue},48%,${light - 4}%)`);
+    g.fillStyle = base; g.fillRect(0, y0, W, ph);
+    const a1 = 10 + R() * 22, f1 = .0015 + R() * .002, p1 = R() * 9, a2 = 4 + R() * 7, f2 = .006 + R() * .006, p2 = R() * 9;
+    const warp = x => a1 * Math.sin(x * f1 + p1) + a2 * Math.sin(x * f2 + p2);
+    for (let i = 0; i < 95; i++) {
+      const yy = y0 - 30 + R() * (ph + 60), dark = R() < .55, wob = R() * 3, fr = .01 + R() * .02, pp = R() * 9;
+      g.strokeStyle = dark ? `rgba(70,36,14,${.05 + R() * .16})` : `rgba(255,214,160,${.03 + R() * .07})`;
+      g.lineWidth = .6 + R() * (dark ? 2.6 : 1.6);
+      g.beginPath();
+      for (let x = -8; x <= W + 8; x += 8) {
+        const y = yy + warp(x) * (.6 + (yy - y0) / ph * .8) + Math.sin(x * fr + pp) * wob;
+        x < 0 ? g.moveTo(x, y) : g.lineTo(x, y);
+      }
+      g.stroke();
+    }
+    if (R() < .6) {   // 木节
+      const kx = R() * W, ky = y0 + ph * (.3 + R() * .4), rx = 18 + R() * 26, ry = rx * (.35 + R() * .2);
+      for (let r = 6; r > 0; r--) {
+        g.strokeStyle = `rgba(66,32,12,${.08 + (6 - r) * .03})`; g.lineWidth = 1.5 + R() * 2;
+        g.beginPath(); g.ellipse(kx, ky, rx * r / 3.2, ry * r / 3.2, 0, 0, Math.PI * 2); g.stroke();
+      }
+      g.fillStyle = "rgba(60,28,10,.45)"; g.beginPath(); g.ellipse(kx, ky, rx * .35, ry * .35, 0, 0, Math.PI * 2); g.fill();
+    }
+    g.restore();
+    g.fillStyle = "rgba(40,18,6,.55)"; g.fillRect(0, y0, W, 3);       // 木板缝
+    g.fillStyle = "rgba(255,220,170,.10)"; g.fillRect(0, y0 + 3, W, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = ANISO;
+  return tex;
+}
+function wireTexture() {   // 纸篓的菱形铁丝网，用作 alphaMap
+  const S = 128, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d");
+  g.fillStyle = "#000"; g.fillRect(0, 0, S, S);
+  g.strokeStyle = "#fff"; g.lineWidth = 11;
+  g.beginPath();
+  for (const o of [-S, 0, S]) { g.moveTo(o, 0); g.lineTo(o + S, S); g.moveTo(o + S, 0); g.lineTo(o, S); }
+  g.stroke();
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.repeat.set(16, 5); tex.anisotropy = ANISO;
+  return tex;
+}
+const PAPER_TEX_W = 1024, PAPER_TEX_H = 1448;
+const paperBase = (() => {   // 纸底：米白 + 纤维 + 横线 + 红色页边线，所有纸共用
+  const c = document.createElement("canvas"); c.width = PAPER_TEX_W; c.height = PAPER_TEX_H;
+  const g = c.getContext("2d");
+  const grd = g.createRadialGradient(512, 620, 200, 512, 724, 980);
+  grd.addColorStop(0, "#fffbf2"); grd.addColorStop(1, "#f1e7d3");
+  g.fillStyle = grd; g.fillRect(0, 0, c.width, c.height);
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.random() * c.width, y = Math.random() * c.height, a = Math.random() * Math.PI, l = 4 + Math.random() * 16;
+    g.strokeStyle = `rgba(${120 + Math.random() * 60 | 0},${100 + Math.random() * 40 | 0},70,${.04 + Math.random() * .06})`;
+    g.lineWidth = .6 + Math.random();
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  }
+  for (let i = 0; i < 40; i++) {
+    const x = Math.random() * c.width, y = Math.random() * c.height, r = 40 + Math.random() * 140;
+    const sp = g.createRadialGradient(x, y, 0, x, y, r);
+    sp.addColorStop(0, "rgba(160,120,70,.045)"); sp.addColorStop(1, "rgba(160,120,70,0)");
+    g.fillStyle = sp; g.fillRect(x - r, y - r, r * 2, r * 2);
+  }
+  g.fillStyle = "rgba(70,120,190,.34)";
+  for (let i = 0; i < 8; i++) g.fillRect(70, lineY(i), c.width - 140, 3);
+  g.fillStyle = "rgba(214,84,70,.5)"; g.fillRect(124, 120, 3, c.height - 220);
+  return c;
+})();
+function lineY(i) { return 404 + i * 114; }
+
+/* ---------- 噪声：值噪声 + fbm + 脊状噪声（折痕） ---------- */
+function hash3(x, y, z, s) {
+  let h = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(z, 1440662683) + Math.imul(s, 2246822519);
+  h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+function vnoise(x, y, z, s) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+  const L = (a, b, t) => a + (b - a) * t;
+  const c = (i, j, k) => hash3(xi + i, yi + j, zi + k, s);
+  return L(L(L(c(0, 0, 0), c(1, 0, 0), u), L(c(0, 1, 0), c(1, 1, 0), u), v),
+           L(L(c(0, 0, 1), c(1, 0, 1), u), L(c(0, 1, 1), c(1, 1, 1), u), v), w);
+}
+const fbm = (x, y, z, s) => (vnoise(x, y, z, s) * .55 + vnoise(x * 2.1, y * 2.1, z * 2.1, s + 1) * .3 + vnoise(x * 4.3, y * 4.3, z * 4.3, s + 2) * .15) * 2 - 1;
+const ridge = (x, y, z, s) => { const n = 1 - Math.abs(vnoise(x, y, z, s) * 2 - 1); return n * n; };
+
+/* ============ 场景：书桌、墙、马克杯、铅笔、纸篓 ============ */
+const DESK_W = 15, DESK_D = 11.6, DESK_Z = -1.6;
+const desk = new THREE.Mesh(new THREE.BoxGeometry(DESK_W, .5, DESK_D),
+  new THREE.MeshPhysicalMaterial({ map: woodTexture(), roughness: .58, clearcoat: .35, clearcoatRoughness: .45, envMapIntensity: .5 }));
+desk.position.set(0, -.25, DESK_Z); desk.receiveShadow = true; scene.add(desk);
+const wallTex = (() => {   // 墙：台灯打出的一团暖光 + 细细的竖条纹壁纸
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 512; const g = c.getContext("2d");
+  g.fillStyle = "#5e4030"; g.fillRect(0, 0, 1024, 512);
+  for (let x = 0; x < 1024; x += 32) { g.fillStyle = "rgba(255,230,200,.018)"; g.fillRect(x, 0, 12, 512); }
+  const r = g.createRadialGradient(300, 330, 20, 300, 330, 520);
+  r.addColorStop(0, "rgba(255,196,120,.55)"); r.addColorStop(.5, "rgba(255,170,90,.16)"); r.addColorStop(1, "rgba(0,0,0,0)");
+  g.fillStyle = r; g.fillRect(0, 0, 1024, 512);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+})();
+const wall = new THREE.Mesh(new THREE.PlaneGeometry(30, 14), new THREE.MeshStandardMaterial({ map: wallTex, roughness: .95 }));
+wall.position.set(0, 6.5, DESK_Z - DESK_D / 2 - .05); wall.receiveShadow = true; scene.add(wall);
+
+const mug = new THREE.Group(); mug.position.copy(MUG); scene.add(mug);
+{
+  const glaze = new THREE.MeshPhysicalMaterial({ color: "#c8553d", roughness: .3, clearcoat: .8, clearcoatRoughness: .2 });
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(MUG_R, MUG_R * .93, MUG_H, 48, 1, true), glaze);
+  body.position.y = MUG_H / 2; body.material.side = THREE.DoubleSide;
+  const bottom = new THREE.Mesh(new THREE.CylinderGeometry(MUG_R * .93, MUG_R * .93, .04, 48), glaze); bottom.position.y = .02;
+  const coffee = new THREE.Mesh(new THREE.CircleGeometry(MUG_R * .95, 48), new THREE.MeshStandardMaterial({ color: "#2a140a", roughness: .15 }));
+  coffee.rotation.x = -Math.PI / 2; coffee.position.y = MUG_H * .8;
+  const lip = new THREE.Mesh(new THREE.TorusGeometry(MUG_R - .012, .022, 10, 48), glaze); lip.rotation.x = Math.PI / 2; lip.position.y = MUG_H;
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(.24, .055, 14, 32, Math.PI * 1.25), glaze);
+  handle.position.set(-MUG_R - .05, MUG_H * .52, 0); handle.rotation.z = Math.PI * .62;
+  for (const m of [body, bottom, lip, handle]) { m.castShadow = m.receiveShadow = true; mug.add(m); }
+  mug.add(coffee); mug.rotation.y = .5;
+}
+const pencil = new THREE.Group();
+{
+  const wood = new THREE.MeshStandardMaterial({ color: "#f2b84b", roughness: .55 });
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, 1.9, 6), wood);
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(.07, .26, 6), new THREE.MeshStandardMaterial({ color: "#e8c9a0", roughness: .8 }));
+  tip.position.y = 1.08;
+  const lead = new THREE.Mesh(new THREE.ConeGeometry(.024, .08, 6), new THREE.MeshStandardMaterial({ color: "#333", roughness: .4 })); lead.position.y = 1.2;
+  const band = new THREE.Mesh(new THREE.CylinderGeometry(.075, .075, .16, 12), new THREE.MeshStandardMaterial({ color: "#c9c3b5", metalness: .8, roughness: .3 })); band.position.y = -1.03;
+  const eraser = new THREE.Mesh(new THREE.CylinderGeometry(.07, .07, .14, 12), new THREE.MeshStandardMaterial({ color: "#e88b8b", roughness: .9 })); eraser.position.y = -1.18;
+  for (const m of [shaft, tip, lead, band, eraser]) { m.castShadow = true; pencil.add(m); }
+  pencil.rotation.set(Math.PI / 2, 0, -.35); pencil.position.set(1.75, .07, 1.35); scene.add(pencil);
+}
+
+const binVis = new THREE.Group(); binVis.position.copy(BIN); scene.add(binVis);   // 只用于画面晃动，碰撞体不动
+{
+  const wireMat = new THREE.MeshStandardMaterial({ color: "#2f2721", metalness: .8, roughness: .32, alphaMap: wireTexture(), alphaTest: .5, side: THREE.DoubleSide, envMapIntensity: 1.3 });
+  const wallMesh = new THREE.Mesh(new THREE.CylinderGeometry(BIN_RT, BIN_RB, BIN_H, 64, 1, true), wireMat);
+  wallMesh.position.y = BIN_H / 2;
+  const brass = new THREE.MeshStandardMaterial({ color: "#c79a52", metalness: .85, roughness: .28, envMapIntensity: 1.4 });
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(BIN_RT, .045, 12, 72), brass); rim.rotation.x = Math.PI / 2; rim.position.y = BIN_H;
+  const foot = new THREE.Mesh(new THREE.TorusGeometry(BIN_RB, .04, 10, 64), brass); foot.rotation.x = Math.PI / 2; foot.position.y = .04;
+  const floor = new THREE.Mesh(new THREE.CircleGeometry(BIN_RB, 48), new THREE.MeshStandardMaterial({ color: "#1d1712", roughness: .7, metalness: .4 }));
+  floor.rotation.x = -Math.PI / 2; floor.position.y = .012;
+  for (const m of [wallMesh, rim, foot]) { m.castShadow = true; m.receiveShadow = true; binVis.add(m); }
+  floor.receiveShadow = true; binVis.add(floor);
+}
+
+/* ============ 物理 ============ */
+const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -GRAVITY, 0) });
+world.broadphase = new CANNON.SAPBroadphase(world);
+const mDesk = new CANNON.Material("desk"), mBall = new CANNON.Material("ball"), mBin = new CANNON.Material("bin");
+world.addContactMaterial(new CANNON.ContactMaterial(mBall, mDesk, { friction: .5, restitution: .3 }));
+world.addContactMaterial(new CANNON.ContactMaterial(mBall, mBin, { friction: .2, restitution: .45 }));
+world.addContactMaterial(new CANNON.ContactMaterial(mBall, mBall, { friction: .35, restitution: .25 }));
+const deskBody = new CANNON.Body({ mass: 0, material: mDesk, shape: new CANNON.Plane() });
+deskBody.quaternion.setFromEuler(-Math.PI / 2, 0, 0); world.addBody(deskBody);
+// 桌子四周的隐形挡板（后面那块是真墙），纸团不会滚出画面
+for (const [x, z, ry] of [[-DESK_W / 2 + .1, 0, Math.PI / 2], [DESK_W / 2 - .1, 0, -Math.PI / 2], [0, DESK_Z + DESK_D / 2 - .1, Math.PI], [0, DESK_Z - DESK_D / 2, 0]]) {
+  const b = new CANNON.Body({ mass: 0, material: mDesk, shape: new CANNON.Plane() });
+  b.position.set(x, 0, z); b.quaternion.setFromEuler(0, ry, 0); world.addBody(b);
+}
+const mugBody = new CANNON.Body({ mass: 0, material: mDesk, shape: new CANNON.Cylinder(MUG_R + .02, MUG_R + .02, MUG_H, 16) });
+mugBody.position.set(MUG.x, MUG_H / 2, MUG.z); world.addBody(mugBody);
+const binBody = new CANNON.Body({ mass: 0, material: mBin });
+binBody.position.set(BIN.x, 0, BIN.z);
+{
+  const N = 22, slant = Math.atan2(BIN_RT - BIN_RB, BIN_H), len = Math.hypot(BIN_H, BIN_RT - BIN_RB);
+  const segW = 2 * Math.PI * BIN_RT / N * 1.12, rMid = (BIN_RT + BIN_RB) / 2;
+  const q = new THREE.Quaternion(), qy = new THREE.Quaternion(), qx = new THREE.Quaternion();
+  for (let i = 0; i < N; i++) {
+    const a = i / N * Math.PI * 2;
+    qy.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(Math.cos(a), Math.sin(a)));
+    qx.setFromAxisAngle(new THREE.Vector3(1, 0, 0), slant);
+    q.copy(qy).multiply(qx);
+    binBody.addShape(new CANNON.Box(new CANNON.Vec3(segW / 2, len / 2, .05)),
+      new CANNON.Vec3(Math.cos(a) * rMid, BIN_H / 2, Math.sin(a) * rMid), new CANNON.Quaternion(q.x, q.y, q.z, q.w));
+  }
+}
+world.addBody(binBody);
+const binInnerR = y => BIN_RB + (BIN_RT - BIN_RB) * clamp(y / BIN_H, 0, 1);
+
+/* ============ 一张纸：网格、揉皱形变、纹理 ============ */
+await Promise.race([document.fonts.load('80px "Ma Shan Zheng"', PAPER_HEAD + PAPER_FOOT + "月日0123456789"), wait(3000)]).catch(() => {});
+
+const paperMatBase = { roughness: .88, metalness: 0, side: THREE.DoubleSide, flatShading: true };
+function paperMaterial(map) {
+  const m = new THREE.MeshStandardMaterial({ ...paperMatBase, map });
+  m.onBeforeCompile = sh => {   // 纸背面不显示字，只是素色纸
+    sh.fragmentShader = sh.fragmentShader.replace("#include <map_fragment>",
+      `#ifdef USE_MAP
+        vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+        if ( !gl_FrontFacing ) sampledDiffuseColor = vec4( .84, .79, .70, 1. );
+        diffuseColor *= sampledDiffuseColor;
+      #endif`);
+  };
+  return m;
+}
+
+let sheetSeq = 0;
+class Sheet {
+  constructor() {
+    this.seed = ++sheetSeq * 17 + (Math.random() * 1000 | 0);
+    this.text = ""; this.t = 0; this.paintId = 0; this.flutter = 0; this.body = null; this.inBin = false;
+    this.canvas = document.createElement("canvas"); this.canvas.width = PAPER_TEX_W; this.canvas.height = PAPER_TEX_H;
+    this.tex = new THREE.CanvasTexture(this.canvas); this.tex.colorSpace = THREE.SRGBColorSpace; this.tex.anisotropy = ANISO;
+    this.geo = new THREE.PlaneGeometry(PAPER_W, PAPER_H, SEG_X, SEG_Y);
+    this.mesh = new THREE.Mesh(this.geo, paperMaterial(this.tex));
+    this.mesh.castShadow = this.mesh.receiveShadow = true;
+    this.group = new THREE.Group(); this.group.add(this.mesh);
+    this.precompute();
+    this.deform(0);
+    this.paint();
+  }
+  precompute() {
+    const pos = this.geo.attributes.position, n = pos.count, s = this.seed;
+    this.flat = new Float32Array(n * 3); this.sph = new Float32Array(n * 3);
+    this.crease = new Float32Array(n); this.u = new Float32Array(n); this.lag = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = pos.getX(i), y = pos.getY(i);
+      // 纸平放在球心正下方（局部 z = -BALL_R），揉成团时纸心翻到球顶，四边收到球底
+      this.flat[i * 3] = x; this.flat[i * 3 + 1] = y; this.flat[i * 3 + 2] = -BALL_R + .006;
+      const th = Math.atan2(y, x), c = Math.abs(Math.cos(th)), sn = Math.abs(Math.sin(th));
+      const rb = Math.min(c > 1e-6 ? PAPER_W / 2 / c : 1e9, sn > 1e-6 ? PAPER_H / 2 / sn : 1e9);
+      const u = Math.min(1, Math.hypot(x, y) / rb); this.u[i] = u;
+      const ph = Math.PI * .95 * u;
+      let dx = Math.sin(ph) * Math.cos(th), dy = Math.sin(ph) * Math.sin(th), dz = Math.cos(ph);
+      dx += fbm(dx * 1.6, dy * 1.6, dz * 1.6, s + 11) * .45;
+      dy += fbm(dx * 1.6 + 7, dy * 1.6, dz * 1.6, s + 23) * .45;
+      dz += fbm(dx * 1.6, dy * 1.6 + 5, dz * 1.6, s + 37) * .45;
+      const dl = Math.hypot(dx, dy, dz) || 1; dx /= dl; dy /= dl; dz /= dl;
+      const r = BALL_R * (.9 + .32 * fbm(dx * 2.4, dy * 2.4, dz * 2.4, s + 41) + .2 * ridge(dx * 4.6, dy * 4.6, dz * 4.6, s + 53));
+      this.sph[i * 3] = dx * r; this.sph[i * 3 + 1] = dy * r; this.sph[i * 3 + 2] = dz * r;
+      this.crease[i] = ridge(x * 1.25, y * 1.25, .5, s + 61) - .45 + .5 * fbm(x * 2.6, y * 2.6, 1.5, s + 71);
+      this.lag[i] = vnoise(x * 1.8, y * 1.8, 3.3, s + 83);
+    }
+  }
+  deform(time) {
+    const pos = this.geo.attributes.position, a = pos.array, n = pos.count, t = this.t, f = this.flutter;
+    const amp = .34 * clamp(t * 2.2, 0, 1);
+    for (let i = 0; i < n; i++) {
+      const i3 = i * 3, u = this.u[i];
+      const e = smooth((t - .3 * (1 - u) - .1 * this.lag[i]) / .6);
+      const fx = this.flat[i3], fy = this.flat[i3 + 1];
+      let fz = this.flat[i3 + 2] + this.crease[i] * amp * (1 - e) * (.35 + .65 * u);
+      if (f) fz += f * (Math.sin(fx * 1.7 + time * 5.1) * .55 + Math.cos(fy * 1.2 - time * 3.6) * .45) * (.3 + u);
+      a[i3] = fx + (this.sph[i3] - fx) * e;
+      a[i3 + 1] = fy + (this.sph[i3 + 1] - fy) * e;
+      a[i3 + 2] = fz + (this.sph[i3 + 2] - fz) * e + Math.sin(Math.PI * e) * .38 * u;
+    }
+    pos.needsUpdate = true;
+    this.geo.computeBoundingSphere();
+  }
+  async paint() {
+    const id = ++this.paintId, text = this.text;
+    if (text) await Promise.race([document.fonts.load('80px "Ma Shan Zheng"', text), wait(1500)]).catch(() => {});
+    if (id !== this.paintId) return;
+    const g = this.canvas.getContext("2d");
+    g.drawImage(paperBase, 0, 0);
+    g.textBaseline = "alphabetic";
+    g.fillStyle = "rgba(120,86,56,.85)"; g.font = '64px "Ma Shan Zheng", "Kaiti SC", "STKaiti", cursive';
+    g.fillText(PAPER_HEAD, 158, 262);
+    const now = new Date();
+    g.font = '46px "Ma Shan Zheng", "Kaiti SC", "STKaiti", cursive'; g.textAlign = "right";
+    g.fillText(`${now.getMonth() + 1}月${now.getDate()}日`, PAPER_TEX_W - 84, 170);
+    g.fillStyle = "rgba(120,100,80,.5)"; g.font = '40px "Ma Shan Zheng", "Kaiti SC", "STKaiti", cursive';
+    g.fillText(PAPER_FOOT, PAPER_TEX_W - 84, PAPER_TEX_H - 70);
+    g.textAlign = "left";
+    // 手写感：逐字排版，每个字有固定的微小歪斜（按位置算随机数，打字时已写好的字不会跳）
+    const lines = [], MAX_W = PAPER_TEX_W - 158 - 90;
+    let size = 92;
+    const layout = () => {
+      lines.length = 0; g.font = `${size}px "Ma Shan Zheng", "Kaiti SC", "STKaiti", cursive`;
+      let cur = [], w = 0;
+      for (const ch of text) {
+        if (ch === "\n") { lines.push(cur); cur = []; w = 0; continue; }
+        const cw = g.measureText(ch).width * .96;
+        if (w + cw > MAX_W && cur.length) { lines.push(cur); cur = []; w = 0; }
+        cur.push([ch, w, cw]); w += cw;
+      }
+      if (cur.length) lines.push(cur);
+    };
+    layout();
+    if (lines.length > 8) { size = 72; layout(); }
+    const big = size > 80;
+    lines.slice(0, big ? 8 : 10).forEach((line, li) => {
+      const base = (big ? lineY(li) : lineY(0) + li * 91) - 14;
+      line.forEach(([ch, x], ci) => {
+        const r = hash3(li, ci, ch.charCodeAt(0), 7), r2 = hash3(ci, li, 3, 9);
+        g.save();
+        g.translate(158 + x + size * .45, base - size * .32 + (r2 - .5) * 8);
+        g.rotate((r - .5) * .14);
+        g.fillStyle = `rgba(28,44,${108 + (r2 * 30 | 0)},${.86 + r * .12})`;
+        g.fillText(ch, -size * .45, size * .32);
+        g.restore();
+      });
+    });
+    this.tex.needsUpdate = true;
+  }
+  dispose() {
+    scene.remove(this.group); this.geo.dispose(); this.tex.dispose(); this.mesh.material.dispose();
+    if (this.body) world.removeBody(this.body);
+  }
+}
+
+/* ============ 声音：全部 Web Audio 合成，默认关 ============ */
+const Sfx = {
+  ctx: null, on: false, noise: null, master: null,
+  ensure() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      try { this.ctx = new AC(); } catch (e) { return false; }
+      const len = this.ctx.sampleRate, buf = this.ctx.createBuffer(1, len, len), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+      this.master = this.ctx.createGain(); this.master.gain.value = .8; this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+    return true;
+  },
+  burst(dur, freq, q, gain, delay = 0, toFreq = 0, type = "bandpass") {
+    if (!this.on || !this.ctx) return;
+    const c = this.ctx, t = c.currentTime + delay, src = c.createBufferSource(), f = c.createBiquadFilter(), gn = c.createGain();
+    src.buffer = this.noise; src.playbackRate.value = .7 + Math.random() * .6;
+    f.type = type; f.frequency.setValueAtTime(freq, t); f.Q.value = q;
+    if (toFreq) f.frequency.exponentialRampToValueAtTime(toFreq, t + dur);
+    gn.gain.setValueAtTime(0, t); gn.gain.linearRampToValueAtTime(gain, t + Math.min(.006, dur / 4)); gn.gain.exponentialRampToValueAtTime(.0008, t + dur);
+    src.connect(f).connect(gn).connect(this.master);
+    src.start(t, Math.random() * .8); src.stop(t + dur + .05);
+  },
+  tone(freq, dur, gain, delay = 0, type = "sine", toFreq = 0) {
+    if (!this.on || !this.ctx) return;
+    const c = this.ctx, t = c.currentTime + delay, o = c.createOscillator(), gn = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    if (toFreq) o.frequency.exponentialRampToValueAtTime(toFreq, t + dur);
+    gn.gain.setValueAtTime(0, t); gn.gain.linearRampToValueAtTime(gain, t + .008); gn.gain.exponentialRampToValueAtTime(.0008, t + dur);
+    o.connect(gn).connect(this.master); o.start(t); o.stop(t + dur + .05);
+  },
+  crinkle(k = 1) { this.burst(.02 + Math.random() * .045, 1800 + Math.random() * 5200, 1.4 + Math.random() * 2, (.05 + Math.random() * .12) * k); },
+  crunch() { for (let i = 0; i < 7; i++) this.burst(.05 + Math.random() * .05, 1200 + Math.random() * 3000, 1.2, .16, i * .025); },
+  whoosh(p = 1) { this.burst(.38, 380, .9, .12 * p, 0, 1700); },
+  thud(v) { const k = clamp(v / 8, .15, 1); this.tone(150, .14, .22 * k, 0, "sine", 70); this.burst(.06, 900, .8, .07 * k, 0, 0, "lowpass"); },
+  clank(v) {
+    const k = clamp(v / 9, .2, 1);
+    [523, 1349, 2217, 3170].forEach((f, i) => this.tone(f * (.97 + Math.random() * .06), .5 - i * .08, .07 * k / (i * .6 + 1), 0, i ? "sine" : "triangle"));
+    this.burst(.05, 4000, 1, .06 * k);
+  },
+  swish() { this.burst(.7, 600, .7, .06, 0, 2400); this.burst(.5, 2600, .6, .03, .6, 900); },
+  score() {
+    this.burst(.09, 700, .8, .14, 0, 0, "lowpass");
+    [659, 880, 1319].forEach((f, i) => this.tone(f, .55, .09, .06 + i * .085, "triangle"));
+    this.tone(1760, .8, .035, .32, "sine");
+  },
+};
+$("sound").addEventListener("click", () => {
+  Sfx.on = !Sfx.on;
+  if (Sfx.on && !Sfx.ensure()) Sfx.on = false;
+  $("sound").setAttribute("aria-pressed", String(Sfx.on));
+  $("soundLabel").textContent = Sfx.on ? "音效 开" : "音效 关";
+  $("waves").setAttribute("opacity", Sfx.on ? "1" : ".3");
+  if (Sfx.on) Sfx.crinkle(1.2);
+});
+
+/* ============ 纸屑（投中时从纸篓里炸出来） ============ */
+const CONF_N = still ? 14 : 46;
+const conf = new THREE.InstancedMesh(new THREE.PlaneGeometry(.13, .09), new THREE.MeshStandardMaterial({ roughness: .85, side: THREE.DoubleSide }), CONF_N);
+conf.instanceMatrix.setUsage(THREE.DynamicDrawUsage); conf.frustumCulled = false; conf.castShadow = true;
+const confColors = ["#fffaf0", "#fff4dc", "#f3e3c2", "#ffcf5a", "#e2583c", "#8fb3e8"].map(c => new THREE.Color(c));
+const bits = Array.from({ length: CONF_N }, (_, i) => {
+  conf.setColorAt(i, confColors[i % confColors.length]);
+  return { p: new THREE.Vector3(), v: new THREE.Vector3(), r: new THREE.Euler(), w: new THREE.Vector3(), life: 0 };
+});
+scene.add(conf);
+const dummy = new THREE.Object3D();
+function burstConfetti() {
+  for (const b of bits) {
+    const a = Math.random() * Math.PI * 2, s = 1.5 + Math.random() * 3.2;
+    b.p.set(BIN.x + Math.cos(a) * .3, BIN_H + .1, BIN.z + Math.sin(a) * .3);
+    b.v.set(Math.cos(a) * s * .7, 6 + Math.random() * 6, Math.sin(a) * s * .7);
+    b.r.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+    b.w.set(Math.random() * 14 - 7, Math.random() * 14 - 7, Math.random() * 14 - 7);
+    b.life = 1.6 + Math.random() * .9;
+  }
+}
+function stepConfetti(dt) {
+  for (let i = 0; i < CONF_N; i++) {
+    const b = bits[i];
+    if (b.life > 0) {
+      b.life -= dt;
+      b.v.y -= 14 * dt; b.v.multiplyScalar(1 - 1.6 * dt);    // 纸屑空气阻力大，飘着落
+      b.p.addScaledVector(b.v, dt);
+      if (b.p.y < .02) { b.p.y = .02; b.v.set(0, 0, 0); b.w.multiplyScalar(.9); }
+      b.r.x += b.w.x * dt; b.r.y += b.w.y * dt; b.r.z += b.w.z * dt;
+      dummy.position.copy(b.p); dummy.rotation.copy(b.r); dummy.scale.setScalar(clamp(b.life * 2, 0, 1));
+    } else dummy.scale.setScalar(0);
+    dummy.updateMatrix(); conf.setMatrixAt(i, dummy.matrix);
+  }
+  conf.instanceMatrix.needsUpdate = true;
+}
+
+/* ============ 流程状态 ============ */
+// falling → blank → writing → written（可停在半皱）→ ball → carry / auto → flying → scored | missed
+let state = "falling", active = null, count = Number(store.get("worry-toss-count")) || 0;
+const binned = [], fading = [];
+let press = null;          // 按在纸上：{ id, t0, x, y }
+let btnHold = 0;           // 按住「揉掉」按钮的开始时间
+let autoCrumple = false, carry = null, fly = null, auto = null, fall = null;
+let wobble = { t: 9, amp: 0, ax: 0, az: 0 };
+let crinkleAcc = 0, lastThud = 0;
+$("count").textContent = count;
+
+const UI = {
+  write:   ["blank"],
+  crumple: ["written"],
+  edit:    ["written"],
+  toss:    ["ball", "missed"],
+  again:   ["scored", "missed"],
+};
+function setState(s) {
+  state = s;
+  for (const [id, list] of Object.entries(UI)) $(id).hidden = !list.includes(s);
+  $("edit").hidden = !(s === "written" && active && active.t === 0);
+  $("crumple").textContent = active && active.t > 0 ? "继续揉" : "揉掉";
+  $("toss").textContent = s === "missed" ? "帮我再扔一次" : "帮我扔";
+  $("again").classList.toggle("primary", s === "scored");
+  $("again").classList.toggle("ghost", s !== "scored");
+  let h = HINTS[s] ?? "";
+  if (s === "written" && active && active.t > 0) h = HINTS.half;
+  $("hint").textContent = h;
+  canvas.classList.toggle("grab", s === "ball" || s === "missed" || s === "blank" || s === "written");
+}
+
+function newSheet() {
+  if (active && !active.inBin) fadeOut(active);
+  active = new Sheet();
+  const g = active.group;
+  scene.add(g);
+  g.rotation.set(-Math.PI / 2, 0, 0);
+  g.rotateOnWorldAxis(new THREE.Vector3(0, 1, 0), (Math.random() - .5) * .22);
+  fall = { t: 0, dur: still ? .35 : 1.7, rot0: g.quaternion.clone(), sway: Math.random() < .5 ? -1 : 1 };
+  setState("falling");
+  Sfx.swish();
+}
+function fadeOut(s) {
+  if (s.body) { world.removeBody(s.body); s.body = null; }
+  fading.push({ s, t: 0, s0: s.group.scale.x });
+}
+
+/* ---------- 写字 ---------- */
+const writer = $("writer"), ta = $("worry");
+let textBefore = "";
+function openWriter() {
+  if (!active || !(state === "blank" || (state === "written" && active.t === 0))) return;
+  textBefore = active.text; ta.value = active.text; updateCount();
+  writer.hidden = false; setState("writing");
+  setTimeout(() => { try { ta.focus({ preventScroll: true }); } catch (e) {} }, 30);
+}
+function updateCount() { $("wcount").textContent = `${[...ta.value].length} / 60`; }
+ta.addEventListener("input", () => { updateCount(); active.text = ta.value; active.paint(); if (Math.random() < .5) Sfx.burst(.03, 3200, 2, .03); });
+ta.addEventListener("keydown", e => {
+  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); finishWriting(); }
+  if (e.key === "Escape") { e.preventDefault(); cancelWriting(); }
+});
+// 沙盒 iframe 没有 allow-forms，表单 submit 事件根本不会触发，所以按钮直接绑 click
+writer.addEventListener("submit", e => e.preventDefault());
+$("done").addEventListener("click", finishWriting);
+$("cancel").addEventListener("click", cancelWriting);
+function finishWriting() {
+  const v = ta.value.trim();
+  if (!v) { writer.classList.remove("shake"); void writer.offsetWidth; writer.classList.add("shake"); ta.focus(); return; }
+  active.text = v; active.paint(); writer.hidden = true; ta.blur(); setState("written");
+}
+function cancelWriting() {
+  active.text = textBefore; active.paint(); writer.hidden = true; ta.blur();
+  setState(textBefore ? "written" : "blank");
+}
+$("write").addEventListener("click", openWriter);
+$("edit").addEventListener("click", openWriter);
+
+/* ---------- 揉 ---------- */
+const crumpleBtn = $("crumple");
+crumpleBtn.addEventListener("pointerdown", e => { if (state !== "written") return; btnHold = performance.now(); crumpleBtn.classList.add("pressing"); });
+const endBtnHold = () => { crumpleBtn.classList.remove("pressing"); if (btnHold) crumpleBtn.dataset.held = String(performance.now() - btnHold); btnHold = 0; };
+crumpleBtn.addEventListener("pointerup", endBtnHold);
+crumpleBtn.addEventListener("pointercancel", endBtnHold);
+crumpleBtn.addEventListener("pointerleave", endBtnHold);
+crumpleBtn.addEventListener("click", () => {
+  const held = Number(crumpleBtn.dataset.held || 0); crumpleBtn.dataset.held = "0";
+  if (state === "written" && held < 260) autoCrumple = true;   // 点一下（或键盘回车）＝ 自动揉完
+});
+
+function formBall() {
+  const s = active;
+  s.t = 1; s.deform(0); autoCrumple = false;
+  s.group.updateMatrixWorld();
+  const body = new CANNON.Body({ mass: .3, material: mBall, shape: new CANNON.Sphere(BALL_R), linearDamping: .06, angularDamping: .5 });
+  body.position.set(s.group.position.x, BALL_R, s.group.position.z);
+  body.quaternion.set(s.group.quaternion.x, s.group.quaternion.y, s.group.quaternion.z, s.group.quaternion.w);
+  body.addEventListener("collide", e => onBallHit(s, e));
+  s.body = body; world.addBody(body);
+  Sfx.crunch();
+  setState("ball");
+  if (press) { const p = press; press = null; startCarry(p.id, p.x, p.y); }
+}
+
+/* ---------- 拿起、甩出去 ---------- */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), holdPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -HOLD_Y);
+const tmpV = new THREE.Vector3();
+function rayAt(x, y) {
+  const r = canvas.getBoundingClientRect();
+  ndc.set((x - r.left) / r.width * 2 - 1, -((y - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+}
+function hitsSheet(x, y, pad = 0) {
+  if (!active) return false;
+  rayAt(x, y);
+  if (ray.intersectObject(active.mesh, false).length) return true;
+  if (!pad) return false;
+  const r = canvas.getBoundingClientRect(), p = active.group.position.clone().project(camera);
+  return Math.hypot((p.x + 1) / 2 * r.width + r.left - x, (1 - p.y) / 2 * r.height + r.top - y) < pad;
+}
+function startCarry(id, x, y) {
+  const s = active;
+  if (s.body) world.removeBody(s.body);
+  carry = { id, prev: state === "missed" ? "missed" : "ball", samples: [], target: s.group.position.clone().setY(HOLD_Y) };
+  canvas.classList.add("grabbing");
+  setState("carry");
+  moveCarry(x, y);
+}
+function moveCarry(x, y) {
+  rayAt(x, y);
+  if (!ray.ray.intersectPlane(holdPlane, tmpV)) return;
+  const now = performance.now();
+  carry.samples.push({ t: now, x, y, p: tmpV.clone() });
+  while (carry.samples.length > 2 && now - carry.samples[0].t > 220) carry.samples.shift();
+  carry.target.set(clamp(tmpV.x, -5.5, 5.5), HOLD_Y, clamp(tmpV.z, CARRY_Z_MIN, 3.2));
+}
+function releaseCarry() {
+  const s = active, now = performance.now(), last = carry.samples[carry.samples.length - 1];
+  // 取松手前最后一小段轨迹算速度；停住超过 0.18 秒再松手就当作轻轻放下
+  const rec = last && now - last.t < 180 ? carry.samples.filter(p => last.t - p.t < 120) : [];
+  canvas.classList.remove("grabbing");
+  const prev = carry.prev; carry = null;
+  let throwIt = false, dir = new THREE.Vector3(), power = 0;
+  if (rec.length >= 2) {
+    const a = rec[0], b = rec[rec.length - 1], dt = Math.max(.016, (b.t - a.t) / 1000);
+    power = Math.hypot(b.x - a.x, b.y - a.y) / canvas.clientHeight / dt;    // 每秒划过几个屏幕高
+    dir.set(b.p.x - a.p.x, 0, b.p.z - a.p.z);
+    throwIt = power > .75 && dir.lengthSq() > 1e-5;
+  }
+  const from = s.group.position.clone();
+  if (!throwIt) {   // 只是挪了挪：轻轻放下
+    s.body.position.set(from.x, from.y, from.z); s.body.velocity.set(0, 0, 0); s.body.angularVelocity.set(0, 0, 0);
+    world.addBody(s.body); setState(prev); return;
+  }
+  dir.normalize();
+  let d = clamp(power * THROW_GAIN, .8, 13);
+  // 一点点瞄准辅助：方向和力度都差不多对时，往纸篓中心拉一把（没对准的照样扔歪）
+  const toBin = new THREE.Vector3(BIN.x - from.x, 0, BIN.z - from.z), binD = toBin.length(); toBin.normalize();
+  const ang = Math.acos(clamp(dir.dot(toBin), -1, 1));
+  if (ang < .22) {
+    dir.lerp(toBin, .75).normalize();
+    if (Math.abs(d - binD) / binD < .35) d += (binD - d) * .7;
+  }
+  launch(ballistic(from, dir, d, BIN_H + .2), power);
+}
+function ballistic(from, dir, d, yTarget, angle = THROW_ANGLE) {
+  const tan = Math.tan(angle), den = Math.max(.15, 2 * (from.y - yTarget + d * tan));
+  const vh = Math.sqrt(GRAVITY * d * d / den);
+  return new CANNON.Vec3(dir.x * vh, vh * tan, dir.z * vh);
+}
+function launch(vel, power = 2) {
+  const s = active, p = s.group.position;
+  s.body.position.set(p.x, p.y, p.z);
+  s.body.quaternion.set(s.group.quaternion.x, s.group.quaternion.y, s.group.quaternion.z, s.group.quaternion.w);
+  s.body.velocity.copy(vel);
+  s.body.angularVelocity.set(Math.random() * 10 - 5, Math.random() * 6 - 3, Math.random() * 10 - 5);
+  world.addBody(s.body);
+  fly = { t: 0, quiet: 0 };
+  Sfx.whoosh(clamp(power / 2.5, .5, 1.2));
+  setState("flying");
+}
+function autoToss() {
+  if (!(state === "ball" || state === "missed")) return;
+  const s = active;
+  if (s.body) world.removeBody(s.body);
+  auto = { t: 0, from: s.group.position.clone(), to: new THREE.Vector3(PAPER_POS.x + .2, HOLD_Y, PAPER_POS.z - .4), q0: s.group.quaternion.clone() };
+  setState("flying"); $("hint").textContent = "瞄准……";
+}
+$("toss").addEventListener("click", autoToss);
+$("again").addEventListener("click", () => { if (state === "scored" || state === "missed") newSheet(); });
+
+function onBallHit(s, e) {
+  const v = Math.abs(e.contact.getImpactVelocityAlongNormal());
+  if (v < 1) return;
+  const now = performance.now();
+  if (e.body === binBody) {
+    Sfx.clank(v);
+    const dx = s.body.position.x - BIN.x, dz = s.body.position.z - BIN.z, l = Math.hypot(dx, dz) || 1;
+    kickBin(clamp(v * .012, .015, .09), dx / l, dz / l);
+  } else if (now - lastThud > 90) { lastThud = now; Sfx.thud(v); }
+}
+function kickBin(amp, ax, az) {
+  if (still) amp *= .3;
+  wobble = { t: 0, amp, ax, az };
+}
+
+/* ---------- 指针：点纸写字 / 按住揉 / 拖纸团 ---------- */
+canvas.addEventListener("pointerdown", e => {
+  if (!active || press || carry) return;
+  if (state === "blank" || state === "written") {
+    if (!hitsSheet(e.clientX, e.clientY, active.t > 0 ? 90 : 0)) return;   // 半皱的纸变小了，按在它附近也算
+    press = { id: e.pointerId, t0: performance.now(), x: e.clientX, y: e.clientY };
+  } else if (state === "ball" || state === "missed") {
+    if (hitsSheet(e.clientX, e.clientY, 70)) startCarry(e.pointerId, e.clientX, e.clientY);
+  }
+});
+// 移动和松手挂在 window 上：拖着纸团划过按钮或画面边缘也不会丢；不用 setPointerCapture，少一层跨 iframe 的捕获状态。
+addEventListener("pointermove", e => {
+  if (carry && e.pointerId === carry.id) moveCarry(e.clientX, e.clientY);
+  else if (press && e.pointerId === press.id) { press.x = e.clientX; press.y = e.clientY; }
+  else if (!press && !carry && (state === "ball" || state === "missed")) canvas.classList.toggle("grab", hitsSheet(e.clientX, e.clientY, 70));
+});
+const pointerEnd = e => {
+  if (carry && e.pointerId === carry.id) { releaseCarry(); return; }
+  if (press && e.pointerId === press.id) {
+    const quick = performance.now() - press.t0 < 240;
+    press = null;
+    if (quick && active.t === 0) openWriter();
+    else if (state === "written") setState("written");   // 刷新「半皱」提示和按钮文字
+  }
+};
+addEventListener("pointerup", pointerEnd);
+addEventListener("pointercancel", pointerEnd);
+addEventListener("blur", () => { if (carry) releaseCarry(); press = null; endBtnHold(); });
+
+/* ============ 镜头：保证纸和纸篓都在画面里，且不被上下的按钮挡住 ============ */
+const FIT = [
+  [PAPER_POS.x - 1.15, 0, PAPER_POS.z + 1.55], [PAPER_POS.x + 1.15, 0, PAPER_POS.z + 1.55],
+  [PAPER_POS.x - 1.15, 0, PAPER_POS.z - 1.5], [PAPER_POS.x + 1.15, 0, PAPER_POS.z - 1.5],
+  [BIN.x - BIN_RT - .15, BIN_H + .1, BIN.z], [BIN.x + BIN_RT + .15, BIN_H + .1, BIN.z],
+  [BIN.x, BIN_H + .5, BIN.z - BIN_RT], [BIN.x, 0, BIN.z + BIN_RB + .1],
+].map(a => new THREE.Vector3(...a));
+function fitCamera() {
+  const w = stage.clientWidth, h = stage.clientHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / h;
+  camera.fov = w / h < .8 ? 62 : 50;   // 广角 + 近距离：近处的纸更大，远处的纸篓更有纵深
+  camera.updateProjectionMatrix();
+  const top = 1 - 2 * ((w < 640 ? 62 : 70) / h), bot = -1 + 2 * ((w < 640 ? 118 : 128) / h);
+  const look = LOOK.clone(), p = new THREE.Vector3();
+  const place = dist => { camera.position.copy(look).addScaledVector(CAM_DIR, dist); camera.lookAt(look); camera.updateMatrixWorld(); };
+  const fits = () => FIT.every(v => { p.copy(v).project(camera); return Math.abs(p.x) < .93 && p.y < top && p.y > bot; });
+  // 先二分求距离，再把画面上下居中到安全区里
+  for (let k = 0; k < 4; k++) {
+    let lo = 3, hi = 60;
+    for (let i = 0; i < 28; i++) { const m = (lo + hi) / 2; place(m); fits() ? hi = m : lo = m; }
+    place(hi);
+    let ymin = 9, ymax = -9;
+    for (const v of FIT) { p.copy(v).project(camera); ymin = Math.min(ymin, p.y); ymax = Math.max(ymax, p.y); }
+    const shift = ((top + bot) / 2 - (ymin + ymax) / 2);
+    look.addScaledVector(new THREE.Vector3(0, 0, 1), shift * hi * .32);
+  }
+}
+addEventListener("resize", fitCamera);
+fitCamera();
+
+/* ============ 主循环 ============ */
+const clock = new THREE.Clock();
+const Y = new THREE.Vector3(0, 1, 0);
+function frame() {
+  const dt = Math.min(clock.getDelta(), 1 / 20), time = clock.elapsedTime;
+  world.step(1 / 120, dt, 6);
+  const s = active;
+
+  // 新纸飘落
+  if (fall && s) {
+    fall.t += dt;
+    const k = clamp(fall.t / fall.dur, 0, 1), e = easeInOut(k), g = s.group;
+    g.position.set(PAPER_POS.x + (still ? 0 : Math.sin(k * Math.PI * 2.2) * .9 * (1 - e) * fall.sway),
+      BALL_R + (5.5 - BALL_R) * (1 - e) * (still ? 0 : 1) + (still ? (1 - k) * .4 : 0), PAPER_POS.z - 1.6 * (1 - e));
+    g.quaternion.copy(fall.rot0);
+    if (!still) { g.rotateOnWorldAxis(new THREE.Vector3(0, 0, 1), Math.sin(k * 9) * .35 * (1 - e)); g.rotateOnWorldAxis(new THREE.Vector3(1, 0, 0), Math.cos(k * 7) * .3 * (1 - e)); }
+    s.flutter = still ? 0 : .2 * (1 - e);
+    s.deform(time);
+    if (k >= 1) { fall = null; s.flutter = 0; s.deform(time); setState("blank"); Sfx.burst(.25, 900, .6, .05, 0, 300); }
+  }
+
+  // 揉
+  if (s && state === "written") {
+    const holding = btnHold || (press && performance.now() - press.t0 > 140);
+    const rate = holding ? CRUMPLE_RATE : autoCrumple ? AUTO_CRUMPLE_RATE : 0;
+    if (rate) {
+      const before = s.t;
+      s.t = Math.min(1, s.t + dt * rate);
+      if (before === 0) setState("written");
+      s.group.rotateOnWorldAxis(Y, dt * rate * .9);
+      const j = still ? 0 : .012;
+      s.group.position.set(PAPER_POS.x + (Math.random() - .5) * j, BALL_R, PAPER_POS.z + (Math.random() - .5) * j);
+      s.deform(time);
+      crinkleAcc += dt * 26 * (.6 + s.t);
+      while (crinkleAcc > 1) { crinkleAcc -= 1; Sfx.crinkle(.7 + s.t * .6); }
+      if (s.t >= 1) formBall();
+    }
+  }
+
+  // 拿在手里
+  if (carry && s) {
+    const k = 1 - Math.exp(-dt * 18);
+    const before = s.group.position.clone();
+    s.group.position.lerp(carry.target, k);
+    const mv = s.group.position.clone().sub(before);
+    s.group.rotateOnWorldAxis(new THREE.Vector3(mv.z, 0, -mv.x).normalize(), mv.length() / BALL_R || 0);
+  }
+
+  // 「帮我扔」：先把纸团捡到手边，再按理想弧线扔
+  if (auto && s) {
+    auto.t += dt;
+    const k = clamp(auto.t / .5, 0, 1), e = easeInOut(k);
+    s.group.position.lerpVectors(auto.from, auto.to, e).y += Math.sin(Math.PI * e) * .6;
+    if (k >= 1) {
+      const from = s.group.position.clone(), toBin = new THREE.Vector3(BIN.x - from.x, 0, BIN.z - from.z);
+      let d = toBin.length(); toBin.normalize();
+      if (Math.random() < .18) d *= Math.random() < .5 ? .86 : 1.12;   // 偶尔也会失手，砸到纸篓边
+      auto = null;
+      launch(ballistic(from, toBin, d, BIN_H + .2, 56 * Math.PI / 180), 2.2);
+    }
+  }
+
+  // 所有带物理的纸团：同步画面
+  for (const b of [s, ...binned]) {
+    if (!b || !b.body || b.body.world !== world) continue;
+    b.group.position.copy(b.body.position); b.group.quaternion.copy(b.body.quaternion);
+    if (b.body.position.y < BALL_R + .03) {   // 纸团在桌上滚不远：手动加一点滚动阻力
+      const k = Math.max(0, 1 - 2.2 * dt); b.body.velocity.x *= k; b.body.velocity.z *= k; b.body.angularVelocity.scale(k, b.body.angularVelocity);
+    }
+    if (b.body.position.y < -3) { b.body.position.set(PAPER_POS.x, 2, PAPER_POS.z); b.body.velocity.set(0, 0, 0); }
+  }
+
+  // 飞行判定：进篓 / 没进
+  if (fly && s && state === "flying") {
+    fly.t += dt;
+    const p = s.body.position, r = Math.hypot(p.x - BIN.x, p.z - BIN.z);
+    if (r < binInnerR(p.y) - .12 && p.y < BIN_H - .15 && p.y > 0) {
+      celebrate();
+    } else {
+      fly.quiet = s.body.velocity.length() < .6 && p.y < BALL_R + .15 && r > BIN_RT + .3 ? fly.quiet + dt : 0;
+      if ((fly.t > .6 && fly.quiet > .4) || fly.t > 5) { fly = null; setState("missed"); }
+    }
+  }
+
+  // 纸篓晃动
+  if (wobble.t < 4) {
+    wobble.t += dt;
+    const w = wobble.amp * Math.exp(-wobble.t * 3.2) * Math.sin(wobble.t * 17);
+    binVis.rotation.set(-w * wobble.az, 0, w * wobble.ax);
+  }
+
+  // 淡出旧纸团
+  for (let i = fading.length - 1; i >= 0; i--) {
+    const f = fading[i]; f.t += dt;
+    f.s.group.scale.setScalar(f.s0 * (1 - easeOut(clamp(f.t / .45, 0, 1))));
+    if (f.t > .45) { f.s.dispose(); fading.splice(i, 1); }
+  }
+
+  stepConfetti(dt);
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+function celebrate() {
+  const s = active;
+  fly = null; s.inBin = true; binned.push(s);
+  if (binned.length > MAX_IN_BIN) fadeOut(binned.shift());
+  count++; store.set("worry-toss-count", String(count));
+  $("count").textContent = count;
+  const c = $("counter"); c.classList.remove("bump"); void c.offsetWidth; c.classList.add("bump");
+  kickBin(.07, .4, .9);
+  burstConfetti();
+  Sfx.score();
+  const p = new THREE.Vector3(BIN.x, BIN_H + .9, BIN.z).project(camera), r = canvas.getBoundingClientRect();
+  const el = document.createElement("div");
+  el.className = "float"; el.innerHTML = "烦恼 <b>-1</b>";
+  el.style.left = `${(p.x + 1) / 2 * r.width + r.left}px`; el.style.top = `${(1 - p.y) / 2 * r.height + r.top}px`;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), 1700);
+  setState("scored");
+}
+
+$("loading").hidden = true;
+newSheet();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>

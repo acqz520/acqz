@@ -142,15 +142,36 @@ def covers(works, force):
     srv = ThreadingHTTPServer(("127.0.0.1", 0), partial(Quiet, directory=str(ROOT)))
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     port = srv.server_address[1]
+    use_playwright = subprocess.run(["node", "-e", "require('playwright')"], capture_output=True).returncode == 0
+    if not use_playwright:
+        print("找不到 Playwright（可设 NODE_PATH 指向装了它的 node_modules），改用 Chrome 命令行截图；"
+              "WebGL 页面的开场动画可能来不及播完")
     with tempfile.TemporaryDirectory() as tmp:
+        shots = []
         for w in todo:
             png = Path(tmp) / f'{w["slug"]}.png'
-            subprocess.run([
-                CHROME, "--headless=new", "--use-angle=metal", "--hide-scrollbars", "--mute-audio",
-                f"--user-data-dir={tmp}/profile", f"--window-size={COVER_SIZE[0]},{COVER_SIZE[1]}",
-                "--virtual-time-budget=6000", f"--screenshot={png}",
-                f'http://127.0.0.1:{port}/works/{w["slug"]}/index.html',
-            ], check=True, capture_output=True, timeout=120)
+            url = f'http://127.0.0.1:{port}/works/{w["slug"]}/index.html'
+            if use_playwright:
+                # 真实时间等开场动画播完；作品可在 work.json 里用 coverWait（毫秒）调等待时长。
+                shots.append({"url": url, "out": str(png), "wait": int(w.get("coverWait", 5000))})
+            else:
+                subprocess.run([
+                    CHROME, "--headless=new", "--use-angle=metal", "--hide-scrollbars", "--mute-audio",
+                    f"--user-data-dir={tmp}/profile", f"--window-size={COVER_SIZE[0]},{COVER_SIZE[1]}",
+                    "--virtual-time-budget=6000", f"--screenshot={png}", url,
+                ], check=True, capture_output=True, timeout=120)
+        if shots:
+            script = (
+                "const {chromium}=require('playwright');(async()=>{"
+                "const b=await chromium.launch({channel:'chrome',args:['--use-angle=metal','--mute-audio']});"
+                f"const p=await b.newPage({{viewport:{{width:{COVER_SIZE[0]},height:{COVER_SIZE[1]}}}}});"
+                "for(const s of JSON.parse(process.argv[1])){await p.goto(s.url,{waitUntil:'networkidle'});"
+                "await p.waitForTimeout(s.wait);await p.screenshot({path:s.out});}"
+                "await b.close();})().catch(e=>{console.error(e);process.exit(1)});"
+            )
+            subprocess.run(["node", "-e", script, json.dumps(shots)], check=True, timeout=60 + 15 * len(shots))
+        for w in todo:
+            png = Path(tmp) / f'{w["slug"]}.png'
             subprocess.run(["cwebp", "-quiet", "-q", "82", str(png), "-o", str(ASSETS / f'{w["slug"]}.webp')], check=True)
             print(f'封面 assets/{w["slug"]}.webp')
     srv.shutdown()

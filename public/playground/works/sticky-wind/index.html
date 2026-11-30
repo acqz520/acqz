@@ -1,0 +1,999 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>风中便利贴</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&family=Space+Grotesk:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --wall:#f1e8da; --wall2:#e2d3bd; --ink:#2b2219; --muted:#85735e; --chip:#fffaf1; --line:rgba(43,34,25,.14);
+  --btn:#2b2219; --btn-ink:#fff8ec; --accent:#ffd84a;
+  --hand:"ZCOOL KuaiLe","Kaiti SC","STKaiti","KaiTi",cursive;
+  --ui:system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+  --en:"Space Grotesk",system-ui,sans-serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--wall:#241d17;--wall2:#15110d;--ink:#f6ecdc;--muted:#ad9a82;--chip:#2e261f;--line:rgba(246,236,220,.14);--btn:#f6ecdc;--btn-ink:#1d1712;color-scheme:dark}
+}
+:root[data-theme="dark"]{--wall:#241d17;--wall2:#15110d;--ink:#f6ecdc;--muted:#ad9a82;--chip:#2e261f;--line:rgba(246,236,220,.14);--btn:#f6ecdc;--btn-ink:#1d1712;color-scheme:dark}
+
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden;color:var(--ink);font-family:var(--ui);
+  background:radial-gradient(1100px 640px at 50% 28%,var(--wall),var(--wall2));-webkit-font-smoothing:antialiased}
+header{display:flex;align-items:flex-end;justify-content:space-between;gap:8px 16px;padding:14px 22px 6px;flex-wrap:wrap}
+h1{margin:0;font:400 clamp(26px,3.2vw,38px)/1 var(--hand);letter-spacing:.04em;display:flex;align-items:baseline;gap:10px}
+h1 small{font:700 11px/1 var(--en);letter-spacing:.32em;color:var(--muted)}
+header p{margin:7px 0 0;color:var(--muted);font-size:13px;line-height:1.5}
+.count{font:600 13px/1 var(--ui);color:var(--muted);white-space:nowrap}
+.count b{font:700 18px/1 var(--en);color:var(--ink);margin:0 2px}
+
+.stage{position:relative;flex:1;min-height:0;touch-action:none;user-select:none;-webkit-user-select:none;cursor:crosshair}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#fx{pointer-events:none}
+.stage.grab{cursor:grab}.stage.grabbing{cursor:grabbing}
+
+.loading,.fail{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--muted);font:600 15px/1.6 var(--ui)}
+.loading span{font:400 22px/1.4 var(--hand);color:var(--ink);display:block;animation:bob 1.2s ease-in-out infinite alternate}
+@keyframes bob{to{transform:translateY(-6px) rotate(-2deg)}}
+.fail{font-size:15px}.fail b{display:block;font:400 22px/1.4 var(--hand);color:var(--ink);margin-bottom:6px}
+
+.hint{position:absolute;left:50%;top:12px;transform:translateX(-50%);max-width:calc(100% - 32px);background:rgba(30,24,18,.78);color:#fff6e6;
+  padding:9px 16px;border-radius:999px;font:600 13px/1.35 var(--ui);text-align:center;pointer-events:none;transition:opacity .6s,transform .6s;
+  -webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px);z-index:4}
+.hint.off{opacity:0;transform:translate(-50%,-8px)}
+.toast{position:absolute;left:50%;top:56px;transform:translate(-50%,-6px) scale(.96);opacity:0;background:var(--chip);color:var(--ink);
+  border:2px solid var(--ink);box-shadow:0 4px 0 var(--ink);padding:8px 16px;border-radius:14px;font:400 17px/1.3 var(--hand);white-space:nowrap;
+  max-width:calc(100% - 32px);overflow:hidden;text-overflow:ellipsis;pointer-events:none;transition:opacity .25s,transform .35s var(--spring);z-index:4}
+.toast.on{opacity:1;transform:translate(-50%,0) scale(1)}
+
+#note-input{position:absolute;left:0;top:0;display:none;z-index:5;background:transparent;border:0;outline:none;resize:none;overflow:hidden;
+  font-family:var(--hand);text-align:center;line-height:1.18;padding:0;color:#2c2416;caret-color:#e2553b;transform-origin:50% 50%}
+#note-input::placeholder{color:rgba(44,36,22,.38)}
+.typing-tip{position:absolute;z-index:5;display:none;transform:translate(-50%,0);background:#2b2219;color:#fff6e6;font:600 12px/1 var(--ui);
+  padding:6px 10px;border-radius:999px;white-space:nowrap;pointer-events:none}
+
+.bar{display:flex;align-items:center;justify-content:center;gap:10px 12px;padding:10px 16px 14px;flex-wrap:wrap}
+.btn{appearance:none;border:2px solid var(--ink);background:var(--chip);color:var(--ink);border-radius:999px;padding:10px 18px 9px;
+  font:400 17px/1 var(--hand);letter-spacing:.04em;cursor:pointer;display:inline-flex;align-items:center;gap:8px;box-shadow:0 4px 0 var(--ink);
+  transition:transform .12s,box-shadow .12s,opacity .2s;touch-action:manipulation}
+.btn svg{width:18px;height:18px;flex:none}
+.btn:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 5px 0 var(--ink)}
+.btn:active:not(:disabled){transform:translateY(3px);box-shadow:0 1px 0 var(--ink)}
+.btn:disabled{opacity:.5;cursor:default}
+.btn.primary{background:var(--accent);color:#2b2219}
+.btn.ghost{box-shadow:none;border-color:var(--line);font:600 13px/1 var(--ui);padding:9px 13px}
+.btn.ghost:hover:not(:disabled),.btn.ghost:active:not(:disabled){box-shadow:none}
+.btn.ghost[aria-pressed="true"]{border-color:var(--ink)}
+.meter{display:flex;align-items:center;gap:8px;font:600 12px/1 var(--ui);color:var(--muted);min-width:150px}
+.meter .track{position:relative;width:92px;height:10px;border-radius:999px;background:var(--line);overflow:hidden}
+.meter .fill{position:absolute;inset:0 auto 0 0;width:0;border-radius:999px;background:linear-gradient(90deg,#8fd3ff,#9ef0c8 45%,#ffd84a 70%,#ff7a59)}
+.meter b{font:700 13px/1 var(--en);color:var(--ink);min-width:40px}
+.btn:focus-visible{outline:3px solid #4f8cff;outline-offset:3px}
+
+@media (max-width:640px){
+  header{padding:10px 14px 4px}
+  header p{font-size:12px}
+  .bar{gap:8px;padding:8px 10px 12px}
+  .btn{padding:9px 13px 8px;font-size:15px}
+  .btn.ghost{padding:8px 10px;font-size:12px}
+  .meter{min-width:0;order:-1;width:100%;justify-content:center}
+  .hint{font-size:12px;border-radius:14px;top:8px}
+  .toast{top:52px;font-size:15px}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>风中便利贴 <small>STICKY WIND</small></h1>
+    <p id="lede">点空白处贴一张写字；在板上快速划一下就起风，粘得不牢的会被吹下来。</p>
+  </div>
+  <div class="count" id="count">板上 <b>0</b> 张 · 吹落 <b>0</b> 张</div>
+</header>
+
+<main class="stage" id="stage">
+  <canvas id="fx"></canvas>
+  <div class="loading" id="loading"><div><span>正在把便利贴一张张贴上…</span></div></div>
+  <div class="hint off" id="hint"></div>
+  <div class="toast" id="toast"></div>
+  <textarea id="note-input" maxlength="28" rows="3" spellcheck="false" placeholder="写点什么…" aria-label="便利贴上的字"></textarea>
+  <div class="typing-tip" id="typing-tip">回车贴好 · Esc 取消</div>
+</main>
+
+<div class="bar">
+  <div class="meter" aria-live="off"><span>风力</span><span class="track"><span class="fill" id="meter"></span></span><b id="meter-num">0 级</b></div>
+  <button class="btn primary" id="gust" type="button" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M3 8h10a3 3 0 1 0-3-3"/><path d="M3 12h16a3 3 0 1 1-3 3"/><path d="M3 16h7"/></svg>
+    <span id="gust-label">起风</span>
+  </button>
+  <button class="btn" id="restick" type="button" disabled>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg>
+    全部贴回去
+  </button>
+  <button class="btn ghost" id="sound" type="button" aria-pressed="false">音效：关</button>
+</div>
+
+<script>
+// 3D 库从 CDN 加载；10 秒还没就绪就给一句友好提示，不白屏
+setTimeout(function(){
+  if (window.__stickyReady) return;
+  var l = document.getElementById("loading");
+  if (l) l.innerHTML = '<div class="fail" style="position:static"><div><b>便利贴没能贴上</b>3D 库要从网络加载，请联网后刷新；如果一直这样，可能是浏览器不支持 WebGL。</div></div>';
+}, 10000);
+</script>
+<script type="importmap">
+{"imports":{
+  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"
+}}
+</script>
+<script type="module">
+import * as THREE from "three";
+
+const $ = s => document.querySelector(s);
+const stage = $("#stage"), fxCanvas = $("#fx"), fx = fxCanvas.getContext("2d");
+const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ================= 可改的内容：颜色、示例便利贴 ================= */
+const PALETTE = [
+  { name: "经典黄", paper: "#ffe56a", back: "#f0cf4c", ink: "#3b2f12" },
+  { name: "樱花粉", paper: "#ffa8c8", back: "#ee88af", ink: "#4b1631" },
+  { name: "薄荷绿", paper: "#a4efcd", back: "#80d9b2", ink: "#0f3f2c" },
+  { name: "天空蓝", paper: "#a8d9ff", back: "#85c1f0", ink: "#122d50" },
+];
+// stick：粘性 0~1，越小越容易被风吹下来
+const SAMPLE_NOTES = [
+  { text: "记得给 绿萝浇水", color: 0, stick: .92 },
+  { text: "周五下午茶 我请客！", color: 1, stick: .34 },
+  { text: "风大 小心别被 吹跑", color: 3, stick: .2 },
+  { text: "今天也要 开心呀", color: 2, stick: .72 },
+  { text: "灵感：会飞的 便利贴", color: 0, stick: .48 },
+  { text: "买牛奶 ×2", color: 1, stick: .28 },
+  { text: "深呼吸 慢慢来", color: 2, stick: .82 },
+];
+
+/* ================= 物理参数（单位：一张便利贴边长 = 1） ================= */
+const NARROW = Math.min(innerWidth, screen.width || innerWidth) < 640;
+const GRID = NARROW ? 8 : 10;                 // 每张便利贴的粒子网格 GRID×GRID
+const NOTE_W = 1, NOTE_H = 1;
+const MAX_NOTES = NARROW ? 8 : 14;
+const SUBSTEPS = 2, ITERS = 7;
+const G_STUCK = [0, -5, -.7];                 // 贴着时：竖直向下 + 一点点压向板面
+const G_FREE = [0, -4.2, -2.6];               // 飘落时：板子微微后仰，纸会落回板面再滑到底
+const CURL = 2.6;                             // 下沿自然卷起的力度
+const LIFT = .95;                             // 风把纸掀离板面的力度
+const AERO = 1.6, CARRY = 1.1;                // 飘落时的空气阻力、被风带走的程度
+const DAMP_STUCK = .972, DAMP_FREE = .986;
+const BEND_K = .42;                           // 纸的抗弯程度（越大越硬）
+const ZMAX = 1.3;
+const GLUE_BASE = 2.4, GLUE_PER_STICK = 13;   // 粘性阈值 = GLUE_BASE + GLUE_PER_STICK × stick
+const BIG_GUST_PEAK = 12;                     // 「起风」按钮的风力峰值
+const SWIPE_MAX = 11;                         // 划一下能产生的最大风力
+
+/* ================= 渲染器 ================= */
+let renderer;
+try {
+  const test = document.createElement("canvas");
+  if (!(test.getContext("webgl2") || test.getContext("webgl"))) throw new Error("no webgl");
+  renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+} catch (err) {
+  $("#loading").outerHTML = '<div class="fail"><div><b>这台设备打不开 3D 画面</b>浏览器没有开启 WebGL。换一个浏览器，或者在设置里打开硬件加速后再试试。</div></div>';
+  window.__stickyReady = true;
+  throw err;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+stage.prepend(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(30, 1, .1, 200);
+scene.add(new THREE.HemisphereLight(0xfff6e8, 0x6b5238, 1.25));
+const sun = new THREE.DirectionalLight(0xfff0dc, 2.3);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.bias = -.0004; sun.shadow.normalBias = .012; sun.shadow.radius = 4;
+scene.add(sun, sun.target);
+
+/* ================= 程序生成的纹理：软木、木框、纸 ================= */
+function rand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+
+function corkCanvas() {
+  const S = 1024, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d"), r = rand(7);
+  g.fillStyle = "#bf8d57"; g.fillRect(0, 0, S, S);
+  const wrapDraw = (x, y, pad, fn) => { for (const ox of [0, -S, S]) for (const oy of [0, -S, S]) { if ((ox && Math.abs(x + ox - S / 2) > S / 2 + pad) || (oy && Math.abs(y + oy - S / 2) > S / 2 + pad)) continue; fn(x + ox, y + oy); } };
+  for (let i = 0; i < 26; i++) {           // 大块色斑
+    const x = r() * S, y = r() * S, rad = 80 + r() * 200, light = r() > .5;
+    wrapDraw(x, y, rad, (px, py) => { const gr = g.createRadialGradient(px, py, 0, px, py, rad);
+      gr.addColorStop(0, light ? "rgba(236,196,140,.22)" : "rgba(120,72,32,.2)"); gr.addColorStop(1, "rgba(0,0,0,0)");
+      g.fillStyle = gr; g.fillRect(px - rad, py - rad, rad * 2, rad * 2); });
+  }
+  const cols = ["#8e5b2c", "#d8a86e", "#a67142", "#6d4320", "#e9c48f", "#b88350", "#5a3519"];
+  for (let i = 0; i < 30000; i++) {       // 颗粒
+    const x = r() * S, y = r() * S, rx = .6 + r() * r() * 3.4, ry = rx * (.45 + r() * .7), a = r() * Math.PI;
+    g.globalAlpha = .35 + r() * .55; g.fillStyle = cols[(r() * cols.length) | 0];
+    wrapDraw(x, y, 6, (px, py) => { g.beginPath(); g.ellipse(px, py, rx, ry, a, 0, Math.PI * 2); g.fill(); });
+  }
+  g.globalAlpha = 1;
+  for (let i = 0; i < 46; i++) {           // 之前钉过图钉的小孔
+    const x = r() * S, y = r() * S;
+    wrapDraw(x, y, 6, (px, py) => { g.fillStyle = "rgba(255,226,180,.45)"; g.beginPath(); g.arc(px + .8, py + .8, 2.6, 0, 7); g.fill();
+      g.fillStyle = "rgba(48,26,10,.85)"; g.beginPath(); g.arc(px, py, 1.7, 0, 7); g.fill(); });
+  }
+  return c;
+}
+function woodCanvas() {
+  const W = 1024, H = 128, c = document.createElement("canvas"); c.width = W; c.height = H;
+  const g = c.getContext("2d"), r = rand(3);
+  const grd = g.createLinearGradient(0, 0, 0, H); grd.addColorStop(0, "#9a6236"); grd.addColorStop(.5, "#87522b"); grd.addColorStop(1, "#7a4824");
+  g.fillStyle = grd; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 70; i++) {
+    const y0 = r() * H, amp = 1 + r() * 4, f = .004 + r() * .01, ph = r() * 9;
+    g.strokeStyle = r() > .5 ? `rgba(60,30,12,${.12 + r() * .25})` : `rgba(210,150,95,${.08 + r() * .16})`;
+    g.lineWidth = .6 + r() * 2; g.beginPath();
+    for (let x = 0; x <= W; x += 8) { const y = y0 + Math.sin(x * f + ph) * amp + Math.sin(x * f * 3.1 + ph) * amp * .3; x ? g.lineTo(x, y) : g.moveTo(x, y); }
+    g.stroke();
+  }
+  return c;
+}
+const paperGrain = (() => {
+  const S = 256, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d"), img = g.createImageData(S, S), r = rand(11);
+  for (let i = 0; i < S * S; i++) { const v = 128 + (r() - .5) * 70; img.data[i * 4] = img.data[i * 4 + 1] = img.data[i * 4 + 2] = v; img.data[i * 4 + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  g.globalAlpha = .25; g.strokeStyle = "#fff";
+  for (let i = 0; i < 160; i++) { const x = r() * S, y = r() * S, a = r() * 6.3, l = 4 + r() * 12; g.lineWidth = .5; g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke(); }
+  return c;
+})();
+
+const corkTex = new THREE.CanvasTexture(corkCanvas());
+corkTex.wrapS = corkTex.wrapT = THREE.RepeatWrapping; corkTex.colorSpace = THREE.SRGBColorSpace; corkTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const corkBump = new THREE.CanvasTexture(corkTex.image); corkBump.wrapS = corkBump.wrapT = THREE.RepeatWrapping;
+const woodTexH = new THREE.CanvasTexture(woodCanvas()); woodTexH.colorSpace = THREE.SRGBColorSpace; woodTexH.wrapS = woodTexH.wrapT = THREE.RepeatWrapping;
+const woodTexV = woodTexH.clone(); woodTexV.center.set(.5, .5); woodTexV.rotation = Math.PI / 2; woodTexV.needsUpdate = true;
+
+const board = new THREE.Mesh(new THREE.PlaneGeometry(1, 1),
+  new THREE.MeshStandardMaterial({ map: corkTex, bumpMap: corkBump, bumpScale: 2.2, roughness: .96 }));
+board.receiveShadow = true; scene.add(board);
+const backWall = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: .18 }));
+backWall.position.z = -.12; backWall.receiveShadow = true; scene.add(backWall);
+const woodH = new THREE.MeshStandardMaterial({ map: woodTexH, roughness: .62 });
+const woodV = new THREE.MeshStandardMaterial({ map: woodTexV, roughness: .62 });
+const box = () => new THREE.BoxGeometry(1, 1, 1);
+const frame = { top: new THREE.Mesh(box(), woodH), left: new THREE.Mesh(box(), woodV), right: new THREE.Mesh(box(), woodV), ledge: new THREE.Mesh(box(), woodH), lip: new THREE.Mesh(box(), woodH) };
+for (const m of Object.values(frame)) { m.castShadow = m.receiveShadow = true; scene.add(m); }
+
+/* ================= 版面：按舞台大小算镜头和板子尺寸 ================= */
+let BW = 8, BH = 5, FLOOR = -2.5, notePx = 120, stageW = 1, stageH = 1;
+const FR = .24, LEDGE_D = .5;
+function layout() {
+  stageW = stage.clientWidth || 1; stageH = stage.clientHeight || 1;
+  notePx = Math.max(88, Math.min(150, stageW * .118, stageH * .2));
+  const visH = stageH / notePx, visW = stageW / notePx;
+  const D = visH / 2 / Math.tan(THREE.MathUtils.degToRad(15));
+  camera.aspect = stageW / stageH; camera.position.set(0, D * .06, D); camera.lookAt(0, -.05, 0); camera.updateProjectionMatrix();
+  renderer.setSize(stageW, stageH, false);
+  const dpr = Math.min(devicePixelRatio, 2); fxCanvas.width = stageW * dpr; fxCanvas.height = stageH * dpr; fx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  BW = Math.max(2.4, visW - 2 * FR - .3);
+  BH = Math.max(2.6, visH - 2 * FR - .5);
+  const cy = .06;
+  FLOOR = cy - BH / 2;
+  board.scale.set(BW + .02, BH + .02, 1); board.position.set(0, cy, 0);
+  corkTex.repeat.set(BW / 3.2, BH / 3.2); corkBump.repeat.copy(corkTex.repeat);
+  backWall.scale.set(visW * 3, visH * 3, 1);
+  const top = cy + BH / 2;
+  frame.top.scale.set(BW + 2 * FR, FR, .26); frame.top.position.set(0, top + FR / 2, .02);
+  frame.left.scale.set(FR, BH + 2 * FR, .26); frame.left.position.set(-BW / 2 - FR / 2, cy, .02);
+  frame.right.scale.set(FR, BH + 2 * FR, .26); frame.right.position.set(BW / 2 + FR / 2, cy, .02);
+  frame.ledge.scale.set(BW + 2 * FR + .16, .1, LEDGE_D + .14); frame.ledge.position.set(0, FLOOR - .05, (LEDGE_D + .14) / 2 - .12);
+  frame.lip.scale.set(BW + 2 * FR + .16, .2, .06); frame.lip.position.set(0, FLOOR - .02, LEDGE_D + .02);
+  woodTexH.repeat.set((BW + 2 * FR) / 4, 1);
+  woodTexV.repeat.set(1, (BH + 2 * FR) / 4);
+
+  sun.position.set(-BW * .35, cy + BH * .55, 9); sun.target.position.set(0, cy, 0);
+  Object.assign(sun.shadow.camera, { left: -BW / 2 - 1, right: BW / 2 + 1, top: BH / 2 + 1.2, bottom: -BH / 2 - 1.2, near: 1, far: 30 });
+  sun.shadow.camera.updateProjectionMatrix();
+
+  // 已有便利贴挪回板内；地上那堆重新落一次
+  for (const nt of notes) {
+    if (nt.state === "stuck") { const a = clampAnchor(nt.anchor.x, nt.anchor.y); if (a.x !== nt.anchor.x || a.y !== nt.anchor.y) { nt.anchor = a; nt.home = { ...a }; restPose(nt, nt.p); nt.q.set(nt.p); setPins(nt); } }
+    else if (nt.state === "piled") { nt.state = "falling"; nt.airT = 0; nt.still = 0; }
+    const h = clampAnchor(nt.home.x, nt.home.y); nt.home = h;
+  }
+  rebuildPile();
+}
+const BOARD_TOP = () => .06 + BH / 2;
+function clampAnchor(x, y) {
+  const m = .06;
+  return { x: THREE.MathUtils.clamp(x, -BW / 2 + NOTE_W / 2 + m, BW / 2 - NOTE_W / 2 - m), y: THREE.MathUtils.clamp(y, FLOOR + NOTE_H + .12, BOARD_TOP() - .06) };
+}
+
+/* ================= 风场 ================= */
+const gusts = [];            // 划过板面留下的一串小风团
+let bigGust = null;          // 「起风」按钮的大风
+let windLevel = 0;
+const W = { x: 0, y: 0, m: 0 };
+function windAt(x, y, t) {
+  let wx = 0, wy = 0;
+  for (let k = 0; k < gusts.length; k++) {
+    const g = gusts[k], dx = x - g.x, dy = y - g.y, rr = g.r * g.r, d2 = dx * dx + dy * dy;
+    if (d2 > rr * 5) continue;
+    const f = Math.exp(-d2 / rr) * g.env * g.s;
+    wx += g.dx * f; wy += g.dy * f;
+  }
+  const gm = Math.hypot(wx, wy); if (gm > SWIPE_MAX) { wx *= SWIPE_MAX / gm; wy *= SWIPE_MAX / gm; }
+  if (bigGust) {
+    const b = bigGust, along = x * b.dx;
+    const reach = THREE.MathUtils.smoothstep(b.front - along, -1.6, .4);
+    const s = b.level * reach * (.86 + .22 * Math.sin(t * 6.3 + x * 1.1 + y * .8) * Math.sin(t * 2.1 - y * .6 + 1));
+    wx += b.dx * s; wy += (b.dy + .12 * Math.sin(t * 3 + x)) * s;
+  }
+  if (!reduceMotion) { wx += .45 * Math.sin(t * .5 + y * .4) * (1 + Math.sin(t * .23)); wy += .12 * Math.sin(t * .7 + x * .3); }
+  W.x = wx; W.y = wy; W.m = Math.hypot(wx, wy); return W;
+}
+const turb = (x, y, t) => Math.sin(t * 13.1 + x * 3.7 + y * 2.3) * .5 + Math.sin(t * 7.3 - x * 5.1 + y * 4.2) * .35 + Math.sin(t * 21 + y * 6 + x) * .15;
+function addGust(x, y, vx, vy) {
+  const sp = Math.hypot(vx, vy); if (sp < 2.2) return;
+  gusts.push({ x, y, dx: vx / sp, dy: vy / sp, s: Math.min(SWIPE_MAX, sp * .62), r: .85 + Math.min(sp, 24) * .045, life: 1.05, age: 0, travel: Math.min(sp, 20) * .3, env: 0 });
+  if (gusts.length > 90) gusts.shift();
+}
+function updateWind(dt) {
+  let lvl = 0;
+  for (let k = gusts.length - 1; k >= 0; k--) {
+    const g = gusts[k]; g.age += dt;
+    if (g.age >= g.life) { gusts.splice(k, 1); continue; }
+    g.env = g.age < .1 ? g.age / .1 : 1 - (g.age - .1) / (g.life - .1);
+    g.x += g.dx * g.travel * dt; g.y += g.dy * g.travel * dt;
+    lvl = Math.max(lvl, g.s * g.env);
+  }
+  if (bigGust) {
+    const b = bigGust; b.age += dt;
+    b.front += (BW + 6) / 1.3 * dt;
+    b.level = b.peak * (b.age < .6 ? b.age / .6 : b.age < 2.3 ? 1 : Math.max(0, 1 - (b.age - 2.3) / 1.1));
+    lvl = Math.max(lvl, b.level);
+    if (b.age > 3.4) { bigGust = null; $("#gust").disabled = false; $("#gust-label").textContent = "起风"; }
+  }
+  windLevel += (lvl - windLevel) * Math.min(1, dt * (lvl > windLevel ? 10 : 3));
+}
+
+/* ================= 布料：所有便利贴共用一套约束拓扑 ================= */
+const CONS = (() => {
+  const N = GRID, a = [], b = [], k = [], rest = [];
+  const dx = NOTE_W / (N - 1), dy = NOTE_H / (N - 1);
+  const add = (i, j, kk) => { a.push(i); b.push(j); k.push(kk); const ci = i % N, ri = i / N | 0, cj = j % N, rj = j / N | 0; rest.push(Math.hypot((cj - ci) * dx, (rj - ri) * dy)); };
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const i = r * N + c;
+    if (c < N - 1) add(i, i + 1, 1);
+    if (r < N - 1) add(i, i + N, 1);
+  }
+  for (let r = 0; r < N - 1; r++) for (let c = 0; c < N - 1; c++) { const i = r * N + c; add(i, i + N + 1, .9); add(i + 1, i + N, .9); }
+  for (let r = 0; r < N; r++) for (let c = 0; c < N; c++) {
+    const i = r * N + c;
+    if (c < N - 2) add(i, i + 2, BEND_K);
+    if (r < N - 2) add(i, i + 2 * N, BEND_K);
+  }
+  return { a: Int32Array.from(a), b: Int32Array.from(b), k: Float32Array.from(k), r: Float32Array.from(rest), n: a.length };
+})();
+
+/* ================= 便利贴 ================= */
+const notes = [];
+let uid = 0, layerCounter = 0, fallenTotal = 0;
+const TEX = NARROW ? 384 : 512;
+const HAND = '"ZCOOL KuaiLe","Kaiti SC","STKaiti","KaiTi",cursive';
+
+function restPose(nt, out, lift = 0) {
+  const N = GRID, c = Math.cos(nt.rot), s = Math.sin(nt.rot);
+  for (let r = 0; r < N; r++) for (let k = 0; k < N; k++) {
+    const i = (r * N + k) * 3, lx = -NOTE_W / 2 + k * NOTE_W / (N - 1), ly = -r * NOTE_H / (N - 1);
+    out[i] = nt.anchor.x + lx * c - ly * s; out[i + 1] = nt.anchor.y + lx * s + ly * c; out[i + 2] = nt.zBase + lift;
+  }
+}
+function setPins(nt) {
+  const N = GRID; nt.pin.fill(0); nt.inv.fill(1);
+  for (let k = 0; k < N; k++) { nt.pin[k] = 1; nt.inv[k] = 0; }
+  nt.glue.fill(1); updatePinTargets(nt, 0);
+}
+function updatePinTargets(nt, lift) {
+  const N = GRID, c = Math.cos(nt.rot), s = Math.sin(nt.rot);
+  for (let k = 0; k < N; k++) {
+    const lx = -NOTE_W / 2 + k * NOTE_W / (N - 1);
+    nt.pinT[k * 3] = nt.anchor.x + lx * c; nt.pinT[k * 3 + 1] = nt.anchor.y + lx * s; nt.pinT[k * 3 + 2] = nt.zBase + lift;
+  }
+}
+
+function makeNote({ text, color, stick, x, y, rot }) {
+  const N = GRID, n = N * N;
+  const nt = {
+    id: ++uid, seed: (Math.random() * 1e9) | 0, text, color, stick, rot, anchor: clampAnchor(x, y), layer: ++layerCounter, zBase: .006,
+    p: new Float32Array(n * 3), q: new Float32Array(n * 3), inv: new Float32Array(n).fill(1), pin: new Uint8Array(n), pinT: new Float32Array(N * 3),
+    glue: new Float32Array(N).fill(1), state: "stuck", still: 0, airT: 0, flapT: 0, lastVz: 0, ret: null, grab: -1, grabT: new Float32Array(3), lift: 0, locked: false,
+  };
+  nt.home = { ...nt.anchor };
+  nt.cv = document.createElement("canvas"); nt.cv.width = nt.cv.height = TEX;
+  nt.tex = new THREE.CanvasTexture(nt.cv); nt.tex.colorSpace = THREE.SRGBColorSpace; nt.tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  nt.geo = new THREE.PlaneGeometry(NOTE_W, NOTE_H, N - 1, N - 1);
+  nt.geo.attributes.position.setUsage(THREE.DynamicDrawUsage);
+  nt.front = new THREE.Mesh(nt.geo, new THREE.MeshStandardMaterial({ map: nt.tex, roughness: .82, side: THREE.FrontSide, shadowSide: THREE.DoubleSide }));
+  nt.back = new THREE.Mesh(nt.geo, new THREE.MeshStandardMaterial({ color: PALETTE[color].back, roughness: .88, side: THREE.BackSide }));
+  nt.front.castShadow = true; nt.front.receiveShadow = nt.back.receiveShadow = true;
+  nt.front.frustumCulled = nt.back.frustumCulled = false;
+  nt.front.userData.note = nt.back.userData.note = nt;
+  scene.add(nt.front, nt.back);
+  restPose(nt, nt.p); nt.q.set(nt.p); setPins(nt);
+  paintNote(nt);
+  notes.push(nt); relayer(nt); writeGeo(nt);
+  return nt;
+}
+function removeNote(nt) {
+  const i = notes.indexOf(nt); if (i >= 0) notes.splice(i, 1);
+  scene.remove(nt.front, nt.back); nt.geo.dispose(); nt.front.material.dispose(); nt.back.material.dispose(); nt.tex.dispose();
+  relayer(); updateCount();
+}
+// 贴着的便利贴按层叠顺序错开一点点 z，避免重叠时闪烁
+function relayer(top) {
+  if (top) top.layer = ++layerCounter;
+  const stuck = notes.filter(n => n.state === "stuck" || n.state === "returning").sort((a, b) => a.layer - b.layer);
+  stuck.forEach((n, i) => {
+    const z = .006 + i * .0045;
+    if (n.zBase !== z) { const d = z - n.zBase; n.zBase = z; if (n.state === "stuck") { for (let k = 0; k < GRID; k++) n.pinT[k * 3 + 2] += d; } }
+  });
+}
+
+/* 纸面：底色、纤维、胶条、手写字和小涂鸦 */
+function wrapText(g, text, maxW) {
+  const lines = [];
+  for (const para of text.split("\n")) {
+    const words = para.split(/\s+/).filter(Boolean);
+    let line = "";
+    for (const w of words) {
+      const tryLine = line ? line + w : w;
+      if (g.measureText(tryLine).width <= maxW) { line = tryLine; continue; }
+      if (line) { lines.push(line); line = ""; }
+      let chunk = "";
+      for (const ch of w) { if (g.measureText(chunk + ch).width > maxW && chunk) { lines.push(chunk); chunk = ch; } else chunk += ch; }
+      line = chunk;
+    }
+    if (line) lines.push(line);
+  }
+  return lines;
+}
+function paintNote(nt) {
+  const S = TEX, g = nt.cv.getContext("2d"), pal = PALETTE[nt.color], r = rand(nt.seed);
+  g.globalCompositeOperation = "source-over"; g.globalAlpha = 1;
+  g.fillStyle = pal.paper; g.fillRect(0, 0, S, S);
+  const shade = g.createLinearGradient(0, 0, 0, S); shade.addColorStop(0, "rgba(255,255,255,.18)"); shade.addColorStop(.25, "rgba(255,255,255,0)"); shade.addColorStop(1, "rgba(120,80,20,.07)");
+  g.fillStyle = shade; g.fillRect(0, 0, S, S);
+  g.globalCompositeOperation = "soft-light"; g.globalAlpha = .55; g.drawImage(paperGrain, 0, 0, S, S); g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  g.fillStyle = "rgba(90,60,10,.05)"; g.fillRect(0, 0, S, S * .17);       // 背胶那一条
+  g.fillStyle = "rgba(255,255,255,.22)"; g.fillRect(0, S * .17, S, S * .006);
+  g.strokeStyle = "rgba(80,50,10,.12)"; g.lineWidth = S * .008; g.strokeRect(0, 0, S, S);
+
+  const text = (nt.text || "").trim();
+  if (text) {
+    const maxW = S * .78, top = S * .22, bottom = S * .88;
+    let fs = S * .2, lines;
+    for (; fs > S * .085; fs *= .92) {
+      g.font = `${fs}px ${HAND}`; lines = wrapText(g, text, maxW);
+      if (lines.length * fs * 1.2 <= bottom - top && lines.length <= 5) break;
+    }
+    g.font = `${fs}px ${HAND}`; g.fillStyle = pal.ink; g.textBaseline = "middle";
+    const lh = fs * 1.2, y0 = (top + bottom) / 2 - (lines.length - 1) * lh / 2;
+    lines.forEach((ln, li) => {
+      const chars = [...ln], widths = chars.map(ch => g.measureText(ch).width), total = widths.reduce((a, b) => a + b, 0);
+      let x = S / 2 - total / 2 + (r() - .5) * S * .03; const tilt = (r() - .5) * .06;
+      chars.forEach((ch, ci) => {
+        g.save(); g.translate(x + widths[ci] / 2, y0 + li * lh + (r() - .5) * fs * .08 + (ci - chars.length / 2) * tilt * fs * .3);
+        g.rotate(tilt + (r() - .5) * .1); g.globalAlpha = .86 + r() * .14; g.textAlign = "center"; g.fillText(ch, 0, 0); g.restore();
+        x += widths[ci];
+      });
+    });
+    g.globalAlpha = .78; g.strokeStyle = pal.ink; g.fillStyle = pal.ink; g.lineWidth = S * .011; g.lineCap = g.lineJoin = "round";
+    const kind = (r() * 4) | 0, dx = S * (r() > .5 ? .82 : .18), dy = S * .88;
+    g.beginPath();
+    if (kind === 0) { const s = S * .035; g.moveTo(dx, dy + s); g.bezierCurveTo(dx - s * 2, dy - s * .4, dx - s * .6, dy - s * 1.6, dx, dy - s * .5); g.bezierCurveTo(dx + s * .6, dy - s * 1.6, dx + s * 2, dy - s * .4, dx, dy + s); g.stroke(); }
+    else if (kind === 1) { const s = S * .04; for (let k = 0; k < 5; k++) { const a = -Math.PI / 2 + k * Math.PI * 4 / 5; const px = dx + Math.cos(a) * s, py = dy + Math.sin(a) * s; k ? g.lineTo(px, py) : g.moveTo(px, py); } g.closePath(); g.stroke(); }
+    else if (kind === 2) { const yy = y0 + (lines.length - 1) * lh + fs * .62; g.moveTo(S * .3, yy); for (let x = S * .3; x <= S * .7; x += S * .02) g.lineTo(x, yy + Math.sin(x * .09) * S * .008); g.stroke(); }
+  }
+  g.globalAlpha = 1;
+  nt.tex.needsUpdate = true;
+}
+async function ensureFont(text) {
+  try { await Promise.race([document.fonts.load(`40px "ZCOOL KuaiLe"`, text || "便利贴"), new Promise(r => setTimeout(r, 2500))]); } catch (e) {}
+}
+
+/* ================= 物理一步（Verlet + 距离约束） ================= */
+function simNote(nt, dt, t) {
+  const N = GRID, n = N * N, { p, q, inv } = nt, free = nt.state !== "stuck";
+  const g = free ? G_FREE : G_STUCK, damp = free ? DAMP_FREE : DAMP_STUCK, dt2 = dt * dt, nrm = nt.geo.attributes.normal.array;
+  for (let i = 0; i < n; i++) {
+    if (inv[i] === 0) continue;
+    const ix = i * 3, x = p[ix], y = p[ix + 1], z = p[ix + 2];
+    let vx = (x - q[ix]) * damp, vy = (y - q[ix + 1]) * damp, vz = (z - q[ix + 2]) * damp;
+    let ax = g[0], ay = g[1], az = g[2];
+    const row = (i / N) | 0, col = i % N, rt = row / (N - 1);
+    windAt(x, y, t);
+    if (!free) {
+      const edge = Math.abs(col / (N - 1) - .5) * 2;
+      az += CURL * rt * rt * (.65 + .7 * edge * edge);
+      if (W.m > .05) {
+        const tb = turb(x, y, t);
+        ax += W.x * .14; ay += W.y * .14;
+        az += W.m * LIFT * (.25 + rt) * (.55 + .45 * tb);
+      }
+    } else {
+      const ux = vx / dt, uy = vy / dt, uz = vz / dt;
+      const rx = W.x - ux, ry = W.y - uy, rz = -uz;
+      const dn = rx * nrm[ix] + ry * nrm[ix + 1] + rz * nrm[ix + 2];
+      const dnc = Math.max(-6, Math.min(6, dn));
+      ax += AERO * dnc * nrm[ix] + rx * CARRY * .2; ay += AERO * dnc * nrm[ix + 1] + ry * CARRY * .2; az += AERO * dnc * nrm[ix + 2];
+      const fl = Math.sin(t * 4.1 + nt.seed % 7) * (col / (N - 1) - .5) + Math.sin(t * 3.3 + nt.seed % 5) * (rt - .5);
+      az += (W.m * .25 + .6 * Math.max(0, 1 - nt.airT / 3)) * fl * 1.1 + W.m * .12 * turb(x, y, t);
+      if (nt.airT < .8) az += 1.5 * (1 - nt.airT / .8);
+    }
+    q[ix] = x; q[ix + 1] = y; q[ix + 2] = z;
+    p[ix] = x + vx + ax * dt2; p[ix + 1] = y + vy + ay * dt2; p[ix + 2] = z + vz + az * dt2;
+  }
+  // 被钉住 / 被手抓住的点
+  if (!free) for (let k = 0; k < N; k++) if (nt.pin[k]) { const ix = k * 3; q[ix] = p[ix]; q[ix + 1] = p[ix + 1]; q[ix + 2] = p[ix + 2]; p[ix] = nt.pinT[ix]; p[ix + 1] = nt.pinT[ix + 1]; p[ix + 2] = nt.pinT[ix + 2]; }
+  if (nt.grab >= 0) { const ix = nt.grab * 3; q[ix] = p[ix]; q[ix + 1] = p[ix + 1]; q[ix + 2] = p[ix + 2]; for (let d = 0; d < 3; d++) p[ix + d] += (nt.grabT[d] - p[ix + d]) * .45; }
+  // 约束
+  const A = CONS.a, B = CONS.b, R = CONS.r, K = CONS.k, cn = CONS.n;
+  for (let it = 0; it < ITERS; it++) {
+    for (let c = 0; c < cn; c++) {
+      const ia = A[c], ib = B[c], wa = inv[ia], wb = inv[ib], w = wa + wb;
+      if (w === 0) continue;
+      const a3 = ia * 3, b3 = ib * 3;
+      const dx = p[b3] - p[a3], dy = p[b3 + 1] - p[a3 + 1], dz = p[b3 + 2] - p[a3 + 2];
+      const d = Math.sqrt(dx * dx + dy * dy + dz * dz) || 1e-6;
+      const f = (d - R[c]) / (d * w) * K[c];
+      p[a3] += dx * f * wa; p[a3 + 1] += dy * f * wa; p[a3 + 2] += dz * f * wa;
+      p[b3] -= dx * f * wb; p[b3 + 1] -= dy * f * wb; p[b3 + 2] -= dz * f * wb;
+    }
+  }
+  // 碰撞：板面、底部木托、左右边框
+  const L = -BW / 2 + .01, Rr = BW / 2 - .01, top = BOARD_TOP() + 1.2;
+  for (let i = 0; i < n; i++) {
+    if (inv[i] === 0) continue;
+    const ix = i * 3;
+    let zMin;
+    if (!free) {
+      zMin = nt.zBase;
+      const col = i % N, row = (i / N) | 0;
+      if (row === 1 && nt.glue[col] > .2 && nt.pin[col]) p[ix + 2] += (nt.zBase - p[ix + 2]) * .5;
+    } else zMin = .008 + pileZ(p[ix], p[ix + 1]);
+    if (p[ix + 2] < zMin) { p[ix + 2] = zMin; const fr = free ? .05 : .08; q[ix] += (p[ix] - q[ix]) * fr; q[ix + 1] += (p[ix + 1] - q[ix + 1]) * fr; }
+    else if (p[ix + 2] > ZMAX) p[ix + 2] = ZMAX;
+    if (p[ix + 1] < FLOOR + .004) {
+      p[ix + 1] = FLOOR + .004; q[ix + 1] = p[ix + 1]; q[ix] += (p[ix] - q[ix]) * .35;
+      if (p[ix + 2] > LEDGE_D - .04) p[ix + 2] = LEDGE_D - .04;
+    } else if (p[ix + 1] > top) p[ix + 1] = top;
+    if (p[ix] < L) { p[ix] = L; q[ix] = p[ix]; } else if (p[ix] > Rr) { p[ix] = Rr; q[ix] = p[ix]; }
+  }
+}
+
+/* 背胶：风大过粘性阈值时，顶边一点点被掀开，掀开的点越多越容易整张被吹走 */
+function updateGlue(nt, dt, t) {
+  if (nt.locked || nt.grab >= 0 || dragging === nt) return;
+  const N = GRID, thr = GLUE_BASE + GLUE_PER_STICK * nt.stick;
+  let released = 0;
+  for (let k = 0; k < N; k++) {
+    if (!nt.pin[k]) { released++; continue; }
+    const ix = k * 3; windAt(nt.p[ix], nt.p[ix + 1], t);
+    let load = W.m * (.95 + .2 * turb(nt.p[ix], nt.p[ix + 1], t * .7));
+    if (k > 0 && !nt.pin[k - 1]) load += thr * .5;
+    if (k < N - 1 && !nt.pin[k + 1]) load += thr * .5;
+    if (k === 0 || k === N - 1) load *= 1.12;
+    if (load > thr) nt.glue[k] -= (load - thr) / thr * dt * 3.4;
+    else nt.glue[k] = Math.min(1, nt.glue[k] + dt * .22);
+    if (nt.glue[k] <= 0) { nt.pin[k] = 0; nt.inv[k] = 1; released++; sfx.peel(); }
+  }
+  if (released >= N - 2) detach(nt);
+}
+function detach(nt) {
+  const N = GRID, n = N * N, dt = 1 / 120;
+  nt.state = "falling"; nt.pin.fill(0); nt.inv.fill(1); nt.airT = 0; nt.still = 0;
+  windAt(nt.anchor.x, nt.anchor.y - .5, clock);
+  const kx = W.x * .22, ky = W.y * .22 + .9, kz = 1.4 + Math.random() * .9, spin = (Math.random() - .5) * 5, roll = (Math.random() - .5) * 3;
+  for (let i = 0; i < n; i++) {
+    const ix = i * 3, cx = (i % N) / (N - 1) - .5, ry = ((i / N) | 0) / (N - 1) - .5;
+    nt.q[ix] = nt.p[ix] - (kx + (Math.random() - .5) * .2) * dt; nt.q[ix + 1] = nt.p[ix + 1] - ky * dt; nt.q[ix + 2] = nt.p[ix + 2] - (kz + cx * spin + ry * roll) * dt;
+  }
+  fallenTotal++; relayer(); updateCount();
+  const label = (nt.text || "").replace(/\s+/g, "") || "一张空白便利贴";
+  toast(`「${label.length > 9 ? label.slice(0, 9) + "…" : label}」被吹跑了！`);
+  sfx.whoosh(.8);
+  if (!notes.some(m => m.state === "stuck")) setTimeout(() => toast("全吹下来了，点「全部贴回去」再来一次"), 1600);
+}
+
+/* 地上那一堆：用一张粗网格记录每处叠了多高，后落下的压在上面 */
+const PILE_CELL = .2; let pile = new Map();
+const pileKey = (x, y) => (Math.floor(x / PILE_CELL) + 500) * 10000 + Math.floor((y - FLOOR) / PILE_CELL);
+function pileZ(x, y) { if (y > FLOOR + 1.6) return 0; return pile.get(pileKey(x, y)) || 0; }
+function addToPile(nt) {
+  for (let i = 0; i < GRID * GRID; i++) {
+    const ix = i * 3, k = pileKey(nt.p[ix], nt.p[ix + 1]), v = nt.p[ix + 2] + .006;
+    if ((pile.get(k) || 0) < v) pile.set(k, v);
+  }
+}
+function rebuildPile() { pile = new Map(); notes.filter(n => n.state === "piled").sort((a, b) => a.pileOrder - b.pileOrder).forEach(addToPile); }
+let pileCounter = 0;
+
+/* 贴回去：从当前形状平滑地拍回板子上 */
+const easeOutBack = k => 1 + 2.2 * Math.pow(k - 1, 3) + 1.2 * Math.pow(k - 1, 2);
+function stickAt(nt, x, y, rot, delay = 0) {
+  if (nt.state === "piled") { nt.state = "returning"; rebuildPile(); }
+  nt.anchor = clampAnchor(x, y); nt.home = { ...nt.anchor }; nt.rot = rot; nt.grab = -1;
+  nt.state = "returning"; relayer(nt);
+  const to = new Float32Array(nt.p.length); restPose(nt, to);
+  nt.ret = { from: Float32Array.from(nt.p), to, t: -delay, dur: reduceMotion ? .01 : .5 };
+}
+function updateReturn(nt, dt) {
+  const R = nt.ret; R.t += dt; if (R.t < 0) return;
+  const k = Math.min(1, R.t / R.dur), e = easeOutBack(k), arc = Math.sin(Math.PI * Math.min(1, k * 1.1)) * .55;
+  for (let i = 0; i < R.to.length; i += 3) {
+    nt.p[i] = R.from[i] + (R.to[i] - R.from[i]) * e; nt.p[i + 1] = R.from[i + 1] + (R.to[i + 1] - R.from[i + 1]) * e;
+    nt.p[i + 2] = Math.max(nt.zBase, R.from[i + 2] + (R.to[i + 2] - R.from[i + 2]) * Math.min(1, k * 1.15) + arc);
+  }
+  nt.q.set(nt.p);
+  if (k >= 1) {
+    restPose(nt, nt.p); nt.q.set(nt.p); nt.ret = null; nt.state = "stuck"; setPins(nt); relayer(); updateCount(); sfx.pat();
+  }
+}
+
+function writeGeo(nt) {
+  const pos = nt.geo.attributes.position;
+  pos.array.set(nt.p); pos.needsUpdate = true;
+  nt.geo.computeVertexNormals(); nt.geo.computeBoundingSphere();
+}
+
+/* ================= 输入：贴新便利贴、写字 ================= */
+const input = $("#note-input"), tip = $("#typing-tip");
+let editing = null, editIsNew = false, editBackup = "";
+function beginEdit(nt, isNew) {
+  if (editing) commitEdit();
+  editing = nt; editIsNew = isNew; editBackup = nt.text; nt.locked = true;
+  nt.text = ""; paintNote(nt);
+  input.value = isNew ? "" : editBackup; input.style.display = "block"; tip.style.display = "block";
+  positionInput(); input.focus({ preventScroll: true }); if (!isNew) input.select();
+}
+async function commitEdit(cancel) {
+  const nt = editing; if (!nt) return;
+  editing = null; input.style.display = "none"; tip.style.display = "none"; input.blur(); nt.locked = false;
+  const val = cancel ? editBackup : input.value.trim();
+  if (!val && editIsNew) { removeNote(nt); toast("空白的那张撕掉啦"); return; }
+  nt.text = val || editBackup; paintNote(nt);
+  if (!cancel && val) sfx.scribble();
+  await ensureFont(nt.text); if (notes.includes(nt)) paintNote(nt);
+}
+input.addEventListener("keydown", e => {
+  if (e.isComposing || e.keyCode === 229) return;
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitEdit(); }
+  else if (e.key === "Escape") { e.preventDefault(); commitEdit(true); }
+});
+input.addEventListener("blur", () => { if (editing) setTimeout(() => { if (editing && document.activeElement !== input) commitEdit(); }, 0); });
+const v3 = new THREE.Vector3();
+function toScreen(x, y, z) { v3.set(x, y, z).project(camera); return { x: (v3.x + 1) / 2 * stageW, y: (1 - v3.y) / 2 * stageH }; }
+function positionInput() {
+  const nt = editing; if (!nt) return;
+  const c = Math.cos(nt.rot), s = Math.sin(nt.rot), a = nt.anchor, z = nt.zBase;
+  const P = (lx, ly) => toScreen(a.x + lx * c - ly * s, a.y + lx * s + ly * c, z);
+  const tl = P(-.5, 0), tr = P(.5, 0), bl = P(-.5, -1), mid = P(0, -.55);
+  const w = Math.hypot(tr.x - tl.x, tr.y - tl.y), h = Math.hypot(bl.x - tl.x, bl.y - tl.y), ang = Math.atan2(tr.y - tl.y, tr.x - tl.x);
+  const fs = Math.max(14, h * .15);
+  Object.assign(input.style, { width: `${w * .8}px`, height: `${h * .62}px`, fontSize: `${fs}px`, transform: `translate(${mid.x - w * .4}px,${mid.y - h * .31}px) rotate(${ang}rad)` });
+  tip.style.left = `${mid.x}px`; tip.style.top = `${Math.min(stageH - 30, mid.y + h * .5 + 8)}px`;
+}
+
+/* ================= 指针：拖动、掀角、捡起、划风、点空白新贴 ================= */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hitV = new THREE.Vector3();
+function boardPoint(e, z = 0) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ndc.set((e.clientX - r.left) / r.width * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+  ray.setFromCamera(ndc, camera); plane.constant = -z;
+  return ray.ray.intersectPlane(plane, hitV) ? { x: hitV.x, y: hitV.y } : null;
+}
+function pickNote(e) {
+  boardPoint(e);
+  const hits = ray.intersectObjects(notes.flatMap(n => [n.front, n.back]), false);
+  if (!hits.length) return null;
+  const h = hits[0], nt = h.object.userData.note, N = GRID;
+  const col = Math.round(h.uv.x * (N - 1)), row = Math.round((1 - h.uv.y) * (N - 1));
+  return { nt, i: row * N + col, row, col };
+}
+
+let mode = null, pid = null, dragging = null, start = null, lastPt = null, lastT = 0, vel = { x: 0, y: 0 }, pending = null;
+const canvasEl = renderer.domElement;
+canvasEl.addEventListener("pointerdown", e => {
+  if (!ready || pid !== null) return;
+  if (editing) { commitEdit(); }
+  sfx.unlock();
+  pid = e.pointerId; try { canvasEl.setPointerCapture(pid); } catch (er) {}
+  const pt = boardPoint(e); if (!pt) { pid = null; return; }
+  start = { x: e.clientX, y: e.clientY, pt, t: performance.now() }; lastPt = pt; lastT = performance.now(); vel = { x: 0, y: 0 };
+  const hit = pickNote(e) || nearFallen(pt);
+  if (hit && (hit.nt.state === "stuck")) {
+    const N = GRID, peelZone = hit.row >= (N - 1) * .55 && (hit.col <= 1 || hit.col >= N - 2 || hit.row >= N - 2);
+    mode = "pendingNote"; pending = { ...hit, peel: peelZone, anchor0: { ...hit.nt.anchor } };
+  } else if (hit && hit.nt.state !== "returning") {
+    grabFallen(hit, e);
+  } else if (!hit) {
+    mode = "pendingBoard";
+  } else { mode = "none"; }
+  stage.classList.toggle("grabbing", mode !== "pendingBoard");
+});
+// 掉在地上的纸常常皱成一条，射线不好点中：附近 0.3 以内有掉落的纸就直接抓最近的那一点
+function nearFallen(pt) {
+  let best = null, bd = .09;
+  for (const nt of notes) {
+    if (nt.state !== "piled" && nt.state !== "falling") continue;
+    for (let i = 0; i < GRID * GRID; i++) { const dx = nt.p[i * 3] - pt.x, dy = nt.p[i * 3 + 1] - pt.y, d = dx * dx + dy * dy; if (d < bd) { bd = d; best = { nt, i, row: (i / GRID) | 0, col: i % GRID }; } }
+  }
+  return best;
+}
+function grabFallen(hit, e) {
+  const nt = hit.nt;
+  if (nt.state === "piled") { nt.state = "falling"; rebuildPile(); }
+  nt.state = "held"; nt.grab = hit.i; nt.airT = 1; nt.inv[hit.i] = 0;
+  const pt = boardPoint(e, .45) || { x: 0, y: 0 }; nt.grabT.set([pt.x, pt.y, .45]);
+  dragging = nt; mode = "held"; sfx.whoosh(.25); hideHint();
+}
+canvasEl.addEventListener("pointermove", e => {
+  if (e.pointerId !== pid) {
+    if (pid === null && ready) { const h = pickNote(e); stage.classList.toggle("grab", !!h); }
+    return;
+  }
+  const now = performance.now(), pt = boardPoint(e); if (!pt) return;
+  const dtp = Math.max(.008, (now - lastT) / 1000);
+  vel.x += ((pt.x - lastPt.x) / dtp - vel.x) * .6; vel.y += ((pt.y - lastPt.y) / dtp - vel.y) * .6;
+  const moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+  if (mode === "pendingBoard" && moved > 8) { mode = "swipe"; hideHint(); }
+  if (mode === "pendingNote" && moved > 6) {
+    const { nt, i, peel } = pending; dragging = nt; relayer(nt);
+    if (peel) { mode = "peel"; nt.grab = i; nt.inv[i] = 0; sfx.peel(); }
+    else { mode = "move"; nt.lift = 0; }
+    hideHint();
+  }
+  if (mode === "swipe") {
+    const segs = Math.ceil(Math.hypot(pt.x - lastPt.x, pt.y - lastPt.y) / .35);
+    for (let k = 1; k <= Math.min(segs, 8); k++) addGust(lastPt.x + (pt.x - lastPt.x) * k / segs, lastPt.y + (pt.y - lastPt.y) * k / segs, vel.x, vel.y);
+  } else if (mode === "move") {
+    const nt = pending.nt, a = clampAnchor(pending.anchor0.x + pt.x - start.pt.x, pending.anchor0.y + pt.y - start.pt.y);
+    nt.anchor.x += (a.x - nt.anchor.x) * .6; nt.anchor.y += (a.y - nt.anchor.y) * .6;
+  } else if (mode === "peel") {
+    const nt = pending.nt, N = GRID, col = pending.i % N, row = (pending.i / N) | 0;
+    const ix = col * 3, ox = nt.pinT[ix], oy = nt.pinT[ix + 1];
+    const i0 = pending.i * 3; const rx = nt.q[i0], ry = nt.q[i0 + 1];
+    const restX = rx, restY = ry; // 参考点：按下时的位置
+    let tx = pt.x, ty = pt.y;
+    const pull = Math.hypot(tx - (pending.sx ?? (pending.sx = restX)), ty - (pending.sy ?? (pending.sy = restY)));
+    const maxL = row / (N - 1) * NOTE_H * 1.02, dx = tx - ox, dy = ty - oy, d = Math.hypot(dx, dy);
+    let tz = nt.zBase + Math.min(.95, pull * .85);
+    const reach = Math.hypot(d, tz);
+    if (reach > maxL) { const s = maxL / reach; tx = ox + dx * s; ty = oy + dy * s; tz = nt.zBase + (tz - nt.zBase) * s; }
+    nt.grabT.set([tx, ty, tz]);
+  } else if (mode === "held") {
+    const p2 = boardPoint(e, .45); if (p2) dragging.grabT.set([p2.x, p2.y, .45]);
+  }
+  lastPt = pt; lastT = now;
+});
+function endPointer(e) {
+  if (e.pointerId !== pid) return;
+  try { canvasEl.releasePointerCapture(pid); } catch (er) {}
+  pid = null; stage.classList.remove("grabbing");
+  const pt = boardPoint(e) || lastPt, quick = performance.now() - start.t < 600;
+  if (mode === "pendingBoard" && e.type === "pointerup" && quick) createAt(pt);
+  else if (mode === "pendingNote" && e.type === "pointerup") beginEdit(pending.nt, false);
+  else if (mode === "peel") { const nt = pending.nt; nt.inv[nt.grab] = 1; nt.grab = -1; sfx.flap(.6); }
+  else if (mode === "move") { const nt = pending.nt; nt.lift = 0; nt.home = { ...nt.anchor }; sfx.pat(); }
+  else if (mode === "held") {
+    const nt = dragging, i = nt.grab; nt.inv[i] = 1; nt.grab = -1;
+    if (pt && pt.y > FLOOR + NOTE_H * 1.25) { stickAt(nt, pt.x, pt.y + .12, (Math.random() - .5) * .12); toast("重新贴好了"); }
+    else { nt.state = "falling"; nt.airT = 1; nt.still = 0; }
+  }
+  mode = null; dragging = null; pending = null;
+}
+canvasEl.addEventListener("pointerup", endPointer);
+canvasEl.addEventListener("pointercancel", endPointer);
+
+function createAt(pt) {
+  if (notes.filter(n => n.state !== "piled" && n.state !== "falling").length >= MAX_NOTES) { toast("板上贴满啦，先吹掉几张吧"); return; }
+  const last = notes.length ? notes[notes.length - 1].color : -1;
+  let color = (Math.random() * PALETTE.length) | 0; if (color === last) color = (color + 1) % PALETTE.length;
+  const nt = makeNote({ text: "", color, stick: .3 + Math.random() * .55, x: pt.x, y: pt.y + NOTE_H * .5, rot: (Math.random() - .5) * .1 });
+  const lifted = Float32Array.from(nt.p); for (let i = 2; i < lifted.length; i += 3) lifted[i] += .8;
+  nt.p.set(lifted); nt.q.set(lifted); stickAt(nt, nt.anchor.x, nt.anchor.y, nt.rot);
+  nt.ret.dur = reduceMotion ? .01 : .32;
+  updateCount(); hideHint(); beginEdit(nt, true);
+}
+
+/* ================= 按钮 ================= */
+$("#gust").addEventListener("click", () => {
+  if (!ready || bigGust) return;
+  sfx.unlock();
+  const dir = Math.random() < .5 ? 1 : -1;
+  bigGust = { age: 0, dx: dir, dy: .16, peak: BIG_GUST_PEAK, level: 0, front: -BW / 2 - 3 };
+  $("#gust").disabled = true; $("#gust-label").textContent = "呼——"; hideHint();
+  if (editing) commitEdit();
+});
+$("#restick").addEventListener("click", () => {
+  if (!ready) return;
+  sfx.unlock();
+  let d = 0;
+  for (const nt of notes) {
+    if (nt === editing) continue;
+    if (nt.state === "stuck") { if (nt.pin.some(v => !v)) { stickAt(nt, nt.home.x, nt.home.y, nt.rot, d); d += .06; } continue; }
+    if (nt.state === "returning") continue;
+    if (nt === dragging) { mode = null; dragging = null; }
+    stickAt(nt, nt.home.x, nt.home.y, (Math.random() - .5) * .14, d); d += .09;
+  }
+  rebuildPile();
+  if (!d) toast("都还好好地贴着呢");
+});
+const soundBtn = $("#sound");
+soundBtn.addEventListener("click", () => {
+  const on = soundBtn.getAttribute("aria-pressed") !== "true";
+  const ok = on ? sfx.enable() : (sfx.disable(), true);
+  soundBtn.setAttribute("aria-pressed", String(on && ok)); soundBtn.textContent = on && ok ? "音效：开" : "音效：关";
+  if (on && !ok) toast("这个浏览器放不了声音");
+});
+
+/* ================= 提示、计数、风力表 ================= */
+const hint = $("#hint"), toastEl = $("#toast");
+let hintHidden = false, toastTimer = 0;
+function hideHint() { if (!hintHidden) { hintHidden = true; hint.classList.add("off"); } }
+function toast(msg) { toastEl.textContent = msg; toastEl.classList.add("on"); clearTimeout(toastTimer); toastTimer = setTimeout(() => toastEl.classList.remove("on"), 2200); }
+function updateCount() {
+  const on = notes.filter(n => n.state === "stuck" || n.state === "returning").length, off = notes.length - on;
+  $("#count").innerHTML = `板上 <b>${on}</b> 张 · 地上 <b>${off}</b> 张 · 累计吹落 <b>${fallenTotal}</b>`;
+  $("#restick").disabled = !notes.some(n => n.state !== "stuck" || n.pin.some(v => !v));
+}
+const meterFill = $("#meter"), meterNum = $("#meter-num");
+let shownLevel = -1;
+function updateMeter() {
+  const lv = Math.min(12, Math.round(windLevel / 1.15));
+  meterFill.style.width = `${Math.min(100, windLevel / 14 * 100)}%`;
+  if (lv !== shownLevel) { shownLevel = lv; meterNum.textContent = `${lv} 级`; }
+}
+
+/* ================= 风的痕迹（2D 叠层） ================= */
+const streaks = [];
+function spawnStreak(x, y) { if (streaks.length < 160) streaks.push({ x, y, z: .25 + Math.random() * .6, life: 0, max: .6 + Math.random() * .6, trail: [] }); }
+function updateFx(dt, t) {
+  fx.clearRect(0, 0, stageW, stageH);
+  if (reduceMotion) return;
+  for (const g of gusts) if (g.env > .3 && Math.random() < .55) spawnStreak(g.x + (Math.random() - .5) * g.r * 1.4, g.y + (Math.random() - .5) * g.r * 1.4);
+  if (bigGust && bigGust.level > 1) for (let k = 0; k < 3; k++) {
+    const x = bigGust.dx > 0 ? -BW / 2 + Math.random() * Math.min(BW, bigGust.front + BW / 2) : BW / 2 - Math.random() * Math.min(BW, -bigGust.front + BW / 2 + 6);
+    spawnStreak(x, FLOOR + Math.random() * BH);
+  }
+  fx.lineCap = "round";
+  for (let k = streaks.length - 1; k >= 0; k--) {
+    const s = streaks[k]; s.life += dt;
+    if (s.life > s.max) { streaks.splice(k, 1); continue; }
+    windAt(s.x, s.y, t); s.x += W.x * .32 * dt; s.y += W.y * .32 * dt + Math.sin(s.life * 9 + s.z * 20) * dt * .3;
+    const sp = toScreen(s.x, s.y, s.z); s.trail.push(sp); if (s.trail.length > 9) s.trail.shift();
+    if (s.trail.length < 2) continue;
+    const a = Math.sin(Math.PI * s.life / s.max) * .55;
+    fx.strokeStyle = `rgba(255,252,244,${a})`; fx.lineWidth = 1.6;
+    fx.beginPath(); s.trail.forEach((p, i) => i ? fx.lineTo(p.x, p.y) : fx.moveTo(p.x, p.y)); fx.stroke();
+  }
+}
+
+/* ================= Web Audio：风声、纸张拍打、撕胶、拍上去 ================= */
+const sfx = (() => {
+  let ctx = null, on = false, master, windGain, windBP, noise, lastFlap = 0;
+  function build() {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
+    ctx = new AC(); master = ctx.createGain(); master.gain.value = 0; master.connect(ctx.destination);
+    noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+    const d = noise.getChannelData(0); let b = 0; for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; b = (b + .02 * w) / 1.02; d[i] = w * .6 + b * 3; }
+    const src = ctx.createBufferSource(); src.buffer = noise; src.loop = true;
+    windBP = ctx.createBiquadFilter(); windBP.type = "bandpass"; windBP.Q.value = .7; windBP.frequency.value = 400;
+    windGain = ctx.createGain(); windGain.gain.value = 0;
+    src.connect(windBP).connect(windGain).connect(master); src.start();
+    return true;
+  }
+  function burst(dur, type, freq, q, vol, attack = .004) {
+    if (!on || !ctx) return;
+    const t = ctx.currentTime, s = ctx.createBufferSource(); s.buffer = noise;
+    const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+    const g = ctx.createGain(); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(.0008, t + dur);
+    s.connect(f).connect(g).connect(master); s.start(t, Math.random() * 1.5); s.stop(t + dur + .02);
+  }
+  return {
+    enable() { try { if (!ctx && !build()) return false; ctx.resume(); on = true; master.gain.setTargetAtTime(.9, ctx.currentTime, .05); return true; } catch (e) { return false; } },
+    disable() { on = false; if (ctx) master.gain.setTargetAtTime(0, ctx.currentTime, .05); },
+    unlock() { if (on && ctx && ctx.state !== "running") ctx.resume().catch(() => {}); },
+    wind(level) { if (!on || !ctx) return; const t = ctx.currentTime; windGain.gain.setTargetAtTime(Math.min(.55, level * .045), t, .12); windBP.frequency.setTargetAtTime(260 + level * 85, t, .2); },
+    flap(v) { if (!on) return; const now = performance.now(); if (now - lastFlap < 45) return; lastFlap = now; burst(.07 + v * .04, "bandpass", 1800 + Math.random() * 1600, 1.4, Math.min(.5, .12 + v * .3), .002); },
+    peel() { if (!on) return; for (let k = 0; k < 4; k++) setTimeout(() => burst(.025, "highpass", 3500, .8, .18), k * 22 + Math.random() * 15); },
+    pat() { burst(.09, "lowpass", 900, .9, .5, .002); },
+    whoosh(v) { burst(.5 + v * .3, "bandpass", 700, .8, .22 * v + .05, .08); },
+    scribble() { if (!on) return; for (let k = 0; k < 5; k++) setTimeout(() => burst(.05, "bandpass", 2600 + Math.random() * 1500, 3, .1), k * 70); },
+  };
+})();
+
+/* ================= 主循环 ================= */
+let clock = 0, last = performance.now(), ready = false;
+function tick(now) {
+  const dt = Math.min(1 / 30, Math.max(1 / 240, (now - last) / 1000)); last = now; clock += dt;
+  updateWind(dt);
+  if (dragging && mode === "move") { const nt = dragging; nt.lift += (.22 - nt.lift) * Math.min(1, dt * 12); updatePinTargets(nt, nt.lift); }
+  for (const nt of notes) {
+    if (nt.state === "stuck" && mode !== "move" && nt.lift > 0) { nt.lift = Math.max(0, nt.lift - dt * 1.5); updatePinTargets(nt, nt.lift); }
+    if (nt.state === "returning") { updateReturn(nt, dt); writeGeo(nt); continue; }
+    if (nt.state === "piled") {
+      windAt(nt.p[GRID * GRID * 3 / 2 | 0], FLOOR + .5, clock);
+      if (W.m > 7.5) { nt.state = "falling"; nt.airT = .9; nt.still = 0; rebuildPile(); } else continue;
+    }
+    const h = dt / SUBSTEPS;
+    for (let s = 0; s < SUBSTEPS; s++) simNote(nt, h, clock);
+    if (nt.state === "stuck") updateGlue(nt, dt, clock);
+    else if (nt.state === "falling") {
+      nt.airT += dt;
+      let maxV = 0, onFloor = false;
+      for (let i = 0; i < nt.p.length; i += 3) { const v = Math.abs(nt.p[i] - nt.q[i]) + Math.abs(nt.p[i + 1] - nt.q[i + 1]) + Math.abs(nt.p[i + 2] - nt.q[i + 2]); if (v > maxV) maxV = v; if (nt.p[i + 1] < FLOOR + .02) onFloor = true; }
+      maxV /= h;
+      if (onFloor && maxV < .25) nt.still += dt; else nt.still = 0;
+      if (nt.still > .45 || (onFloor && nt.airT > 6)) { nt.state = "piled"; nt.pileOrder = ++pileCounter; addToPile(nt); sfx.pat(); updateCount(); }
+    }
+    // 纸张拍打声：右下角那一点在 z 方向来回翻
+    const ci = (GRID * GRID - 1) * 3, vz = (nt.p[ci + 2] - nt.q[ci + 2]) / h;
+    if (Math.sign(vz) !== Math.sign(nt.lastVz) && Math.abs(nt.lastVz) > 1.1) sfx.flap(Math.min(1, Math.abs(nt.lastVz) / 6));
+    nt.lastVz = vz;
+    writeGeo(nt);
+  }
+  updateFx(dt, clock);
+  if (editing) positionInput();
+  updateMeter(); sfx.wind(windLevel);
+  renderer.render(scene, camera);
+  requestAnimationFrame(tick);
+}
+
+/* ================= 启动 ================= */
+await ensureFont(SAMPLE_NOTES.map(n => n.text).join("") + "写点什么空白回车");
+layout();
+new ResizeObserver(() => layout()).observe(stage);
+
+function seedBoard() {
+  const count = Math.min(SAMPLE_NOTES.length, NARROW ? 4 : 7);
+  const cols = Math.max(1, Math.floor((BW - .2) / 1.4)), rows = Math.max(1, Math.floor((BH - 1.05) / 1.3));
+  const rowsUsed = Math.min(rows, Math.ceil(count / cols)), perRow = Math.ceil(count / rowsUsed);
+  const rr = rand(2026), availH = BH - 1.05;
+  SAMPLE_NOTES.slice(0, Math.min(count, rowsUsed * perRow)).forEach((s, i) => {
+    const r = Math.floor(i / perRow), inRow = Math.min(perRow, count - r * perRow), c = i % perRow;
+    const cellW = BW / inRow, stagger = r % 2 && inRow < cols ? cellW * .25 : 0;
+    const x = -BW / 2 + (c + .5) * cellW + stagger + (rr() - .5) * Math.max(0, cellW - 1.2) * .6;
+    const y = BOARD_TOP() - .18 - r * (availH / rowsUsed) - rr() * .14;
+    const nt = makeNote({ ...s, x, y, rot: (rr() - .5) * .14 });
+    if (!reduceMotion) {
+      const from = Float32Array.from(nt.p); for (let k = 0; k < from.length; k += 3) { from[k + 1] += 1.2; from[k + 2] += 1.6; }
+      nt.p.set(from); nt.q.set(from); stickAt(nt, nt.anchor.x, nt.anchor.y, nt.rot, .25 + i * .13);
+    }
+  });
+}
+seedBoard();
+$("#loading").remove();
+hint.textContent = NARROW ? "点空白处贴新的 · 手指快速划过起风 · 拖下角掀起来" : "点空白处贴一张新的 · 在板上快速划过就起风 · 拖住便利贴下角往外拉";
+hint.classList.remove("off");
+setTimeout(hideHint, 9000);
+ready = true; window.__stickyReady = true;
+// 给自动化测试用：读出每张便利贴的状态和屏幕位置
+window.__stickyDebug = () => notes.map(n => { const c = toScreen(n.p[(GRID * GRID / 2 | 0) * 3], n.p[(GRID * GRID / 2 | 0) * 3 + 1], n.p[(GRID * GRID / 2 | 0) * 3 + 2]), br = toScreen(n.p[(GRID * GRID - 2) * 3], n.p[(GRID * GRID - 2) * 3 + 1], n.p[(GRID * GRID - 2) * 3 + 2]); return { text: n.text, state: n.state, stick: n.stick, cx: c.x, cy: c.y, bx: br.x, by: br.y }; });
+$("#gust").disabled = false; updateCount();
+requestAnimationFrame(t => { last = t; tick(t); });
+</script>
+</body>
+</html>
