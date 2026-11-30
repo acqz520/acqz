@@ -19,6 +19,7 @@
   - 字带画布高度按 4096 * t / 2π 算，改 GLOBE_ROWS 的 t 就行，别自己定画布高度，否则字会被压扁
   - 大陆有几环跨 180° 经线：traceLand 先 unwrap 再左右各画一份；南极那一环要补到极点才封得住
   - 跑马灯由 JS 的 Marquee 驱动，大促加速靠 speed 倍数；改回 CSS 动画会在变速时跳一下
+  - 拖动手感：FOLLOW（球追手指的快慢）、VEL_WINDOW（松手速度取最近多少毫秒）、radiusPx（每像素转角）
   - 地球的画布就是 .orb 的范围，球的大小靠 CSS 变量 --over 和镜头视角配合；别再给 .orb 加负外边距，否则球和飞线会压到两侧栏
   - 城市排行的 5 行按钮是固定节点，只换内容；每次重建 innerHTML 会吞掉按下和松开之间的点击
   - localStorage 只存最佳战绩，读写都包在 try/catch 里（试玩 iframe 里会抛错）
@@ -1373,6 +1374,12 @@ function initGlobe(THREE, orb, hooks) {
   }
   const pointers = new Map();
   let drag = null, pinch = null, yawV = 0, pitchV = 0, idleUntil = 0, autoK = 1, hover = null, focus = null;
+  /* 拖动手感：指针只改「目标角度」yawT / pitchT，每帧再让球平滑追上去（FOLLOW），这样不管鼠标事件来得快慢，
+     画面每帧都匀速转。每像素转多少按球在屏幕上的半径算（radiusPx），拖的时候手底下那块大陆跟着光标走。
+     松手速度取最近 VEL_WINDOW 毫秒的轨迹算，不看最后一下，甩出去不会忽猛忽停。 */
+  const FOLLOW = 26, VEL_WINDOW = 90, PITCH_MIN = -.7, PITCH_MAX = 1.05;
+  let yawT = world.rotation.y, pitchT = tilt.rotation.x, trail = [];
+  const radiusPx = () => (canvas.clientWidth / 2) * R / (camera.position.z * Math.tan(camera.fov * Math.PI / 360));
   const skip = e => e.target.closest(".city-card, .orb-msg");
   orb.addEventListener("pointerdown", e => {
     if (skip(e) || (e.pointerType === "mouse" && e.button !== 0)) return;
@@ -1383,7 +1390,7 @@ function initGlobe(THREE, orb, hooks) {
       pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: zoomTo }; drag = null; return;
     }
     drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), moved: false };
-    yawV = pitchV = 0;
+    yawV = pitchV = 0; yawT = world.rotation.y; pitchT = tilt.rotation.x; trail = [];
   });
   orb.addEventListener("pointermove", e => {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
@@ -1399,16 +1406,23 @@ function initGlobe(THREE, orb, hooks) {
       tip.classList.toggle("show", !!c);
       return;
     }
-    const now = performance.now(), dx = e.clientX - drag.x, dy = e.clientY - drag.y, dtm = Math.max(8, now - drag.t) / 1000;
     if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 5) {
       drag.moved = true; orb.classList.add("grabbing"); tip.classList.remove("show"); focus = null; hooks.dragStart();
+      yawT = world.rotation.y; pitchT = tilt.rotation.x;
     }
-    if (drag.moved) {
-      world.rotation.y += dx * .006;
-      tilt.rotation.x = clamp(tilt.rotation.x + dy * .004, -.7, 1.05);
-      yawV = yawV * .4 + dx * .006 / dtm * .6; pitchV = pitchV * .4 + dy * .004 / dtm * .6;
+    const k = 1 / Math.max(60, radiusPx());
+    // 高回报率鼠标一帧会合并好几个事件，逐个取出来，轨迹更准
+    for (const ev of (e.getCoalescedEvents && e.getCoalescedEvents().length ? e.getCoalescedEvents() : [e])) {
+      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      if (drag.moved) {
+        yawT += dx * k; pitchT = clamp(pitchT + dy * k * .7, PITCH_MIN, PITCH_MAX);
+        trail.push({ t: ev.timeStamp || performance.now(), yaw: yawT, pitch: pitchT });
+      }
+      drag.x = ev.clientX; drag.y = ev.clientY;
     }
-    drag.x = e.clientX; drag.y = e.clientY; drag.t = now;
+    drag.t = performance.now();
+    const cut = (trail.length ? trail[trail.length - 1].t : 0) - VEL_WINDOW * 2;
+    while (trail.length > 2 && trail[0].t < cut) trail.shift();
   });
   const release = e => {
     if (!pointers.has(e.pointerId)) return;
@@ -1416,7 +1430,15 @@ function initGlobe(THREE, orb, hooks) {
     if (pinch) { if (pointers.size < 2) pinch = null; drag = null; return; }
     if (!drag) return;
     if (!drag.moved && e.type === "pointerup") hooks.pick(pick(e));
-    if (performance.now() - drag.t > 90) yawV = pitchV = 0;   // 停住再松手就别甩
+    // 松手速度：最近 VEL_WINDOW 毫秒内首尾两点的平均角速度；停住超过 VEL_WINDOW 再松手就不甩
+    yawV = pitchV = 0;
+    const last = trail[trail.length - 1], tUp = e.timeStamp || performance.now();
+    if (drag.moved && last && tUp - last.t < VEL_WINDOW) {
+      let first = last;
+      for (let i = trail.length - 1; i >= 0 && last.t - trail[i].t <= VEL_WINDOW; i--) first = trail[i];
+      const span = (last.t - first.t) / 1000;
+      if (span > .012) { yawV = (last.yaw - first.yaw) / span; pitchV = (last.pitch - first.pitch) / span; }
+    }
     yawV = clamp(yawV, -6, 6); pitchV = clamp(pitchV, -3, 3);
     drag = null; orb.classList.remove("grabbing");
     idleUntil = performance.now() + 2600;
@@ -1455,12 +1477,19 @@ function initGlobe(THREE, orb, hooks) {
       const k = 1 - Math.exp(-dt * 4.2);
       world.rotation.y += shortest(world.rotation.y, focus.yaw) * k;
       tilt.rotation.x += (focus.pitch - tilt.rotation.x) * k;
-    } else if (!drag) {
-      world.rotation.y += yawV * dt; tilt.rotation.x = clamp(tilt.rotation.x + pitchV * dt, -.7, 1.05);
-      const damp = Math.exp(-dt * 2.4); yawV *= damp; pitchV *= damp;
-      autoK += ((now > idleUntil && !still ? 1 : 0) - autoK) * (1 - Math.exp(-dt * 1.3));
-      world.rotation.y += dt * (.09 + .12 * peakK) * autoK;
-      if (now > idleUntil) tilt.rotation.x += (.22 - tilt.rotation.x) * (1 - Math.exp(-dt * .5)) * autoK;
+      yawT = world.rotation.y; pitchT = tilt.rotation.x;
+    } else {
+      if (!drag) {
+        // 惯性和自转都推目标角度，球再追目标：松手那一刻速度是接续的，不会顿一下
+        yawT += yawV * dt; pitchT = clamp(pitchT + pitchV * dt, PITCH_MIN, PITCH_MAX);
+        const damp = Math.exp(-dt * 2.4); yawV *= damp; pitchV *= damp;
+        autoK += ((now > idleUntil && !still ? 1 : 0) - autoK) * (1 - Math.exp(-dt * 1.3));
+        yawT += dt * (.09 + .12 * peakK) * autoK;
+        if (now > idleUntil) pitchT += (.22 - pitchT) * (1 - Math.exp(-dt * .5)) * autoK;
+      }
+      const f = 1 - Math.exp(-dt * FOLLOW);
+      world.rotation.y += (yawT - world.rotation.y) * f;
+      tilt.rotation.x += (pitchT - tilt.rotation.x) * f;
     }
     if (!still) {
       for (const r of scrolling) r.tex.offset.x += r.speed * (1 + 1.6 * peakK) * dt;
@@ -1499,6 +1528,7 @@ function initGlobe(THREE, orb, hooks) {
     renderer.render(scene, camera);
   }
   orb.classList.add("gl");
+  window.__orb = () => ({ yaw: world.rotation.y, pitch: tilt.rotation.x });   // 只读自测钩子
 
   return {
     ready: true, frame,
