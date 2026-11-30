@@ -9,18 +9,20 @@
   - 基准数据：BASE（每分钟订单、客单价、起始累计成交）；城市 CITIES（经纬度、权重 w）；品类 CATS；设备占比 DEVICES
   - 大促节奏：PEAK（倒数秒数、总时长、回落秒数、峰值倍数 heat）；里程碑间隔 MILESTONE_STEP
   - 流程：startPeak、phaseStep、endPeak、showReport、closeReport；里程碑 celebrate；城市卡 openCity、closeCity
-  - 地球：initGlobe 里的 metros（灯光聚集的都市圈）、arcColors（飞线颜色）、spawn（飞线）、ZOOM（缩放范围）
+  - 地球：initGlobe 里的 metros（灯光聚集的都市圈）、arcColors（飞线颜色）、spawn（飞线）、ZOOM（缩放范围）、tilt.rotation.set（开场俯仰）、ROLL0 / ROLL_MAX（开场倾斜、最多歪多少）
+  - 拖动手感：FOLLOW（球追手指的快慢）、VEL_WINDOW（松手速度取最近多少毫秒）、radiusPx（每像素转角）
+  - 球的大小：.board 的中栏比例（1.6fr）、.orb 的 width 上限和 --over
   - 音效：SND（Web Audio 现场合成，默认关）；纸屑 confetti
   - 留白：:root 里的 --pad（页边）、--gutter（栏间距）、--stack（小节间距）
   - 配色：:root 里的 token，暗色在 prefers-color-scheme 和 [data-theme="dark"] 两处各写一遍
 
   别改坏：
   - tilt 组的旋转顺序是 ZXY，focusAngles 按这个顺序反算「转到城市正对镜头」的角度，改了顺序城市就转不到正中
+  - 拖动前先按 tilt.rotation.z 把指针位移转回没歪时的方向（cr / sr 那两行），删了的话球一歪，左右拖地表就斜着走
   - 字带画布高度按 4096 * t / 2π 算，改 GLOBE_ROWS 的 t 就行，别自己定画布高度，否则字会被压扁
   - 大陆有几环跨 180° 经线：traceLand 先 unwrap 再左右各画一份；南极那一环要补到极点才封得住
   - 跑马灯由 JS 的 Marquee 驱动，大促加速靠 speed 倍数；改回 CSS 动画会在变速时跳一下
-  - 拖动手感：FOLLOW（球追手指的快慢）、VEL_WINDOW（松手速度取最近多少毫秒）、radiusPx（每像素转角）
-  - 地球的画布就是 .orb 的范围，球的大小靠 CSS 变量 --over 和镜头视角配合；别再给 .orb 加负外边距，否则球和飞线会压到两侧栏
+  - 画布只比 .orb 四边各大 8%，靠圆形遮罩把飞线淡出；别再加大外扩或给 .orb 加负外边距，否则球和飞线会压到两侧栏
   - 城市排行的 5 行按钮是固定节点，只换内容；每次重建 innerHTML 会吞掉按下和松开之间的点击
   - localStorage 只存最佳战绩，读写都包在 try/catch 里（试玩 iframe 里会抛错）
 -->
@@ -114,7 +116,7 @@ body.peak .live i{background:#fff;animation-duration:.6s}
 .theme:hover{transform:rotate(180deg)}
 
 /* ============ layout ============ */
-.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.35fr) minmax(0,1fr);gap:var(--stack) var(--gutter);padding:40px var(--pad) 64px;max-width:1640px;margin:auto;min-height:calc(100vh - 60px)}
+.board{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.6fr) minmax(0,1fr);gap:var(--stack) var(--gutter);padding:40px var(--pad) 64px;max-width:1640px;margin:auto;min-height:calc(100vh - 60px)}
 /* 每栏是一个尺寸容器：大数字按栏宽（cqi）缩放，窄栏里也不会顶出去 */
 .col{display:flex;flex-direction:column;gap:var(--stack);min-width:0;position:relative;z-index:1;container-type:inline-size}
 .col.center{z-index:0}
@@ -197,16 +199,21 @@ body.peak .bars i:last-child{background:var(--bar-now)}
 
 /* ============ centerpiece ============ */
 .center{display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:12px}
-/* .orb 就是画布的范围，完全落在中栏里。--over = 画布边长 / 球的外框边长：球只占画布中间一块，四周留给飞线，
-   飞线到画布边缘前用圆形遮罩淡出，所以不会盖到两侧栏。JS 的 initGlobe 读这个变量算镜头视角 */
-.orb{--over:1.14;position:relative;width:min(100%,620px);aspect-ratio:1;user-select:none;-webkit-user-select:none}
-.orb>svg{position:absolute;inset:6.1%;width:87.8%;height:87.8%;overflow:visible;transition:opacity .4s}
-.orb canvas{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .9s;pointer-events:none;
-  -webkit-mask:radial-gradient(closest-side,#000 86%,transparent 100%);mask:radial-gradient(closest-side,#000 86%,transparent 100%)}
+/* 球基本占满 .orb（中栏宽度）；画布比 .orb 四边各大 8%，只伸进栏间距（--gutter 至少 40px），留给飞线，
+   飞线到画布边缘前用圆形遮罩淡出，所以不会盖到两侧栏。--over = 画布边长 / 球的外框边长，JS 的 initGlobe 读它算镜头视角 */
+.orb{--over:1.11;position:relative;width:min(100%,720px);aspect-ratio:1;user-select:none;-webkit-user-select:none}
+.orb>svg{position:absolute;inset:3.5%;width:93%;height:93%;overflow:visible;transition:opacity .4s}
+.orb canvas{position:absolute;left:-8%;top:-8%;width:116%;height:116%;opacity:0;transition:opacity .9s;pointer-events:none;
+  -webkit-mask:radial-gradient(closest-side,#000 80%,transparent 100%);mask:radial-gradient(closest-side,#000 80%,transparent 100%)}
 .orb.gl{cursor:grab;touch-action:pan-y}
 .orb.grabbing{cursor:grabbing}
 .orb.point{cursor:pointer}
 .orb .city-card,.orb .orb-msg{cursor:default}
+.level{position:absolute;right:0;top:0;z-index:3;height:34px;border-radius:999px;border:2px solid var(--ink);background:var(--paper);color:var(--ink);
+  padding:0 12px 0 9px;display:flex;align-items:center;gap:6px;cursor:pointer;font:800 13px/1 var(--font-ui);transition:background .2s,color .2s}
+.level svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;transition:transform .5s}
+.level:hover{background:var(--ink);color:var(--paper)}
+.level[hidden]{display:none}
 .orb.gl canvas{opacity:1}
 .orb.gl>svg{opacity:0;pointer-events:none}
 .spin{transform-origin:200px 200px;animation:spin 40s linear infinite}
@@ -318,14 +325,14 @@ body.peak .bars i:last-child{background:var(--bar-now)}
 @media (max-width:1100px){
   .board{grid-template-columns:minmax(0,1fr) minmax(0,1fr);padding-top:24px}
   .center{order:-1;grid-column:1/-1}
-  .orb{width:min(100%,560px)}
+  .orb{width:min(100%,640px)}
 }
 @media (max-width:640px){
   :root{--pad:16px;--stack:32px}
   .board{grid-template-columns:minmax(0,1fr);padding-top:12px;padding-bottom:36px;overflow-x:clip}
   .top{padding-top:14px}
   /* 手机上画布比 .orb 大一圈、靠 .board 裁掉，这样球能占满屏宽 */
-  .orb{--over:1.28;width:100%}
+  .orb{--over:1.2;width:100%}
   .orb>svg{inset:0;width:100%;height:100%}
   .orb canvas{left:-14%;top:-14%;width:128%;height:128%;-webkit-mask:none;mask:none}
   .word{font-size:21px}
@@ -432,6 +439,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
   <!-- ========== 中列：WebGL 地球（下方 initGlobe），加载不了时显示这个 SVG ========== -->
   <section class="col center">
     <div class="orb" id="orb" aria-label="实时订单地球，可拖动旋转，点亮点看城市">
+      <button class="level" id="level" type="button" hidden title="也可以 Shift+拖动 或双指拧，自己调倾斜角度"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17"/></svg><span id="levelText">摆正</span></button>
       <svg viewBox="0 0 400 400" role="img" aria-label="订单地球（简化版）">
         <defs>
           <radialGradient id="sphere" cx="36%" cy="30%" r="75%">
@@ -481,7 +489,7 @@ body.peak .bars i:last-child{background:var(--bar-now)}
         <span class="meter"><u id="peakFill"></u></span>
         <b id="peakLeft">30s</b>
       </div>
-      <p class="hint" id="hint">拖动转地球 · 点亮点或城市看详情</p>
+      <p class="hint" id="hint"></p>
     </div>
   </section>
 
@@ -899,6 +907,8 @@ const confetti = (() => {
 let phase = "idle", runs = 0, lastSales = 0, best = +(store.get("order-globe-best") || 0);
 const body = document.body, cta = $("#cta"), peakbar = $("#peakbar"), countEl = $("#count");
 let globe = { frame() {}, focus() {}, unfocus() {}, setPeak() {}, halo() {}, ready: false };
+const HINT = matchMedia("(pointer:coarse)").matches ? "拖动转地球 · 双指拧调倾斜 · 点亮点看详情" : "拖动转地球 · Shift+拖动调倾斜 · 点城市看详情";
+$("#hint").textContent = HINT;
 
 function showCount(txt, go) {
   countEl.textContent = txt;
@@ -943,7 +953,7 @@ function endPeak() {
   phase = "report"; body.classList.remove("peak");
   sim.surgeCity = null; sim.surgeCat = null;
   peakbar.hidden = true; cta.hidden = false; cta.disabled = false;
-  $("#ctaText").textContent = "再来一场"; $("#liveText").textContent = "LIVE"; roundEl.hidden = true; $("#hint").textContent = "拖动转地球 · 点亮点或城市看详情";
+  $("#ctaText").textContent = "再来一场"; $("#liveText").textContent = "LIVE"; roundEl.hidden = true; $("#hint").textContent = HINT;
   drawWaffle(); drawRank(); drawCities();
   runs++; showReport(ev);
 }
@@ -1174,8 +1184,10 @@ function initGlobe(THREE, orb, hooks) {
   let zoomTo = ZOOM.base; camera.position.set(0, 0, zoomTo);
   const R = 1, TAU = Math.PI * 2, INK = "#121212", PAPER = "#f3f2ef";
 
-  /* tilt 用 ZXY：先绕 X 俯仰，再绕 Z 歪头；world 只绕 Y 自转 */
-  const tilt = new THREE.Group(); tilt.rotation.order = "ZXY"; tilt.rotation.set(.22, 0, -.24); scene.add(tilt);
+  /* tilt 用 ZXY：先绕 X 俯仰（开场 .22，北半球朝镜头一点），再绕 Z 在屏幕平面里歪头（开场 ROLL0）；world 只绕地轴（Y）自转。
+     歪头由用户定：右上角按钮在「摆正」和 ROLL0 之间切，Shift+拖动 / 双指拧可以自由调，范围 ±ROLL_MAX */
+  const ROLL0 = -.24, ROLL_MAX = .8;
+  const tilt = new THREE.Group(); tilt.rotation.order = "ZXY"; tilt.rotation.set(.22, 0, ROLL0); scene.add(tilt);
   const world = new THREE.Group(); world.rotation.y = -.55; tilt.add(world);   // 开场让美洲—大西洋—欧洲朝前
   scene.add(new THREE.AmbientLight(0xffffff, 1.2));
   const sun = new THREE.DirectionalLight(0xffffff, 2.1); sun.position.set(-2.5, 2.8, 4); scene.add(sun);
@@ -1378,25 +1390,39 @@ function initGlobe(THREE, orb, hooks) {
      画面每帧都匀速转。每像素转多少按球在屏幕上的半径算（radiusPx），拖的时候手底下那块大陆跟着光标走。
      松手速度取最近 VEL_WINDOW 毫秒的轨迹算，不看最后一下，甩出去不会忽猛忽停。 */
   const FOLLOW = 26, VEL_WINDOW = 90, PITCH_MIN = -.7, PITCH_MAX = 1.05;
-  let yawT = world.rotation.y, pitchT = tilt.rotation.x, trail = [];
+  let yawT = world.rotation.y, pitchT = tilt.rotation.x, rollT = tilt.rotation.z, trail = [];
+  const levelBtn = orb.querySelector("#level"), levelText = orb.querySelector("#levelText");
+  const setRoll = r => {
+    rollT = clamp(r, -ROLL_MAX, ROLL_MAX);
+    const upright = Math.abs(rollT) < .02;
+    levelText.textContent = upright ? "倾斜" : "摆正";
+    levelBtn.setAttribute("aria-label", upright ? "把地球歪回去" : "把地球摆正");
+    levelBtn.firstChild.style.transform = `rotate(${-rollT}rad)`;
+  };
+  levelBtn.hidden = false; setRoll(rollT);
+  levelBtn.addEventListener("click", () => setRoll(Math.abs(rollT) < .02 ? ROLL0 : 0));
+  const angleAt = (x, y) => { const r = canvas.getBoundingClientRect(); return Math.atan2(y - (r.top + r.height / 2), x - (r.left + r.width / 2)); };
   const radiusPx = () => (canvas.clientWidth / 2) * R / (camera.position.z * Math.tan(camera.fov * Math.PI / 360));
-  const skip = e => e.target.closest(".city-card, .orb-msg");
+  const skip = e => e.target.closest(".city-card, .orb-msg, .level");
   orb.addEventListener("pointerdown", e => {
     if (skip(e) || (e.pointerType === "mouse" && e.button !== 0)) return;
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     orb.setPointerCapture(e.pointerId);
     if (pointers.size === 2) {
       const [a, b] = [...pointers.values()];
-      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: zoomTo }; drag = null; return;
+      pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: zoomTo, a: Math.atan2(b.y - a.y, b.x - a.x), r: rollT }; drag = null; return;
     }
-    drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), moved: false };
+    drag = { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t: performance.now(), moved: false,
+      roll: e.shiftKey ? { a: angleAt(e.clientX, e.clientY), r: rollT } : null };
     yawV = pitchV = 0; yawT = world.rotation.y; pitchT = tilt.rotation.x; trail = [];
   });
   orb.addEventListener("pointermove", e => {
     if (pointers.has(e.pointerId)) pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (pinch && pointers.size === 2) {
       const [a, b] = [...pointers.values()];
-      zoomTo = clamp(pinch.z * pinch.d / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), ZOOM.min, ZOOM.max); return;
+      zoomTo = clamp(pinch.z * pinch.d / Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), ZOOM.min, ZOOM.max);
+      // 双指拧：屏幕角度顺时针为正，three 的 Z 逆时针为正，所以取反
+      setRoll(pinch.r - shortest(pinch.a, Math.atan2(b.y - a.y, b.x - a.x))); return;
     }
     if (!drag) {
       if (e.pointerType !== "mouse") return;
@@ -1410,12 +1436,16 @@ function initGlobe(THREE, orb, hooks) {
       drag.moved = true; orb.classList.add("grabbing"); tip.classList.remove("show"); focus = null; hooks.dragStart();
       yawT = world.rotation.y; pitchT = tilt.rotation.x;
     }
+    if (drag.roll) { if (drag.moved) setRoll(drag.roll.r - shortest(drag.roll.a, angleAt(e.clientX, e.clientY))); return; }
     const k = 1 / Math.max(60, radiusPx());
+    // 歪头是在屏幕平面里转的，先把指针位移转回没歪时的方向，歪着拖也是手往哪走、地表往哪走
+    const cr = Math.cos(tilt.rotation.z), sr = Math.sin(tilt.rotation.z);
     // 高回报率鼠标一帧会合并好几个事件，逐个取出来，轨迹更准
     for (const ev of (e.getCoalescedEvents && e.getCoalescedEvents().length ? e.getCoalescedEvents() : [e])) {
-      const dx = ev.clientX - drag.x, dy = ev.clientY - drag.y;
+      const sx = ev.clientX - drag.x, sy = ev.clientY - drag.y, dx = sx * cr - sy * sr, dy = sx * sr + sy * cr;
       if (drag.moved) {
-        yawT += dx * k; pitchT = clamp(pitchT + dy * k * .7, PITCH_MIN, PITCH_MAX);
+        // 俯仰后，绕地轴转同样的角度，屏幕正中那块地表只横移 cos(俯仰) 倍，所以左右按它补回来，手底下的大陆才跟得上光标
+        yawT += dx * k / Math.max(.5, Math.cos(pitchT)); pitchT = clamp(pitchT + dy * k, PITCH_MIN, PITCH_MAX);
         trail.push({ t: ev.timeStamp || performance.now(), yaw: yawT, pitch: pitchT });
       }
       drag.x = ev.clientX; drag.y = ev.clientY;
@@ -1430,6 +1460,7 @@ function initGlobe(THREE, orb, hooks) {
     if (pinch) { if (pointers.size < 2) pinch = null; drag = null; return; }
     if (!drag) return;
     if (!drag.moved && e.type === "pointerup") hooks.pick(pick(e));
+    if (drag.roll) { drag = null; orb.classList.remove("grabbing"); idleUntil = performance.now() + 2600; return; }
     // 松手速度：最近 VEL_WINDOW 毫秒内首尾两点的平均角速度；停住超过 VEL_WINDOW 再松手就不甩
     yawV = pitchV = 0;
     const last = trail[trail.length - 1], tUp = e.timeStamp || performance.now();
@@ -1484,13 +1515,13 @@ function initGlobe(THREE, orb, hooks) {
         yawT += yawV * dt; pitchT = clamp(pitchT + pitchV * dt, PITCH_MIN, PITCH_MAX);
         const damp = Math.exp(-dt * 2.4); yawV *= damp; pitchV *= damp;
         autoK += ((now > idleUntil && !still ? 1 : 0) - autoK) * (1 - Math.exp(-dt * 1.3));
-        yawT += dt * (.09 + .12 * peakK) * autoK;
-        if (now > idleUntil) pitchT += (.22 - pitchT) * (1 - Math.exp(-dt * .5)) * autoK;
+        yawT += dt * (.09 + .12 * peakK) * autoK;   // 只恢复自转；俯仰留在用户拖到的角度，不往回拉
       }
       const f = 1 - Math.exp(-dt * FOLLOW);
       world.rotation.y += (yawT - world.rotation.y) * f;
       tilt.rotation.x += (pitchT - tilt.rotation.x) * f;
     }
+    tilt.rotation.z += (rollT - tilt.rotation.z) * (1 - Math.exp(-dt * (drag || pinch ? FOLLOW : 6)));
     if (!still) {
       for (const r of scrolling) r.tex.offset.x += r.speed * (1 + 1.6 * peakK) * dt;
       haloMat.opacity = .28 + .24 * peakK + flash * .5 + Math.sin(now / (350 - 170 * peakK)) * .08;
@@ -1528,7 +1559,7 @@ function initGlobe(THREE, orb, hooks) {
     renderer.render(scene, camera);
   }
   orb.classList.add("gl");
-  window.__orb = () => ({ yaw: world.rotation.y, pitch: tilt.rotation.x });   // 只读自测钩子
+  window.__orb = () => ({ yaw: world.rotation.y, pitch: tilt.rotation.x, roll: tilt.rotation.z });   // 只读自测钩子
 
   return {
     ready: true, frame,
