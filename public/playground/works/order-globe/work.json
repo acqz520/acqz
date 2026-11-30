@@ -1,0 +1,27 @@
+{
+  "no": 12,
+  "slug": "order-globe",
+  "title": "全球订单大屏",
+  "titleEn": "ORDER GLOBE",
+  "summary": "海报感的实时订单大屏，中间是能拖动的 3D 文字地球。点「开启大促」倒数进高峰，飞线翻倍、数字狂跳，每过 100 万撒一次纸屑，30 秒后出本场战报；点城市看它的实时订单。",
+  "tags": [
+    "three.js",
+    "文字地球",
+    "数据大屏"
+  ],
+  "coverWait": 4500,
+  "prompts": [
+    {
+      "label": "换成自己的品牌和城市",
+      "text": "请改造我上传的 index.html：把 GLOBE_ROWS 里 word 为 \"ORDER GLOBE\" 的那一行改成 \"MY SHOP\"，它的 peakWord 改成 \"FLASH SALE\"；把 CITIES 换成上海、北京、深圳、杭州、成都、广州 6 个城市，填对经纬度和权重 w，en 写拼音大写。保留 initGlobe 里 tilt 的 ZXY 旋转顺序、focusAngles 和 traceLand 的大陆画法，不引入新依赖，importmap 保持原样。改完请告诉我怎么验证：点「Top cities」里的城市地球会转到正中并弹出城市卡，直接点地球上的城市亮点也能打开。"
+    },
+    {
+      "label": "大促更久、更猛",
+      "text": "请改造我上传的 index.html：把 PEAK.length 从 30 改成 45，PEAK.heat 改成 [7, 9]，MILESTONE_STEP 改成 500_000，让一场大促能撒更多次纸屑；再把 initGlobe 的 frame 里飞线上限 cap 从 32 + 44 * peakK 提到 32 + 60 * peakK。保留 startPeak、phaseStep、endPeak、showReport 的流程和 PEAK.cool 的回落阶段。不引入新依赖；改完请用真实鼠标点「开启大促」跑完一场，确认战报里「跨过的里程碑」和横幅弹出的次数一致，并在手机宽度下看帧率有没有明显变卡，卡的话把 cap 调回去。"
+    },
+    {
+      "label": "战报加一张「最大单」",
+      "text": "请改造我上传的 index.html：在战报卡 .r-tiles 里加第 5 张票券卡「本场最大单」。在 tick 里大促期间（phase 为 \"peak\"）按 sim.aov 的 3 到 8 倍随机生成一笔大单，记进 ev.bigOrder 取最大值，showReport 里用 fmt.usd 显示，底色 var(--butter)、字色 var(--blue)，第 5 张卡占满一整行。保留其余 4 张卡、「再来一场」和「收起战报」的行为，不引入新依赖；改完请跑完一场大促，截图确认战报卡在 1200×800 和 375×812 下都没有溢出、按钮没有被挤出卡片。"
+    }
+  ]
+}
