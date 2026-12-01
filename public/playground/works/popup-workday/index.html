@@ -1,29 +1,39 @@
 <!doctype html>
 <!--
-  改造说明：打工人的一天 · Nine to Nine（手绘立体书）
+  改造说明：打工人的一天 · Nine to Nine（手绘立体书，机械联动版）
   没有外部脚本依赖。字体用 Google Fonts 的 ZCOOL KuaiLe（站酷快乐体），加载不到时退回系统字体。
   场景画全是本文件里用 SVG 现画的；手抖线条是 #wob 滤镜（feTurbulence + feDisplacementMap），纸面颗粒是 CSS 的 --grain。
-  书是纯 CSS 3D：.book 用 rotateX 平躺在桌上，地板贴在右页，墙和家具是沿折痕（transform-origin）转起 90° 的纸片。
+
+  怎么动的：翻页纸的角度 a（0 = 平放在右边，180 = 平放在左边）是唯一的驱动量。
+  拖页、松手后的弹簧、箭头按钮、键盘、时间轴都只是在改 a；每一帧 renderBook 按 a 重新算所有东西的位置：
+  当前这一跨页的张开角 θ = 180 − a，下一跨页 θ = a。两面墙是跨书脊的 V 形折（renderRoom 里按几何算 matrix3d），
+  纸片家具的立起角 ψ = 90° × smoothstep(窗口, θ)，靠墙的先立、靠前的后立。房间部件上没有 CSS transition 或定时器。
 
   改哪里（在文件里搜这些名字）：
-  - 地铁吊环的位置：STRAP_X（对准乘客举起的手，别挡脸）
-  - 六页场景：SCENES（time 时间、min 当天第几分钟、place 地点、line 一句话、mood 左页手账的小字、
-    todo 本页能玩的物件、back / side / floor 三面的画、props 立起来的纸片家具）
-  - 每个物件点了以后干什么：ACT（键名就是 HOT 第一个参数，也是 todo 里的 key）
-  - 电量：ENERGY（full 满电、drain 进入每页扣多少、floor 最后一页压到多少、coffee 一杯咖啡回多少、coffeeMax 一天几杯……）
-  - 房间尺寸：GEO（pw / ph 一页多大，fx / fy 地板左上角，bw 后墙宽，L 侧墙长，splay 侧墙外撇角度，wh 墙高）
-  - 立起来的节奏：CSS 的 .part（折回去）和 .room.up .part（立起来，带回弹），JS 里对应 POP_MS、FOLD_MS、FLIP_MS
-  - 书在屏幕上多大、往哪偏：fit（宽屏看整本跨页，窄屏只看右页的房间）
-  - 声音：SFX（Web Audio 现场合成：翻页、纸片立起、闹钟、咖啡；静音存 localStorage 的 MUTE_KEY）
-  - 配色：:root 的 token，暗色在 prefers-color-scheme 和 [data-theme="dark"] 两处各写一遍；画里的颜色写在各场景函数里
+  - 六页场景：SCENES（time、min、place、line、mood、todo 清单、doodle 手账小画、back 左墙、side 右墙、floor 地板、props 纸片）
+    props 每件写 side（贴在左页 L 还是右页 R）、s（离书脊多远）、t（沿书脊的位置，正数往远处）、w、h、art
+  - 墙的几何：GEO.beta（墙底边和书脊的夹角，两面墙张开 2β）、GEO.y0（墙角 O 在书脊上的位置）、GEO.wl / GEO.wr（左右墙宽）、GEO.wh（墙高）
+  - 地板贴纸的形状：FV、FLOOR_D（由上面几何算出来，地板画在这个坐标里，书脊在 x = FV.sp）
+  - 拉杆：MECH（每页一根：label 文案、color、spring 弹簧、latch 松手停住、min 可以往回荡多少、pull(sp, p, st) 按拉出比例 p 摆东西）；
+    拉杆的位置和长度：TAB（x 在右页的位置、in 藏在页下多少、max 最多拉出多少）
+  - 翻翻页：FLAPS（side、x、y、w、h、top 盖着的画、under 底下藏的画、say、note）
+  - 弹簧手感：SPRING（page 翻页、tab 拉杆、flap 翻翻页，都是 [刚度, 阻尼]；bounce 是页撞到底的回弹）、纸弯曲程度 GEO.curl
+  - 点物件的次要交互：ACT（键名是 HOT 的第一个参数）
+  - 电量：ENERGY（full、drain 进入每页扣多少、floor 最后一页压到多少、coffee、coffeeMax、snooze、food、offwork……）
+  - 书在屏幕上多大：fit 和 VIEW（宽屏看整本跨页，窄屏以书脊为中心只看两页靠里的半边）
+  - 声音：SFX（Web Audio 现场合成：拖页沙沙声 rustle 跟速度走、墙立到位的 snap、闹钟、成功音；静音存 localStorage 的 MUTE_KEY）
+  - 配色：:root 的 token，暗色在 prefers-color-scheme 和 [data-theme="dark"] 两处各写一遍
 
   别改坏：
-  - .book、.page、.slot、.room、.hinge 必须保持 transform-style: preserve-3d；这条链上不要加 overflow:hidden、opacity、filter，
-    否则墙和家具会被压平成一张贴图。滤镜只能加在 .face、.prop 这种叶子节点上
-  - 墙的折痕：后墙 transform-origin 在底边、立起是 rotateX(-90deg)；侧墙先在 .hinge 里 rotateZ(-splay) 摆斜，再绕左边 rotateY(-90deg)。
-    侧墙的画在 .rot 里转了 90°，画的时候按「左边是靠后墙那头、上边是墙顶」来画
-  - 翻页时当前房间先折平，再整个搬进翻页纸 .leaf 的正面跟着翻过去（往回翻时反过来），所以 buildRoom 生成的房间必须能在两处之间搬
-  - SVG 里要做 CSS 动画的元素（.strap、.sn、.cur 等）身上不能再有 transform 属性，位置用外层 <g transform> 摆
+  - 坐标约定：世界坐标 x 向右、y 沿书脊指向远离读者、z 垂直书页向上，原点在书脊中点；CSS 坐标 = (600 + x, 235 − y, z)（见 M3）。
+    墙底边方向 g = sinβ·e − cosβ·ŷ（e 是那一页朝外的方向），折痕 u = normalize(g_L × g_R)，取朝两页夹角内侧的那个解；
+    墙是 g 和 u 张成的矩形。墙角 O 要满足 y0 + wh·sinβ ≤ 235，否则书合上时墙会从书顶伸出去
+  - 纸片要整张落在一页上，不能跨书脊；要在墙底线前面（t 小于那一处的墙底线）；往读者方向折平后不能伸出页面（t − h ≥ −228）
+  - 每页拆成 3 条纸带（GEO.strips），房间的墙、地板、纸片、拉杆、翻翻页都必须在最里面那条（s < 360）里，外面两条只放手账这类平面印刷
+  - .book、.strip、.p3、.wall、.prop、.flap 必须保持 transform-style: preserve-3d；这条链上不要加 overflow:hidden、opacity、filter，
+    否则会被压平成一张贴图。滤镜和 overflow 只能加在 .clip、.floor、.fr 这些叶子上
+  - 翻页时各跨页的半边（p3）在四张页（S.L、S.F 翻页纸正面、S.B 翻页纸背面、S.R）之间搬，所以 buildHalf 生成的东西只能用页内坐标
+  - SVG 里要做 CSS 动画或被拉杆驱动的元素（.strap、.pp、.cur、.torso、.slide 等）身上不能再有 transform 属性，位置用外层 <g transform> 摆
   - 页面会被放进 sandbox="allow-scripts" 的 iframe：localStorage 读写都包了 try/catch，别去掉；不要加指向 ../ 的链接
 -->
 <html lang="zh-CN">
@@ -100,52 +110,99 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 
 /* ============ 舞台 ============ */
 .mid{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center}
-.stage{position:relative;z-index:4;flex:none;height:320px;overflow-x:clip;overflow-y:visible;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.mini{display:none;width:calc(100% - 32px);margin:10px auto 0;font:400 14px/1.5 var(--hand);color:var(--muted);text-align:center}
+.mini b{font-weight:400;color:var(--ink);margin-right:6px}
+.mini span{margin:0 5px;white-space:nowrap}
+.mini span.ok{text-decoration:line-through;text-decoration-color:var(--accent);text-decoration-thickness:2px;opacity:.65}
+.stage{position:relative;z-index:4;flex:none;height:320px;overflow-x:clip;overflow-y:visible;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+.stage:active{cursor:grabbing}
 .fit{position:absolute;left:50%;top:50%;transform-origin:50% 50%}
-.view{position:relative;perspective:1700px;perspective-origin:50% 38%}
+.view{position:relative;perspective:1700px}
 .book{position:absolute;width:1200px;height:470px;transform-style:preserve-3d;transform:rotateX(52deg)}
+.book div{pointer-events:none}
+.book .tab,.book .flap{pointer-events:auto;cursor:ns-resize;outline:none}
+.book .tab:focus-visible,.book .flap:focus-visible{filter:drop-shadow(0 0 4px var(--accent))}
+#spine{position:absolute;left:600px;top:235px;width:2px;height:2px}
 .cover{position:absolute;left:-20px;right:-20px;top:-16px;bottom:-22px;border-radius:14px;transform:translateZ(-9px);
   background:linear-gradient(90deg,transparent 48.6%,rgba(0,0,0,.25) 50%,transparent 51.4%),linear-gradient(170deg,var(--cover),var(--cover-2));
   box-shadow:0 40px 60px -18px var(--shadow),0 0 0 2px rgba(58,42,32,.5) inset}
 .cover::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--grain);opacity:.7}
-.page{position:absolute;top:0;width:600px;height:470px;transform-style:preserve-3d}
-.page.left{left:0}.page.right{left:600px}
-.paper{position:absolute;inset:0;background:var(--paper)}
-.paper::after{content:"";position:absolute;inset:0;background:var(--grain);opacity:.55;border-radius:inherit}
-.left .paper,.leaf .back .paper{border-radius:10px 2px 2px 12px;background:linear-gradient(270deg,rgba(90,60,30,.22),rgba(90,60,30,0) 9%),var(--paper)}
-.right .paper,.leaf .front .paper{border-radius:2px 10px 12px 2px;background:linear-gradient(90deg,rgba(90,60,30,.22),rgba(90,60,30,0) 9%),var(--paper)}
-.slot{position:absolute;inset:0;transform-style:preserve-3d}
-.leaf{position:absolute;left:600px;top:0;width:600px;height:470px;transform-origin:0 50%;transform-style:preserve-3d;transform:translateZ(2px)}
-.leaf .lf{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
-.leaf .back{transform:rotateY(180deg)}
-.leaf .shade{position:absolute;inset:0;background:#3a2a20;opacity:0;pointer-events:none;border-radius:inherit}
+.stack{position:absolute;top:0;width:600px;height:470px;background:var(--paper-2);transform:translateZ(-1.5px)}
+#stackL{left:0;border-radius:10px 0 0 12px}#stackR{left:600px;border-radius:0 10px 12px 0}
 
-/* ---------- 房间 ---------- */
-.room{position:absolute;inset:0;transform-style:preserve-3d;--n:6}
-.net{position:absolute;inset:0;width:600px;height:470px;pointer-events:none;opacity:.9}
-.face,.prop{position:absolute}
-.room,.room div{pointer-events:none}
-.face::after{content:"";position:absolute;inset:0;background:var(--grain);opacity:.4;pointer-events:none}
-.floor{transform:translateZ(.5px)}
-.floor .ao{position:absolute;inset:0;opacity:0;transition:opacity .7s .25s;pointer-events:none;
-  background:linear-gradient(180deg,rgba(58,30,10,.26),rgba(58,30,10,0) 32%)}
-.room.up .floor .ao{opacity:1}
-.hinge{position:absolute;width:0;height:0;transform-style:preserve-3d}
-.wall.back{transform-origin:50% 100%;transform:translateZ(.3px) rotateX(0deg)}
-.wall.side{left:0;top:0;transform-origin:0 50%;transform:rotateY(0deg)}
-.wall.side .rot{position:absolute;left:0;top:0;transform-origin:0 0}
-.wall.side::before{content:"";position:absolute;inset:0;z-index:2;background:rgba(70,40,10,.12);pointer-events:none}
-.prop{transform-origin:50% 100%;transform:translateZ(var(--z)) rotateX(0deg)}
-.part{transition:transform .42s cubic-bezier(.55,0,.85,.4) calc((var(--n) - var(--d)) * 45ms)}
-.room.up .part{transition:transform .9s cubic-bezier(.3,1.5,.55,1) calc(var(--d) * 120ms + 60ms)}
-.room.up .wall.back{transform:translateZ(.3px) rotateX(-90deg)}
-.room.up .wall.side{transform:rotateY(-90deg)}
-.room.up .prop{transform:translateZ(var(--z)) rotateX(var(--a,-90deg))}
-.room.instant .part,.room.instant .ao{transition:none!important}
-.face,.prop{transition-property:transform,filter}
-.room.off .face,.room.off .prop{filter:brightness(.5) saturate(.75)}
+/* 书页纸带：每页 3 条，按角度各自摆 */
+.strip{position:absolute;left:0;top:0;height:470px;transform-origin:0 0;transform-style:preserve-3d}
+.clip{position:absolute;inset:0;overflow:hidden;background:var(--paper);backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.clip::after{content:"";position:absolute;inset:0;background:var(--grain);opacity:.5}
+.lay,.cast{position:absolute;top:0;width:600px;height:470px}
+.lay.L{background:linear-gradient(270deg,rgba(90,60,30,.2),rgba(90,60,30,0) 9%)}
+.lay.R{background:linear-gradient(90deg,rgba(90,60,30,.2),rgba(90,60,30,0) 9%)}
+.cast{opacity:0;z-index:1}
+.cast.L{background:linear-gradient(270deg,rgba(40,24,10,.75),rgba(40,24,10,0) 70%)}
+.cast.R{background:linear-gradient(90deg,rgba(40,24,10,.75),rgba(40,24,10,0) 70%)}
+.shade{position:absolute;inset:0;background:#2a1a0e;opacity:0;z-index:2}
+.p3{position:absolute;top:0;width:600px;height:470px;transform-style:preserve-3d}
 
-/* ---------- SVG 画 ---------- */
+/* 墙、纸片、翻翻页：正面画、背面是纸背 */
+.wall,.prop,.flap{position:absolute;transform-style:preserve-3d}
+.wall{left:0;top:0;transform-origin:0 0}
+.fr,.bk{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.bk{transform:rotateY(180deg)}
+.wall .fr::after{content:"";position:absolute;inset:0;background:var(--grain);opacity:.4}
+.wall .bk{background:linear-gradient(90deg,#efe4cd,#e6d8bc 60%,#ddcdae);box-shadow:inset 0 0 0 2px rgba(58,42,32,.45)}
+.wall .sh,.wall .dim{position:absolute;inset:0;opacity:0;z-index:2}
+.wall .sh{background:#2a1a0e}
+.wall .dim{background:#0b0d1e}
+.prop{transform-origin:50% 100%}
+.prop .bk svg{transform:scaleX(-1);filter:brightness(0) invert(.84) sepia(.5) drop-shadow(0 0 .8px rgba(58,42,32,.9))}
+.psh{position:absolute;transform-origin:50% 100%;opacity:0;border-radius:50% 50% 0 0/100% 100% 0 0;background:linear-gradient(0deg,rgba(40,22,6,.55),rgba(40,22,6,0))}
+.floor{position:absolute;overflow:hidden;transform:translateZ(.2px)}
+.floor svg{position:absolute;top:0}
+.floor .ao{position:absolute;inset:0;background:linear-gradient(180deg,rgba(50,26,8,.5),rgba(50,26,8,.12));opacity:0}
+.floor .fdim{position:absolute;inset:0;background:#0b0d1e;opacity:0}
+.under{position:absolute;transform:translateZ(.4px);background:#efe0c4;border-radius:4px;box-shadow:inset 0 2px 6px rgba(58,42,32,.35)}
+.flap{transform-origin:50% 0;transform:translateZ(.9px)}
+.flap .bk{background:#efe4cd;border-radius:6px;box-shadow:inset 0 0 0 2px rgba(58,42,32,.4)}
+.tab{position:absolute;transform-origin:50% 0;transform:translateZ(-1px)}
+.spk{position:absolute;right:-6px;top:-6px;width:16px;height:16px;background:#fff1a8;border:1.5px solid #3a2a20;
+  clip-path:polygon(50% 0,62% 38%,100% 50%,62% 62%,50% 100%,38% 62%,0 50%,38% 38%);animation:tw 1.9s ease-in-out infinite}
+.tab .spk{right:-10px;top:auto;bottom:18px}
+.got .spk{display:none}
+.tab:not(.got){animation:tabhint 2.6s ease-in-out infinite}
+@keyframes tabhint{0%,70%,100%{filter:none}80%{filter:drop-shadow(0 0 6px rgba(255,230,140,.95))}}
+
+/* ---------- 页面上印的字 ---------- */
+.diary{position:absolute;left:34px;top:28px;width:296px;height:414px;font-family:var(--hand);color:#3a2a20}
+.d-no{font-size:17px;color:#9a8470;letter-spacing:.06em}
+.d-time{font-size:72px;line-height:1;margin-top:8px}
+.d-time i{font-style:normal;color:#e2513f}
+.d-place{font-size:40px;line-height:1.1;margin-top:10px}
+.d-line{font-size:22px;line-height:1.3;color:#7d6858;margin-top:6px;white-space:nowrap}
+.d-doodle{position:absolute;right:0;top:22px;width:92px;height:82px}
+.d-mood{position:absolute;left:0;top:238px;width:290px;font-size:20px;line-height:1.35;color:#5d7e57}
+.d-mood br{display:none}
+.d-todo{position:absolute;left:0;right:0;bottom:0}
+.d-todo h4{font-weight:400;font-size:19px;color:#9a8470;margin-bottom:8px}
+.d-todo ul{list-style:none;display:grid;gap:9px}
+.d-todo li{font-size:23px;display:flex;align-items:center;gap:10px}
+.d-todo li i{width:22px;height:22px;border:3px solid #3a2a20;border-radius:6px 4px 7px 5px;position:relative;flex:none;background:#fffdf5}
+.d-todo li.ok{color:#a3907e;text-decoration:line-through;text-decoration-color:#e2513f;text-decoration-thickness:3px}
+.d-todo li.ok i::after{content:"";position:absolute;left:2px;top:-9px;width:10px;height:19px;border:solid #e2513f;border-width:0 4px 4px 0;transform:rotate(40deg)}
+.pg-hint{position:absolute;right:26px;top:388px;font:400 19px/1 var(--hand);color:#a8977b;text-align:right}
+.pg-hint b{font-weight:400;color:#e2513f}
+.dogear{position:absolute;right:0;bottom:0;width:46px;height:46px;background:linear-gradient(135deg,var(--paper) 50%,#e2d1b1 50%);box-shadow:-2px -2px 4px rgba(58,42,32,.15)}
+.tab-label{position:absolute;top:430px;font:400 19px/1 var(--hand);color:#8a7565;white-space:nowrap}
+.pg-no{position:absolute;right:70px;top:440px;font:400 16px/1 var(--hand);color:#b9a98f}
+.title-l,.title-r{position:absolute;font-family:var(--hand);color:#3a2a20;text-align:center}
+.title-l{left:150px;top:150px;width:300px;padding:26px;border:3px double #b9a98f;border-radius:10px}
+.title-l p{font-size:22px;color:#9a8470}.title-l b{display:block;font-weight:400;font-size:40px;margin:10px 0}.title-l span{font-size:17px;color:#a8977b}
+.title-r{left:60px;top:90px;width:480px}
+.title-r small{font:700 15px/1 var(--ui);letter-spacing:.3em;color:#e2513f}
+.title-r h3{font-weight:400;font-size:66px;margin:16px 0 10px}
+.title-r p{font-size:26px;color:#7d6858}
+.title-r em{display:block;margin-top:60px;font-style:normal;font-size:24px;color:#e2513f}
+
+/* ---------- SVG 画里的小动作 ---------- */
 .art{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
 .wob{filter:url(#wob)}
 .hand{font-family:var(--hand)}
@@ -158,11 +215,10 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .alarm.ring{animation:ring .12s linear infinite}
 .alarm .rings{opacity:0}.alarm.ring .rings{opacity:1}
 @keyframes ring{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}}
-.cur{transform-box:fill-box;transition:transform .7s cubic-bezier(.3,1.35,.5,1)}
+.hammer{transform-box:fill-box;transform-origin:50% 100%}
+.cur{transform-box:fill-box}
 .cur-l{transform-origin:0 50%}.cur-r{transform-origin:100% 50%}
-.open .cur{transform:scaleX(.3)}
-.beam{opacity:0;transition:opacity .9s}
-.room.sunny .beam{opacity:.6}
+.beam{opacity:0}
 .wig{transform-box:fill-box;transform-origin:50% 100%}
 .wig.go{animation:wig .6s ease-in-out}
 @keyframes wig{20%{transform:scale(1.04,.94)}40%{transform:scale(.97,1.05)}60%{transform:scale(1.02,.97)}}
@@ -187,7 +243,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .sn.back{animation:back .5s cubic-bezier(.3,1.5,.5,1)}
 @keyframes peel{20%{transform:rotate(-18deg)}100%{transform:translate(20px,120px) rotate(70deg);opacity:0}}
 @keyframes back{from{transform:scale(.2);opacity:0}}
-.lvl{transform-box:fill-box;transform-origin:50% 100%;transition:transform .9s cubic-bezier(.3,1.2,.5,1)}
+.lvl{transform-box:fill-box;transform-origin:50% 100%;transform:scaleY(.2)}
 .steam{opacity:0;transition:opacity .4s}
 .hotcup .steam{opacity:1}
 .steam path{animation:steam 2.2s ease-in-out infinite}
@@ -208,9 +264,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .doze{transform-box:fill-box;transform-origin:50% 100%;animation:doze 3.2s ease-in-out infinite}
 @keyframes doze{0%,40%,100%{transform:rotate(0)}60%,80%{transform:rotate(16deg) translateY(2px)}}
 .cw{transition:fill .5s}
-.cone{opacity:.55;transition:opacity .4s}
-.bulb{transition:opacity .3s}
-.room.off .cone,.room.off .bulb{opacity:0}
+.cone{opacity:.55}
 .nood{transition:opacity .4s}
 .ate .nood{opacity:0}
 .zz text{opacity:0}
@@ -225,23 +279,9 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .twk{animation:blink 2.4s steps(2) infinite}
 .twk:nth-child(2n){animation-delay:-1.2s}
 .set .atag{opacity:1}.atag{opacity:0;transition:opacity .4s}
-
-/* ---------- 左页手账 ---------- */
-.diary{position:absolute;inset:0;padding:34px 40px;font-family:var(--hand);color:#3a2a20}
-.d-no{font-size:20px;color:#9a8470;letter-spacing:.08em}
-.d-time{font-size:96px;line-height:1;margin-top:10px;letter-spacing:.02em}
-.d-time i{font-style:normal;color:#e2513f}
-.d-place{font-size:46px;line-height:1.1;margin-top:12px}
-.d-line{font-size:30px;color:#7d6858;margin-top:6px}
-.d-doodle{position:absolute;right:40px;top:40px;width:170px;height:150px}
-.d-todo{position:absolute;left:40px;bottom:40px;right:40px}
-.d-todo h4{font-weight:400;font-size:24px;color:#9a8470;margin-bottom:10px}
-.d-todo ul{list-style:none;display:flex;flex-wrap:wrap;gap:12px 26px}
-.d-todo li{font-size:28px;display:flex;align-items:center;gap:10px;transition:color .3s}
-.d-todo li i{width:26px;height:26px;border:3px solid #3a2a20;border-radius:6px 4px 7px 5px;position:relative;flex:none;background:#fffdf5}
-.d-todo li.ok{color:#a3907e;text-decoration:line-through;text-decoration-color:#e2513f;text-decoration-thickness:3px}
-.d-todo li.ok i::after{content:"";position:absolute;left:3px;top:-10px;width:12px;height:22px;border:solid #e2513f;border-width:0 5px 5px 0;transform:rotate(40deg)}
-.d-mood{position:absolute;right:40px;top:212px;width:230px;font-size:24px;line-height:1.35;color:#5d7e57;transform:rotate(-3deg);text-align:right}
+.torso{transform-origin:158px 46px;transform:rotate(62deg)}
+.slide{transform-box:fill-box}
+@media (max-width:719px){.mini{display:block}}
 
 /* ============ 气泡 ============ */
 .bubble{position:absolute;z-index:4;pointer-events:none;transform:translate(-50%,-100%);padding:8px 14px;border-radius:16px;background:#fffdf5;color:#3a2a20;
@@ -312,7 +352,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
   <div class="brand">
     <small>NINE TO NINE · 立体书</small>
     <h1>打工人的一天</h1>
-    <p>翻一页，过一个钟头。房间会从纸上立起来，点点里面闪着小星星的东西。</p>
+    <p>拖着右页往左翻，房间跟着纸一起立起来；拉一拉页边伸出来的纸条，掀一掀能掀的纸片。</p>
   </div>
   <button class="iconbtn" id="mute" aria-pressed="false" aria-label="静音">
     <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><g class="on"><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></g><g class="off"><path d="M17 9l5 6M22 9l-5 6"/></g></svg>
@@ -341,13 +381,14 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
   </div>
 </div>
 
+<p class="mini" id="mini"></p>
 <main class="stage" id="stage">
   <div class="fit" id="fit">
     <div class="view" id="view">
       <div class="book" id="book">
         <div class="cover"></div>
-        <div class="page left" id="pageL"><div class="paper"></div><div class="slot" id="slotL"></div></div>
-        <div class="page right" id="pageR"><div class="paper"></div><div class="slot" id="slotR"></div></div>
+        <div class="stack" id="stackL"></div><div class="stack" id="stackR"></div>
+        <div id="spine"></div>
       </div>
     </div>
   </div>
@@ -355,7 +396,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 
 <footer class="foot" id="foot">
   <h2 class="scene-title" id="sTitle"><em>07:00</em>卧室<span class="sub"><i> · </i>闹钟在响</span></h2>
-  <p class="toast" id="toast" aria-live="polite">点点房间里闪着小星星的东西。按 ← → 或左右滑动翻页。</p>
+  <p class="toast" id="toast" aria-live="polite">拖住右页往左翻，或者按 →。</p>
   <div class="nav-row">
     <nav class="nav" aria-label="翻页">
       <button class="arrow" id="prev" aria-label="上一页"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -370,11 +411,22 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 <script>
 "use strict";
 /* ================= 参数 ================= */
-const GEO = { pw:600, ph:470, fx:40, fy:222, bw:290, L:220, splay:25, wh:180 };
-GEO.fd = GEO.L * Math.cos(GEO.splay * Math.PI / 180);   // 地板进深
-GEO.dx = GEO.L * Math.sin(GEO.splay * Math.PI / 180);   // 侧墙往前外撇多少
-GEO.fwF = GEO.bw + GEO.dx;                               // 地板前沿宽
-
+const GEO = {
+  beta: 57,                 // 墙底边和书脊的夹角（度），两面墙张开 2β
+  y0: 76,                   // 墙角 O 在书脊上的位置（从书脊中点往远处量）
+  wl: 290, wr: 220, wh: 180, // 左墙宽、右墙宽、墙高
+  front: -205,              // 地板贴纸前沿
+  strips: [0, 360, 480, 600], // 每页拆成的纸带（离书脊的距离）
+  curl: 9                   // 翻页纸最外一条比最里一条多转几度
+};
+const SB = Math.sin(GEO.beta * Math.PI / 180), CB = Math.cos(GEO.beta * Math.PI / 180);
+// 地板贴纸坐标：x 从左页外侧到右页外侧，书脊在 FV.sp；y 从墙角往读者方向
+const FV = { sp: +(GEO.wl * SB).toFixed(1), w: +(GEO.wl * SB + GEO.wr * SB).toFixed(1), h: GEO.y0 - GEO.front,
+  dl: +(GEO.wl * CB).toFixed(1), dr: +(GEO.wr * CB).toFixed(1) };
+const FLOOR_D = `M${FV.sp},0 L0,${FV.dl} V${FV.h} H${FV.w} V${FV.dr} Z`;
+const TAB = { x: 222, w: 46, h: 130, in: 78, max: 70 };
+const SPRING = { page: [110, 17], tab: [160, 14], flap: [150, 11], bounce: .22 };
+const VIEW = { h: 470, top: -40, eye: 120 };
 const ENERGY = {
   full: 100,
   drain: [0, 14, 16, 18, 22, 30],   // 进入第 i 页扣多少（第 0 页不扣）
@@ -386,7 +438,6 @@ const ENERGY = {
   offwork: 5,                        // 关灯下班
   squeeze: -1, meeting: -1, phone: -1
 };
-const POP_MS = 900, FOLD_MS = 420, FLIP_MS = 950;
 const MUTE_KEY = "popup-workday:mute";
 const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -444,7 +495,6 @@ function clockFace(cx, cy, r, h, m, fill = "#fffdf5"){
     + Ln(`M${cx},${cy} L${cx + Math.sin(ha) * r * .5},${cy - Math.cos(ha) * r * .5}`, 2.6)
     + Ln(`M${cx},${cy} L${cx + Math.sin(ma) * r * .78},${cy - Math.cos(ma) * r * .78}`, 1.8, "#e2513f");
 }
-const floorPoly = fill => P(`M0,0 H${GEO.bw} L${GEO.fwF.toFixed(1)},200 H0Z`, fill, 2.4);
 
 /* ================= 共用家具 ================= */
 function bedFrame(inner){
@@ -458,7 +508,7 @@ function nightstand(clockInner){
 }
 function alarmClock(cls = "", extra = ""){
   return `<g class="alarm ${cls}">`
-    + Ln("M15,4 L49,4", 2.4) + C(19, 11, 6.5, "#ee6f57") + C(45, 11, 6.5, "#ee6f57")
+    + `<g class="hammer">${Ln("M15,4 L49,4", 2.4)}</g>` + C(19, 11, 6.5, "#ee6f57") + C(45, 11, 6.5, "#ee6f57")
     + C(32, 25, 15.5, "#e2513f") + C(32, 25, 11, "#fffdf5", 1.6) + Ln("M32,25 V17 M32,25 L37.5,28", 1.9)
     + Ln("M22,39 l-4,6 M42,39 l4,6", 2.4)
     + `<g class="rings">${Ln("M5,15 q-5,9 0,18 M59,15 q5,9 0,18", 2.2, "#e2513f")}${Ln("M0,12 q-6,12 0,24 M64,12 q6,12 0,24", 1.6, "#e2513f")}</g>`
@@ -476,13 +526,11 @@ function bagHook(){
 }
 
 /* ================= 六页场景 ================= */
-// 地铁吊环在吊环卡片里的横坐标：对准乘客举起的手，空档里再补几个，别挡住脸
-const STRAP_X = [22, 74, 104, 159, 214, 244, 292];
 const SCENES = [
 {
   key: "bedroom", time: "07:00", min: 420, place: "卧室", line: "闹钟在响",
   mood: "再五分钟。<br>就五分钟。",
-  todo: [["alarm", "按掉闹钟"], ["curtain", "拉开窗帘"], ["cat", "摸摸猫"]],
+  todo: [["tab", "拉开窗帘"], ["alarm", "按掉闹钟"], ["flap", "掀开地毯"]],
   doodle: () => C(85, 70, 34, "#ffd95a") + Ln("M85,20 v-12 M85,120 v12 M35,70 h-12 M135,70 h12 M50,35 l-9,-9 M120,35 l9,-9 M50,105 l-9,9 M120,105 l9,9", 3) + Ln("M72,64 q4,4 8,0 M90,64 q4,4 8,0", 2.4) + Ln("M76,82 q9,8 18,0", 2.4),
   back(){
     let s = R(0, 0, 290, 180, "#fbd6b8", 0);
@@ -493,7 +541,7 @@ const SCENES = [
       + Ln("M89,30 V114 M36,72 H142", 2.6);
     s += `<polygon class="beam" points="36,118 142,118 196,180 -6,180" fill="#fff1a0"/>`;
     s += R(22, 118, 134, 8, "#e9c9a0", 2);
-    s += HOT("curtain", "拉开窗帘", [24, 16, 130, 108], `<g class="curt">${Ln("M18,18 H160", 3.2)}`
+    s += (`<g class="curt">${Ln("M18,18 H160", 3.2)}`
       + `<g class="cur cur-l">${P("M24,18 H92 V122 Q80,127 70,120 Q58,127 46,120 Q34,127 24,122Z", "#f29bb0")}${Ln("M46,24 V118 M68,24 V118", 1.5, "#c96f86")}</g>`
       + `<g class="cur cur-r">${P("M88,18 H156 V122 Q146,127 134,120 Q122,127 110,120 Q98,127 88,122Z", "#f29bb0")}${Ln("M110,24 V118 M134,24 V118", 1.5, "#c96f86")}</g></g>`);
     s += R(190, 28, 74, 98, "#fffdf5", 2) + F("rect", { x: 214, y: 22, width: 26, height: 10 }, "#f4e3a1", 'opacity=".85"')
@@ -509,19 +557,19 @@ const SCENES = [
     return s + bagHook();
   },
   floor(){
-    let s = floorPoly("#e8b884");
-    for (let y = 26; y < 200; y += 26) s += Ln(`M3,${y} H${(GEO.bw + GEO.dx * y / 200 - 3).toFixed(1)}`, 1.3, "#c98f5c");
-    s += E(150, 150, 104, 36, "#a9cf94") + `<ellipse cx="150" cy="150" rx="78" ry="24" fill="none" stroke="#6f9e5e" stroke-width="2.2" stroke-dasharray="7 6"/>`;
-    s += E(270, 182, 11, 5.5, "#f29bb0", 1.8) + E(290, 188, 11, 5.5, "#f29bb0", 1.8);
-    return s;
+    let b = "";
+    for (let y = 22; y < FV.h; y += 26) b += Ln(`M0,${y} H${FV.w}`, 1.3, "#c98f5c");
+    b += E(FV.sp, 214, 132, 42, "#a9cf94") + `<ellipse cx="${FV.sp}" cy="214" rx="104" ry="28" fill="none" stroke="#6f9e5e" stroke-width="2.2" stroke-dasharray="7 6"/>`;
+    b += E(372, 252, 11, 5.5, "#f29bb0", 1.8) + E(392, 258, 11, 5.5, "#f29bb0", 1.8);
+    return floorV("#e8b884", b);
   },
   props: [
-    { x: 14, y: 112, w: 200, h: 88, art: () => bedFrame(
+    { side: "L", s: 125, t: -84, w: 200, h: 88, art: () => bedFrame(
         E(48, 46, 17, 8, "#fffdf5", 1.8) + head(50, 36, 11, "#4b3428", "sleep")
         + HOT("blanket", "钻回被窝", [42, 24, 142, 48], `<g class="wig">${P("M42,60 C54,30 92,26 122,34 C150,40 168,40 184,47 L184,74 L42,74Z", "#f4b844")}`
           + F("circle", { cx: 80, cy: 52, r: 3.5 }, "#ee6f57") + F("circle", { cx: 110, cy: 46, r: 3.5 }, "#ee6f57") + F("circle", { cx: 140, cy: 56, r: 3.5 }, "#ee6f57") + F("circle", { cx: 166, cy: 52, r: 3.5 }, "#ee6f57") + `</g>`, { spark: false })) },
-    { x: 226, y: 120, w: 64, h: 94, art: () => nightstand(HOT("alarm", "按掉闹钟", [6, 2, 52, 44], alarmClock("ring")))  },
-    { x: 118, y: 186, w: 62, h: 52, art: () => HOT("cat", "摸摸猫", [6, 2, 52, 50], `<g class="hop">`
+    { side: "R", s: 62, t: 0, w: 64, h: 94, art: () => nightstand(HOT("alarm", "按掉闹钟", [6, 2, 52, 44], alarmClock("ring")))  },
+    { side: "R", s: 135, t: -110, w: 62, h: 52, art: () => HOT("cat", "摸摸猫", [6, 2, 52, 50], `<g class="hop">`
         + Ln("M44,46 Q62,42 56,24", 6, INK) + Ln("M44,46 Q62,42 56,24", 3.4, "#f2a55a")
         + P("M14,50 Q10,25 30,23 Q50,25 46,50Z", "#f2a55a") + Ln("M22,34 q8,-3 16,0 M20,42 q10,-3 20,0", 1.6, "#c97a32")
         + P("M19,12 L21,0 L28,8Z", "#f2a55a", 1.8) + P("M41,12 L39,0 L32,8Z", "#f2a55a", 1.8) + C(30, 17, 12.5, "#f2a55a")
@@ -531,7 +579,7 @@ const SCENES = [
 {
   key: "subway", time: "08:15", min: 495, place: "地铁车厢", line: "挤成一排的吊环和人",
   mood: "人贴人，<br>心贴心。",
-  todo: [["strap", "抓个吊环"], ["person", "往里挤挤"], ["board", "看看到哪站"]],
+  todo: [["tab", "拉杆晃车厢"], ["board", "看看到哪站"], ["person", "往里挤挤"]],
   doodle: () => R(35, 20, 100, 100, "#a9e0cc", 18) + R(50, 34, 70, 36, "#3c4066", 6) + C(58, 92, 8, "#ffd95a") + C(112, 92, 8, "#ffd95a") + Ln("M50,120 l-12,14 M120,120 l12,14", 3) + Tx(85, 58, "通勤", 16, "#fff"),
   back(){
     const id = "sw" + (++uid);
@@ -560,35 +608,20 @@ const SCENES = [
     return s;
   },
   floor(){
-    let s = floorPoly("#d6d1c7"); const r = rng(42);
-    for (let i = 0; i < 70; i++){ const y = r() * 196 + 2, x = r() * (GEO.bw + GEO.dx * y / 200 - 6) + 3; s += F("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 1.3 }, "#b3ab9e"); }
-    s += Ln(`M6,178 H${GEO.bw + GEO.dx * .89 - 8}`, 4.5, "#f4c542", 'stroke-dasharray="16 9"');
-    return s;
+    let b = ""; const r = rng(42);
+    for (let i = 0; i < 90; i++) b += F("circle", { cx: (r() * FV.w).toFixed(1), cy: (r() * FV.h).toFixed(1), r: 1.3 }, "#b3ab9e");
+    b += Ln(`M0,262 H${FV.w}`, 4.5, "#f4c542", 'stroke-dasharray="16 9"');
+    return floorV("#d6d1c7", b);
   },
   props: [
-    { x: 18, y: 148, w: 292, h: 136, art(){
-      const P4 = [[44, "#ee6f57", "#4b3428", "tired", 1], [114, "#4fa79b", "#2f2a2a", "ok", -1], [184, "#f4b844", "#7a4a2e", "sleep", 1], [254, "#b39ddb", "#3a2a20", "wow", -1]];  // 第 5 个数是举手的方向，吊环的位置 STRAP_X 跟着它
-      return P4.map(([cx, coat, hair, mood, sd], i) => HOT("person", "挤一挤", [cx - 26, 0, 52, 136], `<g class="pp">`
-        + R(cx - 11, 102, 9, 30, "#4b4a5e", 2) + R(cx + 2, 102, 9, 30, "#4b4a5e", 2) + E(cx - 7, 133, 7, 3, INK, 1) + E(cx + 7, 133, 7, 3, INK, 1)
-        + limb(`M${cx + 13 * sd},66 L${cx + 20 * sd},14`, coat) + C(cx + 20 * sd, 11, 4.2, "#f6c9a3", 1.5)
-        + P(`M${cx - 17},62 Q${cx},55 ${cx + 17},62 L${cx + 22},104 L${cx - 22},104Z`, coat)
-        + limb(`M${cx - 14 * sd},68 L${cx - 19 * sd},98`, coat)
-        + (i % 2 ? R(cx - 19 * sd - 7, 94, 14, 16, "#8a6a4c", 3, 1.8) : R(cx - 19 * sd - 4, 88, 9, 14, "#3c3f52", 2, 1.6))
-        + head(cx, 46, 13, hair, mood) + `</g>`, { data: { i }, spark: i === 1 })).join("");
-    } },
-    { x: 8, y: 180, w: 334, h: 182, art(){
-      let s = R(4, 6, 8, 176, "#f4c542", 3) + R(322, 6, 8, 176, "#f4c542", 3) + R(4, 6, 326, 7, "#cfd6d8", 3);
-      STRAP_X.forEach((sx, k) => {
-        s += HOT("strap", "抓个吊环", [sx - 12, 12, 24, 42], `<g class="strap">${Ln(`M${sx},13 V34`, 5.5)}${Ln(`M${sx},13 V34`, 3, "#4fa79b")}${Ln(`M${sx},34 L${sx + 10},50 H${sx - 10}Z`, 5.5)}${Ln(`M${sx},34 L${sx + 10},50 H${sx - 10}Z`, 2.6, "#fffdf5")}</g>`, { data: { k }, spark: k === 3 });
-      });
-      return s;
-    } }
+    { side: "L", s: 118, t: -70, w: 170, h: 150, art: () => subwayCard([[48, "#ee6f57", "#4b3428", "tired", 1, 0], [122, "#4fa79b", "#2f2a2a", "ok", -1, 1]], [24, 68, 102, 148], 170, false) },
+    { side: "R", s: 100, t: -62, w: 170, h: 150, art: () => subwayCard([[50, "#f4b844", "#7a4a2e", "sleep", 1, 2], [124, "#b39ddb", "#3a2a20", "wow", -1, 3]], [24, 70, 104, 148], 170, true) }
   ]
 },
 {
   key: "desk", time: "09:30", min: 570, place: "工位", line: "电脑、便利贴、咖啡杯",
   mood: "咖啡续命中，<br>勿扰。",
-  todo: [["coffee", "续一杯咖啡"], ["note", "撕张便利贴"], ["pc", "看看电脑"]],
+  todo: [["tab", "拉杆倒咖啡"], ["flap", "掀开周报"], ["pc", "看看电脑"]],
   doodle: () => P("M50,50 H118 L112,128 H56Z", "#fffdf5") + F("rect", { x: 54, y: 62, width: 60, height: 20 }, "#7a4a2e") + Ln("M118,66 q22,0 22,20 q0,20 -24,20", 4) + Ln("M70,40 q-8,-12 0,-22 q8,-10 0,-20 M96,40 q-8,-12 0,-22 q8,-10 0,-20", 3, "#b9a98f"),
   back(){
     let s = R(0, 0, 290, 180, "#ddd6ec", 0);
@@ -613,31 +646,25 @@ const SCENES = [
     return s;
   },
   floor(){
-    let s = floorPoly("#cbc4b8");
-    for (let y = 33; y < 200; y += 33) s += Ln(`M3,${y} H${(GEO.bw + GEO.dx * y / 200 - 3).toFixed(1)}`, 1.2, "#b2aa9c");
-    for (let x = 40; x < 380; x += 40) s += Ln(`M${x},2 V198`, 1.2, "#b2aa9c", 'opacity=".7"');
-    return s;
+    let b = "";
+    for (let y = 30; y < FV.h; y += 32) b += Ln(`M0,${y} H${FV.w}`, 1.2, "#b2aa9c");
+    for (let x = 11; x < FV.w; x += 40) b += Ln(`M${x},0 V${FV.h}`, 1.2, "#b2aa9c", 'opacity=".7"');
+    return floorV("#cbc4b8", b);
   },
   props: [
-    { x: 102, y: 98, w: 150, h: 172, art: () => R(66, 76, 18, 22, "#6b6e80", 2)
+    { side: "R", s: 95, t: -48, w: 150, h: 172, art: () => R(66, 76, 18, 22, "#6b6e80", 2)
         + HOT("pc", "看看电脑", [6, 2, 138, 82], R(6, 2, 138, 80, "#3c3f52", 7) + F("rect", { x: 14, y: 9, width: 122, height: 64, rx: 3 }, "#eef6ff") + `<g class="scr">${pcScreen(0)}</g>`) },
-    { x: 34, y: 134, w: 284, h: 118, art: () => R(0, 38, 284, 12, "#dfa56a", 3) + R(10, 50, 10, 68, "#a8714c", 2)
-        + R(208, 50, 64, 68, "#dfa56a", 3) + Ln("M208,72 H272 M208,94 H272", 2) + C(240, 61, 2, INK, 1) + C(240, 83, 2, INK, 1) + C(240, 106, 2, INK, 1)
-        + R(74, 28, 94, 10, "#ebe6dd", 2) + Ln("M82,33 h78", 1.4, "#b9b2a6", 'stroke-dasharray="3 3"') + E(184, 34, 7, 4, "#ebe6dd", 1.6)
-        + HOT("coffee", "续一杯咖啡", [214, 2, 44, 36], `<g class="mug hotcup">`
-          + `<g class="steam">${Ln("M226,2 q-4,-6 0,-12 q4,-6 0,-12", 2.2, "#b9a98f")}${Ln("M238,2 q-4,-6 0,-12 q4,-6 0,-12", 2.2, "#b9a98f")}</g>`
-          + `<rect class="lvl" x="219" y="12" width="26" height="25" rx="2" fill="#7a4a2e"/>`
-          + R(217, 6, 30, 32, "rgba(255,255,255,.35)", 5) + Ln("M247,14 q11,0 11,9 q0,9 -11,9", 3) + R(217, 22, 30, 5, "#ee6f57", 1, 1.2) + `</g>`) },
-    { x: 150, y: 192, w: 84, h: 98, art: () => HOT("chair", "转转椅子", [6, 2, 72, 94], `<g class="spin">`
+    { side: "R", s: 112, t: -72, w: 200, h: 118, art: () => deskArt(200) },
+    { side: "R", s: 110, t: -125, w: 84, h: 98, art: () => HOT("chair", "转转椅子", [6, 2, 72, 94], `<g class="spin">`
         + R(12, 4, 60, 52, "#4fa79b", 14) + Ln("M24,20 H60 M24,32 H60", 1.6, "#3d8a7f") + R(8, 54, 68, 10, "#3c3f52", 4) + R(38, 64, 8, 18, "#6b6e80", 1)
         + Ln("M42,82 L14,90 M42,82 L70,90 M42,82 V92", 3) + C(14, 92, 4, INK, 1) + C(70, 92, 4, INK, 1) + C(42, 94, 4, INK, 1) + `</g>`) },
-    { x: 282, y: 120, w: 46, h: 80, art: () => P("M10,52 H36 L33,78 H13Z", "#ee6f57") + P("M23,52 Q16,24 22,2 Q28,24 23,52", "#6fae73") + P("M20,52 Q4,34 6,12 Q16,30 22,50", "#7fbf7a") + P("M26,52 Q40,34 40,16 Q30,30 25,50", "#7fbf7a") }
+    { side: "L", s: 60, t: 5, w: 46, h: 80, art: () => P("M10,52 H36 L33,78 H13Z", "#ee6f57") + P("M23,52 Q16,24 22,2 Q28,24 23,52", "#6fae73") + P("M20,52 Q4,34 6,12 Q16,30 22,50", "#7fbf7a") + P("M26,52 Q40,34 40,16 Q30,30 25,50", "#7fbf7a") }
   ]
 },
 {
   key: "meeting", time: "11:00", min: 660, place: "会议室", line: "投影屏和白板",
   mood: "这个会<br>本可以是一封邮件。",
-  todo: [["ppt", "翻一页 PPT"], ["wb", "白板上画画"], ["mate", "戳醒同事"]],
+  todo: [["tab", "拉杆翻 PPT"], ["wb", "白板上画画"], ["mate", "戳醒同事"]],
   doodle: () => P("M20,30 H104 Q114,30 114,40 V78 Q114,88 104,88 H56 L38,104 L42,88 H30 Q20,88 20,78Z", "#fffdf5") + Tx(67, 66, "……", 26) + P("M86,92 H150 Q158,92 158,100 V126 Q158,134 150,134 H138 L140,146 L126,134 H86 Q78,134 78,126 V100 Q78,92 86,92Z", "#ffe27a") + Tx(118, 120, "+1", 18),
   back(){
     let s = R(0, 0, 290, 180, "#f5e3b3", 0) + R(0, 138, 290, 42, "#e6c487", 0);
@@ -656,30 +683,20 @@ const SCENES = [
     return s;
   },
   floor(){
-    const id = "mf" + (++uid);
-    let lines = "";
-    for (let x = -200; x < 400; x += 30) lines += Ln(`M${x},0 L${x + 200},200`, 1.1, "#c4a682") + Ln(`M${x + 200},0 L${x},200`, 1.1, "#c4a682", 'opacity=".6"');
-    return `<defs><clipPath id="${id}"><path d="M0,0 H${GEO.bw} L${GEO.fwF},200 H0Z"/></clipPath></defs>` + floorPoly("#d6bc9c") + `<g clip-path="url(#${id})">${lines}</g>`;
+    let b = "";
+    for (let x = -300; x < 500; x += 30) b += Ln(`M${x},0 L${x + 280},${FV.h}`, 1.1, "#c4a682") + Ln(`M${x + 280},0 L${x},${FV.h}`, 1.1, "#c4a682", 'opacity=".6"');
+    return floorV("#d6bc9c", b);
   },
-
   props: [
-    { x: 24, y: 118, w: 294, h: 74, art: () => R(0, 26, 294, 12, "#b9875a", 3) + R(14, 38, 8, 36, "#8f6440", 1) + R(272, 38, 8, 36, "#8f6440", 1)
-        + R(28, 0, 58, 28, "#cfd2d6", 4) + C(57, 13, 5, "#f4a2b6", 1.3) + R(206, 0, 58, 28, "#cfd2d6", 4) + P("M235,8 l2,5 5,0 -4,3 2,5 -5,-3 -5,3 2,-5 -4,-3 5,0z", "#ffd95a", 1.1)
-        + R(126, 12, 44, 16, "#fffdf5", 4) + C(160, 20, 5, "#9ccbe8", 1.5) + `<circle class="pglow" cx="160" cy="20" r="9" fill="#fff6b0" opacity=".8"/>`
-        + R(100, 12, 12, 16, "#e6f3fb", 2, 1.6) + R(184, 10, 12, 18, "#e6f3fb", 2, 1.6) },
-    { x: 26, y: 180, w: 286, h: 100, art(){
-      const M3 = [[52, "#ee6f57", "#4b3428", "#9ccbe8"], [143, "#4fa79b", "#2f2a2a", "#f4b844"], [234, "#f4b844", "#7a4a2e", "#b39ddb"]];
-      return M3.map(([cx, chair, hair, coat], i) => HOT("mate", "戳一下同事", [cx - 32, 4, 64, 94], `<g class="jolt"><g class="${i === 1 ? "doze" : ""}">`
-        + P(`M${cx - 26},50 Q${cx},34 ${cx + 26},50`, coat) + headBack(cx, 24, 15, hair) + `</g></g>`
-        + R(cx - 32, 40, 64, 52, chair, 14) + Ln(`M${cx - 20},56 H${cx + 20} M${cx - 20},68 H${cx + 20}`, 1.5, "rgba(58,42,32,.35)") + Ln(`M${cx - 22},92 l-6,8 M${cx + 22},92 l6,8`, 3),
-        { data: { i }, spark: i === 1 })).join("");
-    } }
+    { side: "R", s: 125, t: -58, w: 220, h: 74, art: () => tableArt(220) },
+    { side: "L", s: 120, t: -100, w: 190, h: 100, art: () => matesArt([[50, "#ee6f57", "#4b3428", "#9ccbe8", 0], [140, "#4fa79b", "#2f2a2a", "#f4b844", 1]]) },
+    { side: "R", s: 120, t: -125, w: 90, h: 100, art: () => matesArt([[45, "#f4b844", "#7a4a2e", "#b39ddb", 2]]) }
   ]
 },
 {
   key: "overtime", time: "20:00", min: 1200, place: "加班", line: "窗外天黑，只剩一盏灯",
   mood: "灯还亮着，<br>人还没走。",
-  todo: [["lamp", "关灯下班"], ["food", "吃口外卖"], ["city", "看看对面楼"]],
+  todo: [["tab", "拉杆关灯下班"], ["food", "吃口外卖"], ["city", "看看对面楼"]],
   doodle: () => C(70, 70, 40, "#fff1b8") + F("circle", { cx: 92, cy: 56, r: 36 }, "#fff8ea") + Ln("M120,40 l4,8 8,2 -8,3 -4,8 -3,-8 -8,-3 8,-2z", 2) + Ln("M132,100 l3,6 6,1 -6,3 -3,6 -2,-6 -6,-3 6,-1z", 2),
   back(){
     let s = R(0, 0, 290, 180, "#2f3456", 0) + R(0, 164, 290, 16, "#262a48", 0);
@@ -709,14 +726,14 @@ const SCENES = [
     return s;
   },
   floor(){
-    let s = floorPoly("#4b4566");
-    const r = rng(3);
-    for (let i = 0; i < 60; i++){ const y = r() * 196 + 2, x = r() * (GEO.bw + GEO.dx * y / 200 - 6) + 3; s += F("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 1.5 }, "#5b5480"); }
-    s += `<ellipse cx="110" cy="70" rx="80" ry="40" fill="#ffe7a0" opacity=".18" class="cone"/>`;
-    return s;
+    let b = ""; const r = rng(3);
+    for (let i = 0; i < 80; i++) b += F("circle", { cx: (r() * FV.w).toFixed(1), cy: (r() * FV.h).toFixed(1), r: 1.5 }, "#5b5480");
+    b += `<ellipse class="cone" cx="${FV.sp + 120}" cy="150" rx="105" ry="42" fill="#ffe7a0" opacity=".2"/>`;
+    return floorV("#4b4566", b);
   },
   props: [
-    { x: 44, y: 122, w: 240, h: 152, art: () => R(0, 82, 240, 12, "#9b7354", 3) + R(10, 94, 10, 58, "#6e5140", 2) + R(170, 94, 62, 58, "#9b7354", 3) + Ln("M170,116 H232 M170,136 H232", 2)
+    { side: "L", s: 92, t: -40, w: 46, h: 50, art: () => P("M8,16 H40 L36,50 H12Z", "#9aa0b8") + Ln("M13,26 H35", 1.4, "#7d8299") + C(18, 13, 6.5, "#fffdf5", 1.6) + C(31, 10, 6, "#fffdf5", 1.6) + C(25, 4, 5, "#fffdf5", 1.4) },
+    { side: "R", s: 130, t: -60, w: 240, h: 152, art: () => R(0, 82, 240, 12, "#9b7354", 3) + R(10, 94, 10, 58, "#6e5140", 2) + R(170, 94, 62, 58, "#9b7354", 3) + Ln("M170,116 H232 M170,136 H232", 2)
         + R(116, 70, 14, 14, "#4a4d60", 1) + R(72, 6, 104, 66, "#22253a", 6) + F("rect", { x: 79, y: 12, width: 90, height: 52, rx: 2 }, "#cfe8ff", 'class="pglow"')
         + Tx(124, 34, "方案_v8", 11) + Tx(124, 50, "最终版（真）", 8, "#5a6a80") + F("rect", { x: 150, y: 43, width: 2, height: 9 }, INK, 'class="blink"')
         + HOT("lamp", "关灯下班", [2, 4, 62, 80], `<polygon class="cone" points="20,36 50,36 76,82 -4,82" fill="#ffe7a0"/>`
@@ -724,7 +741,7 @@ const SCENES = [
           + P("M22,22 L48,30 L42,44 L16,36Z", "#f4b844") + `<circle class="bulb" cx="34" cy="42" r="5" fill="#fff6c8"/>`)
         + HOT("food", "吃口外卖", [184, 42, 44, 40], `<g class="foodg"><g class="nood">${Ln("M192,63 q6,-9 12,0 q6,-9 12,0 q4,-7 8,0", 2.6, "#f4c542")}${`<g class="steam" style="opacity:1">${Ln("M198,54 q-4,-5 0,-10 q4,-5 0,-10", 1.8, "#cfc6d8")}${Ln("M212,54 q-4,-5 0,-10 q4,-5 0,-10", 1.8, "#cfc6d8")}</g>`}</g>`
           + P("M186,63 H228 L223,84 H191Z", "#fffdf5") + R(189, 69, 36, 5, "#ee6f57", 1, 1.2) + Ln("M200,60 L224,44 M204,62 L228,47", 2.4, "#a8714c") + `</g>`) },
-    { x: 124, y: 190, w: 96, h: 104, art: () => HOT("worker", "拍拍肩", [8, 4, 80, 98], `<g class="jolt">`
+    { side: "R", s: 125, t: -120, w: 96, h: 104, art: () => HOT("worker", "拍拍肩", [8, 4, 80, 98], `<g class="jolt">`
         + P("M20,58 Q48,38 76,58", "#7d8bb0") + headBack(48, 30, 15, "#2f2a2a") + Ln("M44,14 q-2,-8 4,-10 M52,14 q4,-8 -1,-11", 1.8) + `</g>`
         + R(14, 46, 68, 50, "#4a4f78", 14) + R(10, 92, 76, 8, "#2a2e48", 3) + Ln("M48,100 v4", 3), { spark: false }) }
   ]
@@ -732,7 +749,7 @@ const SCENES = [
 {
   key: "night", time: "23:30", min: 1410, place: "卧室", line: "瘫回床上",
   mood: "明天，<br>又是新的一天。",
-  todo: [["phone", "再刷五分钟"], ["setalarm", "定好闹钟"], ["star", "许个愿"]],
+  todo: [["tab", "拉杆躺平"], ["setalarm", "定好闹钟"], ["star", "许个愿"]],
   doodle: () => C(80, 70, 40, "#fff1b8") + F("circle", { cx: 100, cy: 56, r: 36 }, "#fff8ea") + Tx(130, 50, "Z", 30) + Tx(148, 30, "z", 22) + Tx(160, 14, "z", 16),
   back(){
     let s = R(0, 0, 290, 180, "#353a62", 0);
@@ -757,23 +774,23 @@ const SCENES = [
     return s + bagHook();
   },
   floor(){
-    let s = floorPoly("#8c7369");
-    for (let y = 26; y < 200; y += 26) s += Ln(`M3,${y} H${(GEO.bw + GEO.dx * y / 200 - 3).toFixed(1)}`, 1.3, "#735c55");
-    s += P("M206,140 l20,-8 14,6 14,-6 20,8 -8,14 -8,-3 0,26 -36,0 0,-26 -8,3z", "#fffdf5", 1.8) + Ln("M240,138 l-3,22 3,8 3,-8z", 2, "#e2513f");
-    s += E(120, 190, 12, 5, "#b39ddb", 1.6) + E(64, 182, 16, 6, "#4b4a5e", 1.6);
-    return s;
+    let b = "";
+    for (let y = 22; y < FV.h; y += 26) b += Ln(`M0,${y} H${FV.w}`, 1.3, "#735c55");
+    b += P("M300,206 l20,-8 14,6 14,-6 20,8 -8,14 -8,-3 0,26 -36,0 0,-26 -8,3z", "#fffdf5", 1.8) + Ln("M334,204 l-3,22 3,8 3,-8z", 2, "#e2513f");
+    b += E(150, 262, 12, 5, "#b39ddb", 1.6) + E(70, 250, 16, 6, "#4b4a5e", 1.6);
+    return floorV("#8c7369", b);
   },
   props: [
-    { x: 14, y: 112, w: 200, h: 88, art: () => bedFrame(
-        P("M150,72 Q166,66 182,72 L182,76 L150,76Z", "#8f7cc0", 1.8)
-        + E(48, 46, 17, 8, "#fffdf5", 1.8)
-        + HOT("sleeper", "躺平", [40, 22, 140, 30], `<g class="wig">`
-          + P("M58,32 H150 Q160,32 160,42 V52 H58Z", "#a9cdee") + Ln("M70,34 l4,12 4,-12", 2.4, "#e2513f")
-          + P("M160,38 H186 V50 H160Z", "#4b4a5e") + E(190, 44, 4, 6, "#fffdf5", 1.6) + limb("M118,50 Q124,62 120,78", "#a9cdee", 5) + C(120, 80, 3.4, "#f6c9a3", 1.4)
-          + `</g><g class="zz">${Tx(70, 14, "Z", 15)}${Tx(82, 4, "z", 12)}${Tx(92, -4, "z", 10)}</g>`, { spark: false })
+    { side: "L", s: 125, t: -84, w: 200, h: 88, art: () => bedFrame(
+        P("M150,72 Q166,66 182,72 L182,76 L150,76Z", "#8f7cc0", 1.8) + E(48, 46, 17, 8, "#fffdf5", 1.8)
+        + P("M160,38 H186 V50 H160Z", "#4b4a5e") + E(190, 44, 4, 6, "#fffdf5", 1.6)
+        + `<g class="torso">`
+        + HOT("sleeper", "躺平", [56, 26, 104, 30], `<g class="wig">` + P("M58,32 H150 Q160,32 160,42 V52 H58Z", "#a9cdee") + Ln("M70,34 l4,12 4,-12", 2.4, "#e2513f")
+          + limb("M118,50 Q124,62 120,78", "#a9cdee", 5) + C(120, 80, 3.4, "#f6c9a3", 1.4) + `</g>`, { spark: false })
         + head(50, 36, 11, "#4b3428", "tired") + limb("M58,40 L46,22", "#a9cdee", 5)
-        + HOT("phone", "再刷五分钟", [34, 2, 22, 26], `<circle class="pglow" cx="44" cy="14" r="16" fill="#cfe8ff" opacity=".45"/>` + R(37, 4, 15, 21, "#22253a", 3, 1.8) + F("rect", { x: 39.5, y: 6.5, width: 10, height: 15, rx: 1 }, "#cfe8ff", 'class="pscr"'))) },
-    { x: 226, y: 120, w: 64, h: 94, art: () => nightstand(HOT("setalarm", "定好闹钟", [6, 2, 52, 44], alarmClock("", `<g class="atag">${R(14, -24, 36, 18, "#a9cf94", 5, 1.6)}${Tx(32, -10, "7:00", 11)}</g>`))) }
+        + HOT("phone", "再刷五分钟", [34, 2, 22, 26], `<circle class="pglow" cx="44" cy="14" r="16" fill="#cfe8ff" opacity=".45"/>` + R(37, 4, 15, 21, "#22253a", 3, 1.8) + F("rect", { x: 39.5, y: 6.5, width: 10, height: 15, rx: 1 }, "#cfe8ff", 'class="pscr"'))
+        + `</g><g class="zz">${Tx(70, 14, "Z", 15)}${Tx(82, 4, "z", 12)}${Tx(92, -4, "z", 10)}</g>`) },
+    { side: "R", s: 62, t: 0, w: 64, h: 94, art: () => nightstand(HOT("setalarm", "定好闹钟", [6, 2, 52, 44], alarmClock("", `<g class="atag">${R(14, -24, 36, 18, "#a9cf94", 5, 1.6)}${Tx(32, -10, "7:00", 11)}</g>`))) }
   ]
 }
 ];
@@ -801,21 +818,167 @@ const WB = [
   a => `<g class="${a ? "fadein" : ""}">${Tx(110, 62, "会议纪要：", 14)}</g><path class="${a}" pathLength="1" d="M60,84 q10,-10 20,0 t20,0 t20,0 t20,0 t20,0" fill="none" stroke="#3a2a20" stroke-width="2.6" stroke-linecap="round"/><g class="${a ? "fadein" : ""}">${Tx(110, 112, "（无）", 11, "#e2513f")}</g>`
 ];
 function wbDoodle(i, anim){ return WB[i % WB.length](anim ? "draw" : ""); }
+/* ================= 新增的纸片画 ================= */
+// 地板贴纸：V 形墙前面的楔形。FV 坐标：x 从左页外侧到右页外侧，书脊在 x = FV.sp；y 从墙角 O 往读者方向
+function floorV(fill, inner = ""){
+  const id = "fl" + (++uid);
+  return `<defs><clipPath id="${id}"><path d="${FLOOR_D}"/></clipPath></defs>` + P(FLOOR_D, fill, 2.4)
+    + `<g clip-path="url(#${id})">${inner}</g>`;
+}
+function commuter(cx, coat, hair, mood, sd, i){
+  return HOT("person", "挤一挤", [cx - 26, 0, 52, 136], `<g class="pp">`
+    + R(cx - 11, 102, 9, 30, "#4b4a5e", 2) + R(cx + 2, 102, 9, 30, "#4b4a5e", 2) + E(cx - 7, 133, 7, 3, INK, 1) + E(cx + 7, 133, 7, 3, INK, 1)
+    + limb(`M${cx + 13 * sd},66 L${cx + 20 * sd},14`, coat) + C(cx + 20 * sd, 11, 4.2, "#f6c9a3", 1.5)
+    + P(`M${cx - 17},62 Q${cx},55 ${cx + 17},62 L${cx + 22},104 L${cx - 22},104Z`, coat)
+    + limb(`M${cx - 14 * sd},68 L${cx - 19 * sd},98`, coat)
+    + (i % 2 ? R(cx - 19 * sd - 7, 94, 14, 16, "#8a6a4c", 3, 1.8) : R(cx - 19 * sd - 4, 88, 9, 14, "#3c3f52", 2, 1.6))
+    + head(cx, 46, 13, hair, mood) + `</g>`, { data: { i }, spark: i === 1 });
+}
+// 地铁：两个乘客 + 头顶横杆和吊环，一张纸片。poleRight：扶手杆在右边（右页的外侧）
+function subwayCard(ppl, straps, w, poleRight){
+  let s = R(0, 4, w, 6, "#cfd6d8", 3) + (poleRight ? R(w - 10, 4, 7, 146, "#f4c542", 3) : R(3, 4, 7, 146, "#f4c542", 3));
+  s += `<g transform="translate(0 14)">${ppl.map(p => commuter(...p)).join("")}</g>`;
+  straps.forEach((x, k) => {
+    s += HOT("strap", "抓个吊环", [x - 11, 8, 22, 28], `<g class="strap">${Ln(`M${x},9 V20`, 5.5)}${Ln(`M${x},9 V20`, 3, "#4fa79b")}`
+      + `${Ln(`M${x},20 L${x + 9},34 H${x - 9}Z`, 5.5)}${Ln(`M${x},20 L${x + 9},34 H${x - 9}Z`, 2.6, "#fffdf5")}</g>`, { data: { k }, spark: false });
+  });
+  return s;
+}
+function deskArt(w){
+  const m = w - 70;
+  return R(0, 38, w, 12, "#dfa56a", 3) + R(10, 50, 10, 68, "#a8714c", 2)
+    + R(w - 76, 50, 64, 68, "#dfa56a", 3) + Ln(`M${w - 76},72 H${w - 12} M${w - 76},94 H${w - 12}`, 2) + C(w - 44, 61, 2, INK, 1) + C(w - 44, 83, 2, INK, 1) + C(w - 44, 106, 2, INK, 1)
+    + R(28, 28, 90, 10, "#ebe6dd", 2) + Ln("M36,33 h74", 1.4, "#b9b2a6", 'stroke-dasharray="3 3"') + E(130, 34, 7, 4, "#ebe6dd", 1.6)
+    + `<g transform="translate(${m - 214} 0)">` + HOT("coffee", "看看咖啡", [214, 2, 44, 36], `<g class="mug">`
+      + `<g class="steam">${Ln("M226,2 q-4,-6 0,-12 q4,-6 0,-12", 2.2, "#b9a98f")}${Ln("M238,2 q-4,-6 0,-12 q4,-6 0,-12", 2.2, "#b9a98f")}</g>`
+      + `<rect class="lvl" x="219" y="12" width="26" height="25" rx="2" fill="#7a4a2e"/>`
+      + R(217, 6, 30, 32, "rgba(255,255,255,.35)", 5) + Ln("M247,14 q11,0 11,9 q0,9 -11,9", 3) + R(217, 22, 30, 5, "#ee6f57", 1, 1.2) + `</g>`, { spark: false }) + `</g>`;
+}
+function tableArt(w){
+  return R(0, 26, w, 12, "#b9875a", 3) + R(14, 38, 8, 36, "#8f6440", 1) + R(w - 22, 38, 8, 36, "#8f6440", 1)
+    + R(16, 0, 52, 28, "#cfd2d6", 4) + C(42, 13, 5, "#f4a2b6", 1.3) + R(w - 68, 0, 52, 28, "#cfd2d6", 4) + P(`M${w - 42},8 l2,5 5,0 -4,3 2,5 -5,-3 -5,3 2,-5 -4,-3 5,0z`, "#ffd95a", 1.1)
+    + R(w / 2 - 22, 12, 44, 16, "#fffdf5", 4) + C(w / 2 + 12, 20, 5, "#9ccbe8", 1.5) + `<circle class="pglow" cx="${w / 2 + 12}" cy="20" r="9" fill="#fff6b0" opacity=".8"/>`
+    + R(76, 12, 12, 16, "#e6f3fb", 2, 1.6) + R(w - 88, 10, 12, 18, "#e6f3fb", 2, 1.6);
+}
+function matesArt(list){
+  return list.map(([cx, chair, hair, coat, i]) => HOT("mate", "戳一下同事", [cx - 32, 4, 64, 94], `<g class="jolt"><g class="${i === 1 ? "doze" : ""}">`
+    + P(`M${cx - 26},50 Q${cx},34 ${cx + 26},50`, coat) + headBack(cx, 24, 15, hair) + `</g></g>`
+    + R(cx - 32, 40, 64, 52, chair, 14) + Ln(`M${cx - 20},56 H${cx + 20} M${cx - 20},68 H${cx + 20}`, 1.5, "rgba(58,42,32,.35)") + Ln(`M${cx - 22},92 l-6,8 M${cx + 22},92 l6,8`, 3),
+    { data: { i }, spark: i === 1 })).join("");
+}
+
+/* ================= 机关：拉杆和翻翻页 ================= */
+// 每页一个拉杆：从右页前沿伸出来，往读者方向（屏幕下方）拉。p 是拉出的比例，0~1（地铁允许往回荡到负数）
+// spring：松手后弹回的 [刚度, 阻尼]；latch：松手停在原处（开关型）；pull(sp, p, st)：每帧按 p 摆好场景里的东西
+const MECH = {
+  bedroom: { label: "拉开窗帘", color: "#f29bb0", spring: [150, 11],
+    pull(sp, p, st){
+      sp.qa(".cur").forEach(c => c.style.transform = `scaleX(${(1 - .7 * p).toFixed(3)})`);
+      sp.qa(".beam").forEach(b => b.style.opacity = (.62 * p).toFixed(3));
+      const h = sp.q(".hammer"); if (h) h.style.transform = `rotate(${(Math.sin(p * Math.PI * 7) * 16 * p).toFixed(1)}deg)`;
+      if (p > .9 && !st.sun){ st.sun = 1; say(sp.tabEl, "哇，好晒"); note("窗帘拉开了，阳光照进来；闹钟的小锤子跟着叮叮当当。"); found("tab"); SFX.good(); }
+      if (p < .3) st.sun = 0;
+    } },
+  subway: { label: "拉一下：车厢晃", color: "#4fa79b", spring: [95, 3.2], min: -.6,
+    pull(sp, p, st){
+      sp.qa(".strap").forEach(g => g.style.transform = `rotate(${(26 * p).toFixed(1)}deg)`);
+      sp.qa(".pp").forEach(g => g.style.transform = `rotate(${(-8 * p).toFixed(1)}deg)`);
+      if (p > .7 && !st.sw){ st.sw = 1; say(sp.tabEl, "抓稳了！"); note("列车一个急刹，乘客和吊环一起往前倒，又一起晃回来。"); found("tab"); }
+      if (p < .2 && p > -.1) st.sw = 0;
+    } },
+  desk: { label: "拉杆倒咖啡", color: "#7a4a2e", spring: [160, 15],
+    pull(sp, p, st){
+      if (st.lv == null) st.lv = DAY().coffee >= ENERGY.coffeeMax ? .12 : .2;
+      if (!st.drinking) st.lv = Math.max(st.lv, p);
+      const l = sp.q(".lvl"); if (l) l.style.transform = `scaleY(${st.lv.toFixed(3)})`;
+      const m = sp.q(".mug"); if (m) m.classList.toggle("hotcup", st.lv > .55);
+      if (st.lv >= .97 && !st.full){
+        st.full = 1; found("tab");
+        if (DAY().coffee < ENERGY.coffeeMax){
+          DAY().coffee++; const got = addEnergy(ENERGY.coffee); SFX.good(); say(sp.tabEl, "续上了！");
+          note(`咖啡倒满了，电量 +${got}（今天第 ${DAY().coffee} 杯，最多 ${ENERGY.coffeeMax} 杯）。`);
+        } else { SFX.bad(); say(sp.tabEl, "手在抖……"); note(`今天已经 ${ENERGY.coffeeMax} 杯了，倒满也不敢喝了。`); }
+        // 过一会儿喝掉，杯子空了才能再倒
+        sp.ctx.later(() => { st.drinking = 1; const l2 = sp.q(".lvl"); if (l2){ l2.style.transition = "transform 1.2s ease"; l2.style.transform = "scaleY(.15)"; }
+          sp.ctx.later(() => { st.lv = .15; st.full = 0; st.drinking = 0; if (l2) l2.style.transition = ""; }, 1300); }, 2200);
+      }
+    } },
+  meeting: { label: "拉杆翻 PPT", color: "#f4b844", spring: [170, 15],
+    pull(sp, p, st){
+      const s = sp.q(".slide"); if (s){ s.style.transform = `translateX(${(-34 * p).toFixed(1)}px)`; s.style.opacity = (1 - .7 * p).toFixed(2); }
+      if (p > .95 && st.arm !== false){ st.arm = false; nextSlide(sp.q('.hot[data-act="ppt"]')); found("tab"); }
+      if (p < .3) st.arm = true;
+    } },
+  overtime: { label: "拉杆关灯下班", color: "#f4b844", latch: true,
+    pull(sp, p, st){
+      sp.dim(p);
+      sp.qa(".cone").forEach(c => c.style.opacity = (.55 * (1 - p)).toFixed(3));
+      sp.qa(".bulb").forEach(c => c.style.opacity = (1 - p).toFixed(3));
+      if (p > .9 && !st.off){
+        st.off = 1; found("tab"); SFX.fold(); say(sp.tabEl, "下班！");
+        if (!DAY().off){ DAY().off = 1; const got = addEnergy(ENERGY.offwork); note(`关灯，走人。明天的事明天再说（下班的快乐 +${got}）。`); }
+        else note("关灯，走人。这次是真的。");
+      }
+      if (p < .4 && st.off){ st.off = 0; say(sp.tabEl, "……再改一版"); note("灯又亮了。屏幕上的方案还在等你。"); }
+    } },
+  night: { label: "拉杆躺平", color: "#8f7cc0", latch: true,
+    pull(sp, p, st){
+      const t = sp.q(".torso"); if (t) t.style.transform = `rotate(${(62 * (1 - p)).toFixed(1)}deg)`;
+      if (p > .9 && !st.flat){ st.flat = 1; found("tab"); anim(sp.q(".zz")); say(sp.tabEl, "躺平"); note("慢慢躺下去，鞋都没脱。就这样睡吧。"); }
+      if (p < .5) st.flat = 0;
+    } }
+};
+// 翻翻页：纸片铰链在远离读者的那条边，拖着掀起来，露出底下藏的东西。x/y/w/h 是页面上的位置（左页 x 从外侧量起）
+const FLAPS = {
+  bedroom: { side: "L", x: 388, y: 392, w: 132, h: 62, label: "掀开地毯",
+    top: () => R(2, 2, 128, 54, "#a9cf94", 6) + `<rect x="11" y="10" width="110" height="38" rx="4" fill="none" stroke="#6f9e5e" stroke-width="2" stroke-dasharray="6 5"/>`
+      + Ln("M8,57 v5 M20,57 v5 M32,57 v5 M44,57 v5 M56,57 v5 M68,57 v5 M80,57 v5 M92,57 v5 M104,57 v5 M116,57 v5", 1.8, "#6f9e5e") + Tx(66, 35, "掀我 ↑", 15, "#3d6b35"),
+    under: () => P("M30,14 h16 v20 q0,10 10,12 l6,2 q6,4 0,9 h-24 q-8,0 -8,-10z", "#ee6f57", 1.8) + Ln("M30,20 h16 M30,26 h16", 1.6, "#fffdf5") + Tx(92, 30, "上周的袜子", 13) + Tx(92, 47, "×1", 13, "#e2513f"),
+    say: "找到了！", note: "掀开地毯，底下躺着上周失踪的那只袜子。" },
+  desk: { side: "L", x: 388, y: 388, w: 132, h: 66, label: "掀开周报",
+    top: () => R(2, 2, 128, 60, "#fffdf5", 3) + Tx(66, 22, "本周周报", 14) + Ln("M14,34 H116 M14,44 H100 M14,54 H108", 2, "#c9c2b5") + Tx(112, 14, "↑", 12, "#e2513f"),
+    under: () => Tx(66, 28, "本周完成：", 13) + Tx(66, 50, "活着 ✔", 17, "#e2513f"),
+    say: "嘘——", note: "周报底下压着真实的工作成果：活着。" }
+};
+
+/* ================= 向量与 matrix3d ================= */
+// 世界坐标：x 向右，y 沿书脊指向远离读者，z 垂直书页向上；原点在书脊中点。CSS 坐标 = (600 + x, 235 − y, z)
+const vadd = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const vsc = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const vneg = a => [-a[0], -a[1], -a[2]];
+const vdot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const vcross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const vlen = a => Math.hypot(a[0], a[1], a[2]);
+const vnorm = a => vsc(a, 1 / (vlen(a) || 1));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rad = d => d * Math.PI / 180, deg = r => r * 180 / Math.PI;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const LIGHT = vnorm([-.3, -.7, 1]);
+const f4 = v => (Math.abs(v) < 1e-6 ? 0 : +v.toFixed(5));
+// 元素本地 (px, py) → 世界：P + px·A + py·B。返回 matrix3d 字符串和世界坐标下的正面法线
+function M3(A, B, P){
+  const a = [A[0], -A[1], A[2]], b = [B[0], -B[1], B[2]], n = vnorm(vcross(a, b)), p = [600 + P[0], 235 - P[1], P[2]];
+  return { m: `matrix3d(${f4(a[0])},${f4(a[1])},${f4(a[2])},0,${f4(b[0])},${f4(b[1])},${f4(b[2])},0,${f4(n[0])},${f4(n[1])},${f4(n[2])},0,${f4(p[0])},${f4(p[1])},${f4(p[2])},1)`, n: [n[0], -n[1], n[2]] };
+}
+const shadeOf = n => clamp(.55 * (.86 - vdot(n, LIGHT)), 0, .42);
 
 /* ================= 状态 ================= */
 const $ = s => document.querySelector(s);
 const stage = $("#stage"), fitEl = $("#fit"), view = $("#view"), book = $("#book");
-const slotL = $("#slotL"), slotR = $("#slotR"), pageL = $("#pageL"), pageR = $("#pageR");
-let cur = 0, day = 1, energy = ENERGY.full, busy = false, narrow = false;
-let DAY = freshDay();
-let room = null, ctx = null;
-function freshDay(){ return { snoozed: 0, coffee: 0, ate: 0, off: 0, found: SCENES.map(() => new Set()), phone: 0 }; }
+const NP = SCENES.length;
+const pageOf = seq => ((seq % NP) + NP) % NP, dayOf = seq => Math.floor(Math.max(seq, 0) / NP) + 1;
+const DAYS = {};
+const dayState = d => DAYS[d] || (DAYS[d] = { snoozed: 0, coffee: 0, ate: 0, off: 0, phone: 0, found: SCENES.map(() => new Set()) });
+let cur = -1, energy = ENERGY.full, narrow = false, fitScale = 1;
+const DAY = () => dayState(dayOf(cur));
+const SPREADS = new Map();
+const curSp = () => SPREADS.get(cur);
 
 /* ================= 声音 ================= */
 let muted = false;
 try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch (e) {}
 const SFX = (() => {
-  let ac = null, noise = null, unlocked = false;
+  let ac = null, noise = null, unlocked = false, rs = null;
   function ok(){
     if (muted || !unlocked) return null;
     if (!ac){ try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
@@ -837,153 +1000,530 @@ const SFX = (() => {
   }
   return {
     unlock(){ unlocked = true; ok(); },
-    flip(){ const a = ok(); if (!a) return; const t = a.currentTime; burst(t, .32, 3200, 900, .8, .22); burst(t + .2, .4, 1400, 500, .7, .14); },
-    pop(n = 4){ const a = ok(); if (!a) return; const t = a.currentTime; for (let i = 0; i < n; i++){ const tt = t + .06 + i * .12; burst(tt, .09, 4000, 2000, 1.2, .1, "highpass"); tone(tt, .12, 260 + i * 40, 520 + i * 60, .06); } },
+    // 拖动纸时持续的沙沙声，level 0~1 跟速度挂钩
+    rustle(level){
+      if (!rs && level <= 0) return;
+      const a = ok(); if (!a){ return; }
+      if (!rs){
+        const src = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
+        src.buffer = noise; src.loop = true; bp.type = "bandpass"; bp.Q.value = .9; g.gain.value = 0;
+        src.connect(bp).connect(g).connect(a.destination); src.start(); rs = { src, bp, g };
+      }
+      rs.g.gain.setTargetAtTime(Math.min(1, level) * .13, a.currentTime, .04);
+      rs.bp.frequency.setTargetAtTime(900 + Math.min(1, level) * 2600, a.currentTime, .05);
+    },
+    snap(){ const a = ok(); if (!a) return; const t = a.currentTime; burst(t, .07, 4200, 2200, 1.4, .16, "highpass"); tone(t, .09, 180, 120, .09, "sine"); },
+    flip(){ const a = ok(); if (!a) return; const t = a.currentTime; burst(t, .3, 3000, 900, .8, .14); },
     fold(){ const a = ok(); if (!a) return; burst(a.currentTime, .25, 1800, 600, .6, .1); },
     beep(){ const a = ok(); if (!a) return; const t = a.currentTime; for (let i = 0; i < 4; i++) tone(t + i * .13, .08, 1320, 1320, .045, "square"); },
     good(){ const a = ok(); if (!a) return; const t = a.currentTime; tone(t, .12, 660, 880, .08); tone(t + .1, .16, 880, 1320, .07); },
     bad(){ const a = ok(); if (!a) return; tone(a.currentTime, .2, 420, 220, .07); },
     tap(){ const a = ok(); if (!a) return; tone(a.currentTime, .07, 900, 600, .05, "sine"); },
-    pour(){ const a = ok(); if (!a) return; burst(a.currentTime, .7, 500, 1600, 1.5, .12, "lowpass"); },
     chime(){ const a = ok(); if (!a) return; const t = a.currentTime; [784, 988, 1175, 1568].forEach((f, i) => tone(t + i * .09, .3, f, f, .05, "sine")); }
   };
 })();
 const muteBtn = $("#mute");
 function syncMute(){ muteBtn.setAttribute("aria-pressed", muted ? "true" : "false"); muteBtn.setAttribute("aria-label", muted ? "打开声音" : "静音"); }
-muteBtn.addEventListener("click", () => { muted = !muted; try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch (e) {} syncMute(); if (!muted) SFX.tap(); });
+muteBtn.addEventListener("click", () => { muted = !muted; if (muted) SFX.rustle(0); try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch (e) {} syncMute(); if (!muted) SFX.tap(); });
 syncMute();
-addEventListener("pointerdown", () => SFX.unlock(), { once: true });
 addEventListener("keydown", () => SFX.unlock(), { once: true });
 
-/* ================= 搭房间 ================= */
-function netSVG(){
-  const { fx, fy, bw, wh, fd, dx, splay } = GEO, a = splay * Math.PI / 180;
-  const nx = Math.cos(a) * wh, ny = -Math.sin(a) * wh;
-  const p0 = [fx + bw, fy], p1 = [fx + bw + dx, fy + fd], p2 = [p1[0] + nx, p1[1] + ny], p3 = [p0[0] + nx, p0[1] + ny];
-  const pt = p => p.map(v => v.toFixed(1)).join(",");
-  const pen = 'fill="rgba(120,90,60,.06)" stroke="#bfae92" stroke-width="1.6" stroke-dasharray="2 5" stroke-linecap="round"';
-  return `<svg class="net" viewBox="0 0 600 470">`
-    + `<rect x="${fx}" y="${fy - wh}" width="${bw}" height="${wh}" ${pen}/>`
-    + `<polygon points="${pt(p0)} ${pt(p1)} ${pt(p2)} ${pt(p3)}" ${pen}/>`
-    + `<path d="M${fx},${fy} H${fx + bw} L${pt(p1)}" fill="none" stroke="#a8977b" stroke-width="2" stroke-dasharray="9 6"/>`
-    + `<text x="${fx + bw / 2}" y="${fy - wh / 2}" font-size="22" fill="#c9b99c" text-anchor="middle" class="hand">沿虚线折起 ↑</text>`
-    + `<text x="${(p0[0] + p2[0]) / 2}" y="${(p0[1] + p2[1]) / 2}" font-size="18" fill="#c9b99c" text-anchor="middle" class="hand" transform="rotate(${(90 - splay).toFixed(0)} ${(p0[0] + p2[0]) / 2} ${(p0[1] + p2[1]) / 2})">折 · 粘</text>`
-    + `</svg>`;
+/* ================= 书页：每页拆成 3 条纸带，翻页纸靠它们弯 ================= */
+const ST = GEO.strips;
+function makeSheet(type, off){
+  const sh = { type, off, strips: [], half: null, fr: null };
+  for (let i = 0; i < 3; i++){
+    const el = document.createElement("div");
+    el.className = "strip"; el.style.width = (ST[i + 1] - ST[i]) + "px";
+    const lx = type === "R" ? -ST[i] : -(600 - ST[i + 1]);
+    el.innerHTML = `<div class="clip ${type}"><div class="lay ${type}" style="left:${lx}px"></div><div class="cast ${type}" style="left:${lx}px"></div><div class="shade"></div></div>`;
+    book.appendChild(el);
+    sh.strips.push({ el, lay: el.querySelector(".lay"), shade: el.querySelector(".shade"), cast: el.querySelector(".cast") });
+  }
+  return sh;
 }
-function buildRoom(i){
-  const sc = SCENES[i], { fx, fy, bw, wh, L, fd, fwF, splay } = GEO;
-  const el = document.createElement("div");
-  el.className = "room"; el.dataset.scene = sc.key;
-  el.style.setProperty("--n", sc.props.length + 2);
-  let h = netSVG();
-  h += `<div class="face floor" style="left:${fx}px;top:${fy}px;width:${fwF}px;height:${fd}px;clip-path:polygon(0 0,${bw}px 0,100% 100%,0 100%)">${ART(fwF.toFixed(1), 200, sc.floor())}<div class="ao"></div></div>`;
-  h += `<div class="face wall back part" style="left:${fx}px;top:${fy - wh}px;width:${bw}px;height:${wh}px;--d:0">${ART(bw, wh, sc.back())}</div>`;
-  h += `<div class="hinge" style="left:${fx + bw}px;top:${fy}px;transform:rotateZ(${-splay}deg)"><div class="face wall side part" style="width:${wh}px;height:${L}px;--d:1"><div class="rot" style="width:${L}px;height:${wh}px;transform:translateX(${wh}px) rotate(90deg)">${ART(L, wh, sc.side())}</div></div></div>`;
-  sc.props.forEach((p, k) => {
-    const yy = p.y * fd / 200;
-    h += `<div class="prop part" style="left:${fx + p.x}px;top:${(fy + yy - p.h).toFixed(1)}px;width:${p.w}px;height:${p.h}px;--d:${k + 2};--z:${(1 + k * .4).toFixed(1)}px${p.a ? `;--a:${p.a}deg` : ""}">${ART(p.w, p.h, p.art())}</div>`;
-  });
-  el.innerHTML = h;
-  // 本页已经找到的物件不再闪星星
-  DAY.found[i].forEach(k => el.querySelectorAll(`.hot[data-act="${k}"]`).forEach(g => g.classList.add("got")));
-  return el;
+const S = { L: makeSheet("L", 0), R: makeSheet("R", 0), F: makeSheet("R", 2.5), B: makeSheet("L", 2.5) };
+// 一张页（三条纸带）在给定角度下的坐标系。a = 0 平放在右边，180 平放在左边
+function frames(sh, angs){
+  const out = []; let start = [0, 0, 0];
+  for (let i = 0; i < 3; i++){
+    const a = rad(angs[i]), e = [Math.cos(a), 0, Math.sin(a)], len = ST[i + 1] - ST[i];
+    const n = sh.type === "R" ? [-Math.sin(a), 0, Math.cos(a)] : [Math.sin(a), 0, -Math.cos(a)];
+    const A = sh.type === "R" ? e : vneg(e);
+    const P = vadd(vadd(sh.type === "R" ? start : vadd(start, vsc(e, len)), [0, 235, 0]), vsc(n, sh.off));
+    out.push({ e, n, A, P, off: sh.off });
+    start = vadd(start, vsc(e, len));
+  }
+  return out;
 }
-function diaryHTML(i){
-  const sc = SCENES[i];
+function placeSheet(sh, angs){
+  sh.fr = frames(sh, angs);
+  sh.fr.forEach((f, i) => { const m = M3(f.A, [0, -1, 0], f.P); sh.strips[i].el.style.transform = m.m; sh.strips[i].shade.style.opacity = shadeOf(f.n).toFixed(3); });
+}
+function put(sh, half){
+  if (sh.half && sh.half.p3.parentNode === sh.strips[0].el) sh.half.p3.remove();
+  sh.half = half || null;
+  sh.strips.forEach(s => { s.lay.innerHTML = half ? half.html() : ""; s.el.style.visibility = half ? "" : "hidden"; });
+  if (half) sh.strips[0].el.appendChild(half.p3);
+}
+placeSheet(S.L, [180, 180, 180]); placeSheet(S.R, [0, 0, 0]);
+
+/* ================= 搭一跨页：左半、右半、两面墙 ================= */
+const pxOf = (side, s) => side === "L" ? 600 - s : s, pyOf = t => 235 - t;
+function diaryHTML(seq){
+  const sc = SCENES[pageOf(seq)], fd = dayState(dayOf(seq)).found[pageOf(seq)];
   const [hh, mm] = sc.time.split(":");
   return `<div class="diary">
-    <div class="d-no">第 ${i + 1} 页 / 共 ${SCENES.length} 页</div>
+    <div class="d-no">第 ${pageOf(seq) + 1} 页 / 共 ${NP} 页 · 第 ${dayOf(seq)} 天</div>
     <div class="d-time">${hh}<i>:</i>${mm}</div>
     <div class="d-place">${sc.place}</div>
     <div class="d-line">${sc.line}</div>
     <svg class="d-doodle" viewBox="0 0 170 150"><g class="wob">${sc.doodle()}</g></svg>
     <p class="d-mood">${sc.mood}</p>
-    <div class="d-todo"><h4>这一页能玩：</h4><ul>${sc.todo.map(([k, t]) => `<li data-k="${k}" class="${DAY.found[i].has(k) ? "ok" : ""}"><i></i>${t}</li>`).join("")}</ul></div>
+    <div class="d-todo"><h4>这一页能玩：</h4><ul>${sc.todo.map(([k, t]) => `<li data-k="${k}" class="${fd.has(k) ? "ok" : ""}"><i></i>${t}</li>`).join("")}</ul></div>
   </div>`;
 }
-function stackShadow(n, side){
-  let s = [];
-  for (let k = 1; k <= n; k++) s.push(`${(side * k * .9).toFixed(1)}px ${(k * 2.1).toFixed(1)}px 0 ${k % 2 ? "var(--stack-a)" : "var(--stack-b)"}`);
-  s.push(`${side * (n + 1)}px ${(n + 1) * 2.1 + 1}px 0 rgba(58,42,32,.35)`);
-  return s.join(",");
+function rightHTML(seq){
+  const sc = SCENES[pageOf(seq)], m = MECH[sc.key];
+  return `<div class="pg-hint">拖住页角往左翻 <b>←</b></div><div class="dogear"></div>
+    <div class="tab-label" style="left:${TAB.x + TAB.w / 2 + 12}px">↓ ${m.label}</div>
+    <div class="pg-no">· ${pageOf(seq) + 1} ·</div>`;
 }
-function setStacks(i){
-  pageL.querySelector(".paper").style.boxShadow = stackShadow(2 + i * 2, -1);
-  pageR.querySelector(".paper").style.boxShadow = stackShadow(2 + (SCENES.length - 1 - i) * 2, 1);
-}
+const TITLE_L = () => `<div class="title-l"><p>这本书属于</p><b>一位打工人</b><span>（请勿在工作时间阅读）</span></div>`;
+const TITLE_R = () => `<div class="title-r"><small>NINE TO NINE</small><h3>打工人的一天</h3><p>一本会立起来的书</p><em>拖住这一页往左翻 ←</em></div>`;
 
-/* ================= 每页的状态与交互 ================= */
-function makeCtx(i, el){
-  const timers = [];
-  const c = {
-    i, el, st: {},
-    later(fn, ms){ timers.push(setTimeout(fn, ms)); },
-    every(fn, ms){ const t = setInterval(fn, ms); timers.push(t); return t; },
-    clear(){ timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers.length = 0; }
+function propEl(p){
+  const el = document.createElement("div");
+  el.className = "prop";
+  el.style.cssText = `left:${pxOf(p.side, p.s) - p.w / 2}px;top:${pyOf(p.t) - p.h}px;width:${p.w}px;height:${p.h}px`;
+  const art = p.art();
+  el.innerHTML = `<div class="fr">${ART(p.w, p.h, art)}</div><div class="bk">${ART(p.w, p.h, art).replace(/class="hot"/g, 'class="hot-off"').replace(/tabindex="0"/g, "")}</div>`;
+  const sh = document.createElement("div");
+  sh.className = "psh";
+  const L = Math.round(p.h * .42);
+  sh.style.cssText = `left:${pxOf(p.side, p.s) - p.w * .45}px;top:${pyOf(p.t) - L}px;width:${p.w * .9}px;height:${L}px`;
+  return { el, sh };
+}
+function buildHalf(seq, side){
+  const p3 = document.createElement("div");
+  p3.className = "p3"; p3.style.left = (side === "L" ? -(600 - ST[1]) : 0) + "px";
+  const half = { side, p3, props: [], html: () => "" };
+  if (seq < 0){ half.html = side === "L" ? TITLE_L : TITLE_R; return half; }
+  const sc = SCENES[pageOf(seq)];
+  half.html = side === "L" ? () => diaryHTML(seq) : () => rightHTML(seq);
+  // 地板贴纸（按书脊切开，各贴各的页）+ 墙脚阴影 + 加班关灯用的暗层
+  const fw = side === "L" ? FV.sp : FV.w - FV.sp;
+  const band = side === "L" ? `polygon(${FV.sp}px 0,0 ${FV.dl}px,0 ${FV.dl + 34}px,${FV.sp}px 34px)` : `polygon(0 0,${fw}px ${FV.dr}px,${fw}px ${FV.dr + 34}px,0 34px)`;
+  const shape = side === "L" ? `polygon(${FV.sp}px 0,0 ${FV.dl}px,0 100%,100% 100%)` : `polygon(0 0,${fw}px ${FV.dr}px,100% 100%,0 100%)`;
+  const fl = document.createElement("div");
+  fl.className = "floor";
+  fl.style.cssText = `left:${side === "L" ? 600 - FV.sp : 0}px;top:${pyOf(GEO.y0)}px;width:${fw}px;height:${FV.h}px`;
+  fl.innerHTML = `<svg class="art" style="left:${side === "L" ? 0 : -FV.sp}px;width:${FV.w}px;height:${FV.h}px" viewBox="0 0 ${FV.w.toFixed(1)} ${FV.h}"><g class="wob">${sc.floor()}</g></svg>`
+    + `<div class="ao" style="clip-path:${band}"></div><div class="fdim" style="clip-path:${shape}"></div>`;
+  p3.appendChild(fl);
+  half.ao = fl.querySelector(".ao"); half.fdim = fl.querySelector(".fdim");
+  // 立着的纸片
+  sc.props.forEach(p => {
+    if (p.side !== side) return;
+    const { el, sh } = propEl(p);
+    p3.appendChild(sh); p3.appendChild(el);
+    half.props.push({ ...p, el, sh, fr: el.querySelector(".fr") });
+  });
+  // 翻翻页
+  const fp = FLAPS[sc.key];
+  if (fp && fp.side === side){
+    const u = document.createElement("div");
+    u.className = "under"; u.style.cssText = `left:${fp.x}px;top:${fp.y}px;width:${fp.w}px;height:${fp.h}px`;
+    u.innerHTML = ART(fp.w, fp.h, fp.under());
+    const f = document.createElement("div");
+    f.className = "flap"; f.style.cssText = `left:${fp.x}px;top:${fp.y}px;width:${fp.w}px;height:${fp.h}px`;
+    f.tabIndex = 0; f.setAttribute("role", "button"); f.setAttribute("aria-label", fp.label);
+    f.innerHTML = `<div class="fr">${ART(fp.w, fp.h, fp.top())}<span class="spk"></span></div><div class="bk"></div>`;
+    p3.appendChild(u); p3.appendChild(f);
+    half.flapEl = f;
+  }
+  // 拉杆：右页前沿伸出来
+  if (side === "R"){
+    const m = MECH[sc.key];
+    const t = document.createElement("div");
+    t.className = "tab"; t.style.cssText = `left:${TAB.x - TAB.w / 2}px;top:${470 - TAB.in}px;width:${TAB.w}px;height:${TAB.h}px`;
+    t.tabIndex = 0; t.setAttribute("role", "button"); t.setAttribute("aria-label", m.label);
+    t.innerHTML = ART(TAB.w, TAB.h, R(4, 0, TAB.w - 8, TAB.h - 22, m.color, 4, 2) + P(`M4,${TAB.h - 30} H${TAB.w - 4} V${TAB.h - 16} A${TAB.w / 2 - 4},14 0 0 1 4,${TAB.h - 16}Z`, m.color, 2.2)
+      + Tx(TAB.w / 2, TAB.h - 13, "拉", 15, "#fff") + Ln(`M${TAB.w / 2},${TAB.in - 2} v16 m-6,-6 l6,6 6,-6`, 2.4, "#fff")) + `<span class="spk"></span>`;
+    p3.appendChild(t);
+    half.tabEl = t;
+  }
+  return half;
+}
+function makeWall(art, w){
+  const el = document.createElement("div");
+  el.className = "wall"; el.style.width = w + "px"; el.style.height = GEO.wh + "px";
+  el.innerHTML = `<div class="fr">${ART(w, GEO.wh, art)}<div class="sh"></div><div class="dim"></div></div><div class="bk"><div class="sh"></div></div>`;
+  return { el, sh: el.querySelector(".fr .sh"), bsh: el.querySelector(".bk .sh"), dim: el.querySelector(".dim") };
+}
+function buildSpread(seq){
+  const sp = { seq, title: seq < 0, st: {}, ctx: makeCtx(), tab: { p: 0, v: 0, drag: false, hold: null }, flap: { a: 0, v: 0, drag: false }, lastTh: null };
+  sp.L = buildHalf(seq, "L"); sp.R = buildHalf(seq, "R");
+  if (sp.title){ sp.els = [sp.L.p3, sp.R.p3]; sp.walls = []; sp.props = []; }
+  else {
+    const sc = SCENES[pageOf(seq)];
+    sp.sc = sc; sp.mech = MECH[sc.key]; sp.tabEl = sp.R.tabEl; sp.flapEl = sp.L.flapEl || sp.R.flapEl; sp.flapDef = FLAPS[sc.key];
+    sp.walls = [makeWall(sc.back(), GEO.wl), makeWall(sc.side(), GEO.wr)];
+    sp.props = [...sp.L.props, ...sp.R.props].sort((a, b) => b.t - a.t);
+    // 靠墙（t 大）的先立、靠前的后立；窗口按名次错开
+    const N = sp.props.length;
+    sp.props.forEach((p, i) => {
+      const st = 26 + (N > 1 ? i * 84 / (N - 1) : 40);
+      p.win = [st, Math.min(176, st + 62)];
+      p.z = (.8 + (N - i) * .45).toFixed(2);
+    });
+    sp.els = [...sp.walls.map(w => w.el), sp.L.p3, sp.R.p3];
+    const fd = dayState(dayOf(seq)).found[pageOf(seq)];
+    fd.forEach(k => markGot(sp, k));
+  }
+  sp.q = sel => { for (const e of sp.els){ const r = e.querySelector(sel); if (r) return r; } return null; };
+  sp.qa = sel => sp.els.flatMap(e => [...e.querySelectorAll(sel)]);
+  sp.dimV = -1;
+  sp.dim = x => {
+    if (Math.abs(x - sp.dimV) < .004) return; sp.dimV = x;
+    sp.walls.forEach(w => w.dim.style.opacity = (.55 * x).toFixed(3));
+    [sp.L, sp.R].forEach(h => h.fdim && (h.fdim.style.opacity = (.5 * x).toFixed(3)));
+    sp.props.forEach(p => p.fr.style.filter = x > .01 ? `brightness(${(1 - .5 * x).toFixed(3)})` : "");
   };
-  return c;
+  SPREADS.set(seq, sp);
+  return sp;
 }
+const getSpread = seq => SPREADS.get(seq) || buildSpread(seq);
+function showWalls(sp, on){ sp && sp.walls.forEach(w => { if (on){ if (!w.el.parentNode) book.appendChild(w.el); } else w.el.remove(); }); }
+function markGot(sp, k){
+  sp.qa(`.hot[data-act="${k}"]`).forEach(g => g.classList.add("got"));
+  if (k === "tab" && sp.tabEl) sp.tabEl.classList.add("got");
+  if (k === "flap" && sp.flapEl) sp.flapEl.classList.add("got");
+}
+
+/* ================= 每帧：按角度摆好一切 ================= */
+// 一间房夹在两页之间：fl 是左边那页（L 型），fr 是右边那页（R 型），都取靠书脊那条纸带的坐标系
+function renderRoom(sp, fl, frr){
+  if (!sp || sp.title) return;
+  const th = deg(Math.acos(clamp(vdot(fl.e, frr.e), -1, 1)));   // 这一跨页的张开角
+  const [WL, WR] = sp.walls;
+  if (th < 2.5){ WL.el.style.visibility = WR.el.style.visibility = "hidden"; }
+  else {
+    WL.el.style.visibility = WR.el.style.visibility = "";
+    const gL = vadd(vsc(fl.e, SB), [0, -CB, 0]), gR = vadd(vsc(frr.e, SB), [0, -CB, 0]);
+    let u = vcross(gL, gR); const ln = vlen(u);
+    u = ln < 1e-4 ? vnorm(vadd(vsc(fl.e, CB), [0, SB, 0])) : vsc(u, 1 / ln);
+    if (vdot(u, vadd(fl.n, frr.n)) < 0) u = vneg(u);
+    const O = vadd([0, GEO.y0, 0], vsc(vadd(vsc(fl.n, fl.off), vsc(frr.n, frr.off)), .5));
+    const mL = M3(vneg(gL), vneg(u), vadd(O, vadd(vsc(gL, GEO.wl), vsc(u, GEO.wh))));
+    const mR = M3(gR, vneg(u), vadd(O, vsc(u, GEO.wh)));
+    WL.el.style.transform = mL.m; WR.el.style.transform = mR.m;
+    WL.sh.style.opacity = shadeOf(mL.n).toFixed(3); WR.sh.style.opacity = shadeOf(mR.n).toFixed(3);
+    WL.bsh.style.opacity = shadeOf(vneg(mL.n)).toFixed(3); WR.bsh.style.opacity = shadeOf(vneg(mR.n)).toFixed(3);
+  }
+  // 纸片：ψ = 90° × smoothstep(窗口)，再受「别顶穿对面那页」限制
+  sp.props.forEach(p => {
+    let psi = 90 * smooth(p.win[0], p.win[1], th);
+    const lim = th - 5;
+    if (lim < 88){ const sn = Math.max(4, p.s - p.w / 2), m = sn * Math.tan(rad(Math.max(0, lim))) / p.h; psi = Math.min(psi, m >= 1 ? 90 : deg(Math.asin(m))); }
+    if (Math.abs(psi - (p.psi ?? -1)) < .05) return;
+    p.psi = psi;
+    p.el.style.transform = `translateZ(${p.z}px) rotateX(${(psi - 180).toFixed(2)}deg)`;
+    const k = Math.sin(rad(psi));
+    p.sh.style.opacity = (.32 * k * k).toFixed(3);
+    p.sh.style.transform = `translateZ(.35px) skewX(-16deg) scaleY(${k.toFixed(3)})`;
+  });
+  const ao = (.9 * smooth(70, 178, th)).toFixed(3);
+  sp.L.ao.style.opacity = ao; sp.R.ao.style.opacity = ao;
+  if (sp.lastTh != null && sp.lastTh < 172 && th >= 172) SFX.snap();
+  sp.lastTh = th;
+}
+const flip = { p: -1, a: 0, v: 0, target: 0, dragging: false, spring: false, curlDir: 1, chain: 0 };
+let roomA = null, roomB = null;   // roomA 夹在 L 和翻页纸正面之间，roomB 夹在翻页纸背面和 R 之间
+function renderBook(){
+  const a = flip.a;
+  const curl = still ? 0 : GEO.curl * Math.sin(rad(a)) * flip.curlDir;
+  const angs = [0, 1, 2].map(i => clamp(a + curl * i, 0, 180));
+  placeSheet(S.F, angs);
+  if (S.B.half) placeSheet(S.B, angs);
+  const k = Math.sin(rad(a));
+  S.R.strips.forEach(s => s.cast.style.opacity = S.R.half ? (.42 * k * (1 - a / 180)).toFixed(3) : 0);
+  S.L.strips.forEach(s => s.cast.style.opacity = (.42 * k * (a / 180)).toFixed(3));
+  if (roomA) renderRoom(roomA, S.L.fr[0], S.F.fr[0]);
+  if (roomB) renderRoom(roomB, S.B.fr[0], S.R.fr[0]);
+  // 页角时钟跟着翻页角度走
+  const m0 = minsOf(Math.max(flip.p, 0)), m1 = minsOf(Math.max(flip.p + 1, 0));
+  setClockMin(m0 + (m1 - m0) * a / 180);
+}
+function minsOf(seq){ return (dayOf(seq) - 1) * 1440 + SCENES[pageOf(seq)].min; }
+
+/* ================= 翻页：拖动 + 弹簧 ================= */
+function setRest(seq){
+  const sp = getSpread(seq);
+  put(S.B, null); put(S.R, null); put(S.L, sp.L); put(S.F, sp.R);
+  [roomA, roomB].forEach(r => r && r !== sp && showWalls(r, false));
+  roomA = sp; roomB = null; showWalls(sp, true);
+  flip.p = seq; flip.a = 0; flip.v = 0; sp.lastTh = 180;
+  renderBook();
+}
+const canBack = () => cur > 0 && pageOf(cur) !== 0;
+function startForward(){
+  const sp = curSp(), nx = getSpread(cur + 1);
+  put(S.B, nx.L); put(S.R, nx.R);
+  roomA = sp; roomB = nx; showWalls(nx, true); nx.lastTh = 0;
+  flip.p = cur; flip.a = 0; flip.curlDir = 1;
+  leave(sp);
+}
+function startBackward(){
+  const sp = curSp(), pv = getSpread(cur - 1);
+  put(S.B, sp.L); put(S.R, sp.R); put(S.L, pv.L); put(S.F, pv.R);
+  roomA = pv; roomB = sp; showWalls(pv, true); pv.lastTh = 0;
+  flip.p = cur - 1; flip.a = 180; flip.curlDir = -1;
+  leave(sp);
+}
+function settle(){
+  const to = flip.a >= 90 ? flip.p + 1 : flip.p, from = cur;
+  cur = to;
+  setRest(to);
+  if (to !== from) applyTurn(from, to);
+  // 只留前后各一页的缓存
+  for (const [k, sp] of SPREADS) if (Math.abs(k - cur) > 1){ showWalls(sp, false); sp.ctx.clear(); SPREADS.delete(k); }
+  enter(curSp());
+  SFX.rustle(0);
+  // 空闲时先把前后两页搭好，拖动开始时就不用现搭
+  setTimeout(() => { if (!flip.dragging && !flip.spring){ getSpread(cur + 1); if (canBack()) getSpread(cur - 1); } }, 350);
+  if (flip.chain){ const d = Math.sign(flip.chain); flip.chain -= d; setTimeout(() => go(d, true), 40); }
+}
+function go(d, chained){
+  if (flip.spring || flip.dragging || ptr || !curSp()) return;
+  if (!chained) flip.chain = 0;
+  if (d > 0) startForward();
+  else { if (!canBack()) return; startBackward(); }
+  flip.target = d > 0 ? 180 : 0;
+  if (still){ flip.a = flip.target; renderBook(); settle(); return; }
+  flip.spring = true; flip.v = d > 0 ? 160 : -160; SFX.flip(); kick();
+}
+function goTo(page){
+  const target = (dayOf(cur) - 1) * NP + page;
+  if (target === cur || flip.spring) return;
+  const d = Math.sign(target - cur);
+  if (d < 0 && pageOf(cur) === 0) return;
+  flip.chain = (Math.abs(target - cur) - 1) * d;
+  go(d, true);
+}
+
+/* ================= 动画循环 ================= */
+let rafOn = false, lastT = 0;
+function kick(){ if (!rafOn){ rafOn = true; lastT = performance.now(); requestAnimationFrame(loop); } }
+function loop(t){
+  const dt = Math.min(.034, Math.max(.001, (t - lastT) / 1000)); lastT = t;
+  let busy = false;
+  if (flip.dragging){ busy = true; renderBook(); SFX.rustle(Math.abs(flip.v) / 420); }
+  else if (flip.spring){
+    const [k, c] = SPRING.page;
+    flip.v += (k * (flip.target - flip.a) - c * flip.v) * dt;
+    flip.a += flip.v * dt;
+    if (flip.a > 180){ flip.a = 180; flip.v = -flip.v * SPRING.bounce; }
+    if (flip.a < 0){ flip.a = 0; flip.v = -flip.v * SPRING.bounce; }
+    if (Math.abs(flip.v) > 40) flip.curlDir = Math.sign(flip.v);
+    SFX.rustle(Math.abs(flip.v) / 520);
+    if (Math.abs(flip.target - flip.a) < .25 && Math.abs(flip.v) < 8){ flip.a = flip.target; flip.spring = false; renderBook(); settle(); }
+    else { renderBook(); busy = true; }
+  }
+  const sp = curSp();
+  if (sp && !sp.title && !flip.dragging && !flip.spring) busy = stepMech(sp, dt) || busy;
+  if (busy) requestAnimationFrame(loop); else { rafOn = false; SFX.rustle(0); }
+}
+function stepMech(sp, dt){
+  let act = false;
+  const T = sp.tab, m = sp.mech, lo = m.min ?? 0;
+  if (!T.drag){
+    const tgt = T.hold != null ? T.hold : (m.latch ? T.p : 0);
+    if (Math.abs(T.p - tgt) > .002 || Math.abs(T.v) > .02){
+      if (still){ T.p = tgt; T.v = 0; }
+      else {
+        const [k, c] = m.spring || SPRING.tab;
+        T.v += (k * (tgt - T.p) - c * T.v) * dt; T.p += T.v * dt;
+        if (T.p > 1){ T.p = 1; T.v = -T.v * .3; } if (T.p < lo){ T.p = lo; T.v = -T.v * .3; }
+      }
+      act = true;
+    } else if (T.hold != null){ T.hold = null; }
+    else if (T.p !== tgt){ T.p = tgt; act = true; }
+  } else act = true;
+  if (act || T.dirty){ T.dirty = false; placeTab(sp); }
+  const Fp = sp.flap;
+  if (sp.flapEl){
+    if (!Fp.drag && (Fp.a > .05 || Math.abs(Fp.v) > .05)){
+      if (still){ Fp.a = 0; Fp.v = 0; }
+      else { const [k, c] = SPRING.flap; Fp.v += (-k * Fp.a - c * Fp.v) * dt; Fp.a += Fp.v * dt; if (Fp.a < 0){ Fp.a = 0; Fp.v = -Fp.v * .35; } }
+      placeFlap(sp); act = true;
+    } else if (Fp.drag){ placeFlap(sp); act = true; }
+  }
+  return act || T.drag || Fp.drag;
+}
+function placeTab(sp){
+  sp.tabEl.style.transform = `translateZ(-1px) translateY(${(sp.tab.p * TAB.max).toFixed(2)}px)`;
+  sp.mech.pull(sp, sp.tab.p, sp.st);
+}
+function placeFlap(sp){
+  const a = sp.flap.a;
+  sp.flapEl.style.transform = `translateZ(.9px) rotateX(${a.toFixed(2)}deg)`;
+  if (a > 70 && !sp.st.flapOpen){ sp.st.flapOpen = 1; const d = sp.flapDef; say(sp.flapEl, d.say); note(d.note); found("flap"); SFX.good(); }
+  if (a < 20) sp.st.flapOpen = 0;
+}
+function mechTo(sp, target, back){
+  sp.tab.hold = target; kick();
+  if (back != null) sp.ctx.later(() => { sp.tab.hold = back; kick(); }, 520);
+}
+
+/* ================= 指针：翻页、拉杆、翻翻页、点物件 ================= */
+let ptr = null;
+const spineX = () => { const r = $("#spine").getBoundingClientRect(); return r.left + r.width / 2; };
+stage.addEventListener("pointerdown", e => {
+  SFX.unlock();
+  if (ptr) return;
+  const t = e.target, sp = curSp();
+  const resting = !flip.spring && !flip.dragging;
+  ptr = { id: e.pointerId, x0: e.clientX, y0: e.clientY, kind: null, hot: t.closest && t.closest(".hot"), tl: performance.now() };
+  if (resting && sp && !sp.title){
+    const tab = t.closest && t.closest(".tab"), flp = t.closest && t.closest(".flap");
+    if (tab && tab === sp.tabEl){
+      ptr.kind = "tab"; ptr.p0 = sp.tab.p; ptr.k = tab.getBoundingClientRect().height / TAB.h;
+      sp.tab.drag = true; sp.tab.v = 0; sp.tab.hold = null; ptr.last = [e.clientY, ptr.tl]; kick();
+    } else if (flp && flp === sp.flapEl){
+      ptr.kind = "flap"; ptr.a0 = sp.flap.a; ptr.k = Math.max(20, flp.getBoundingClientRect().height);
+      sp.flap.drag = true; sp.flap.v = 0; kick();
+    }
+  }
+  try { stage.setPointerCapture(e.pointerId); } catch (er) {}
+});
+stage.addEventListener("pointermove", e => {
+  if (!ptr || e.pointerId !== ptr.id) return;
+  const dx = e.clientX - ptr.x0, dy = e.clientY - ptr.y0, sp = curSp(), now = performance.now();
+  if (ptr.kind === null && !flip.spring && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy) && sp){
+    const sx = spineX();
+    if (ptr.x0 >= sx) startForward();
+    else if (canBack()) startBackward();
+    else { ptr.kind = "none"; return; }
+    ptr.kind = "page"; ptr.sx = sx; ptr.r = Math.max(Math.abs(ptr.x0 - sx), fitScale * 300);
+    flip.dragging = true; flip.v = 0; ptr.last = [flip.a, now]; SFX.flip(); kick();
+  }
+  if (ptr.kind === "page"){
+    const a = clamp(90 * (1 - (e.clientX - ptr.sx) / ptr.r), 0, 180);
+    const dt = Math.max(1, now - ptr.last[1]) / 1000;
+    flip.v = flip.v * .6 + ((a - ptr.last[0]) / dt) * .4; ptr.last = [a, now];
+    if (Math.abs(a - flip.a) > .01) flip.curlDir = Math.sign(a - flip.a) || flip.curlDir;
+    flip.a = a;
+  } else if (ptr.kind === "tab"){
+    const m = sp.mech, p = clamp(ptr.p0 + dy / (ptr.k * TAB.max), m.min ?? 0, 1);
+    const dt = Math.max(1, now - ptr.last[1]) / 1000;
+    sp.tab.v = (p - sp.tab.p) / dt; ptr.last = [e.clientY, now];
+    SFX.rustle(Math.min(1, Math.abs(sp.tab.v) * .5));
+    sp.tab.p = p; sp.tab.dirty = true; kick();
+  } else if (ptr.kind === "flap"){
+    sp.flap.a = clamp(ptr.a0 - dy / ptr.k * 95, 0, 165); kick();
+  }
+});
+function endPtr(e){
+  if (!ptr || e.pointerId !== ptr.id) return;
+  const sp = curSp(), p = ptr; ptr = null;
+  if (p.kind === "page"){
+    flip.dragging = false;
+    flip.target = flip.v > 320 ? 180 : flip.v < -320 ? 0 : (flip.a >= 90 ? 180 : 0);
+    flip.v = clamp(flip.v, -900, 900);
+    if (still){ flip.a = flip.target; renderBook(); settle(); }
+    else { flip.spring = true; kick(); }
+  } else if (p.kind === "tab"){ sp.tab.drag = false; sp.tab.v = clamp(sp.tab.v, -8, 8); SFX.rustle(0); kick(); }
+  else if (p.kind === "flap"){ sp.flap.drag = false; kick(); }
+  else if (p.kind === null && e.type === "pointerup" && p.hot && Math.hypot(e.clientX - p.x0, e.clientY - p.y0) < 8) hit(p.hot);
+}
+stage.addEventListener("pointerup", endPtr);
+stage.addEventListener("pointercancel", endPtr);
+function hit(g){
+  const sp = curSp();
+  if (flip.spring || flip.dragging || !sp || sp.title || !sp.els.some(e => e.contains(g))) return;
+  const f = ACT[g.dataset.act]; f && f(g);
+}
+$("#next").addEventListener("click", () => go(1));
+$("#prev").addEventListener("click", () => go(-1));
+addEventListener("keydown", e => {
+  if (e.key === "ArrowRight" || e.key === "PageDown"){ e.preventDefault(); go(1); }
+  else if (e.key === "ArrowLeft" || e.key === "PageUp"){ e.preventDefault(); go(-1); }
+  else if (e.key === "Enter" || e.key === " "){
+    const t = e.target, sp = curSp(); if (!t.classList || !sp || flip.spring) return;
+    if (t.classList.contains("hot")){ e.preventDefault(); hit(t); }
+    else if (t === sp.tabEl){ e.preventDefault(); sp.mech.latch ? mechTo(sp, sp.tab.p > .5 ? 0 : 1) : mechTo(sp, 1, 0); }
+    else if (t === sp.flapEl){ e.preventDefault(); sp.flap.a = 110; sp.flap.v = 0; placeFlap(sp); setTimeout(kick, 900); }
+  }
+});
+
+/* ================= 每页进出 ================= */
+function makeCtx(){
+  const timers = [];
+  return { later(fn, ms){ timers.push(setTimeout(fn, ms)); }, every(fn, ms){ const t = setInterval(fn, ms); timers.push(t); return t; },
+    clear(){ timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers.length = 0; } };
+}
+function enter(sp){
+  if (!sp || sp.title) return;
+  sp.ctx.clear();
+  if (sp.sc.key === "bedroom" && !DAY().found[pageOf(cur)].has("alarm") && !sp.st.ringing) startRing(sp);
+  if (sp.sc.key === "overtime" && DAY().ate) sp.q(".foodg")?.classList.add("ate");
+  sp.tab.dirty = true; stepMech(sp, 0);
+  syncMini();
+}
+function leave(sp){ if (!sp || sp.title) return; sp.ctx.clear(); stopRing(sp); $("#next").classList.remove("nudge"); }
+
+/* ================= 点物件（次要交互） ================= */
 function anim(node, cls = "go"){ if (!node) return; node.classList.remove(cls); void node.getBoundingClientRect(); node.classList.add(cls); }
-function q(sel){ return room && room.querySelector(sel); }
-function qa(sel){ return room ? [...room.querySelectorAll(sel)] : []; }
-
-function startRing(){
-  const a = q(".alarm"); if (!a) return;
-  a.classList.add("ring"); ctx.st.ringing = true; SFX.beep();
-  ctx.st.ringT = ctx.every(() => SFX.beep(), 1500);
+function startRing(sp){
+  const a = sp.q(".alarm"); if (!a) return;
+  a.classList.add("ring"); sp.st.ringing = true; SFX.beep();
+  sp.st.ringT = sp.ctx.every(() => SFX.beep(), 1500);
 }
-function stopRing(){ const a = q(".alarm"); a && a.classList.remove("ring"); ctx.st.ringing = false; clearInterval(ctx.st.ringT); }
-
+function stopRing(sp){ const a = sp.q(".alarm"); a && a.classList.remove("ring"); sp.st.ringing = false; clearInterval(sp.st.ringT); }
+function nextSlide(g){
+  const sp = curSp(), st = sp.st;
+  st.s = ((st.s || 0) + 1) % SLIDES.length;
+  const s = sp.q(".slide"); s.innerHTML = slideSVG(st.s); anim(s, "flick"); SFX.tap();
+  addEnergy(ENERGY.meeting); g && say(g, st.s === 0 ? "从头再讲一遍" : "下一页");
+  note(`第 ${st.s + 1}/${SLIDES.length} 页：「${SLIDES[st.s][0]}」。开会掉电 ${ENERGY.meeting}。`);
+}
 const ACT = {
-  // 07:00
   alarm(g){
-    if (!ctx.st.ringing){ say(g, "已经关啦"); note("闹钟安静了。该起床了，真的。"); return; }
-    stopRing(); SFX.tap();
-    if (!DAY.snoozed){
-      DAY.snoozed = 1; say(g, "再睡五分钟……");
+    const sp = curSp();
+    if (!sp.st.ringing){ say(g, "已经关啦"); note("闹钟安静了。该起床了，真的。"); return; }
+    stopRing(sp); SFX.tap();
+    if (!DAY().snoozed){
+      DAY().snoozed = 1; say(g, "再睡五分钟……");
       const got = addEnergy(ENERGY.snooze);
       note(got ? `按掉了。赖床一次，电量 +${got}。` : "按掉了。电量本来就是满的，赖床纯属享受。");
-      ctx.later(() => { startRing(); say(g, "又响了！！"); note("五分钟过得比五秒还快。再按一次吧。"); }, 3200);
+      sp.ctx.later(() => { startRing(sp); say(g, "又响了！！"); note("五分钟过得比五秒还快。再按一次吧。"); }, 3200);
     } else { say(g, "好好好，起了起了"); note("闹钟按掉了。掀开被子，新的一天开始了。"); SFX.good(); }
     found("alarm");
   },
-  curtain(g){
-    const open = g.classList.toggle("open"); room.classList.toggle("sunny", open); SFX.fold();
-    say(g, open ? "哇，好晒" : "拉上！再暗一会儿");
-    note(open ? "阳光照进来了。今天也要……努力一下吧。" : "窗帘又拉上了，房间里只剩闹钟的声音。");
-    found("curtain");
-  },
-  cat(g){ anim(g.querySelector(".hop")); SFX.tap(); say(g, ["喵～", "喵（你也不想上班吧）", "呼噜呼噜", "喵！（饭呢）"][(ctx.st.cat = (ctx.st.cat || 0) + 1) % 4]); note("猫不用上班。猫是赢家。"); found("cat"); },
+  cat(g){ const st = curSp().st; anim(g.querySelector(".hop")); SFX.tap(); say(g, ["喵～", "喵（你也不想上班吧）", "呼噜呼噜", "喵！（饭呢）"][(st.cat = (st.cat || 0) + 1) % 4]); note("猫不用上班。猫是赢家。"); },
   blanket(g){ anim(g.querySelector(".wig")); SFX.tap(); say(g, "再躺一分钟……"); note("被窝的引力，比地球还大。"); },
   cal(g){ SFX.tap(); say(g, "离周五还有 4 天"); note("日历上的周一被画了个圈，像在提醒你别想逃。"); },
-  // 08:15
   strap(g){
-    anim(g.querySelector(".strap")); const card = g.closest(".prop"); anim(card.querySelector("svg"), "sway");
-    const pp = qa('.hot[data-act="person"]')[0]; pp && anim(pp.closest("svg"), "lean");
-    SFX.fold(); say(g, "抓稳了！"); note("列车一个急刹，全车人一起往前倒，又一起站直。"); found("strap");
+    const sp = curSp();
+    anim(g.querySelector(".strap"));
+    sp.qa("svg").filter(s => s.querySelector(".strap")).forEach(s => { anim(s, "sway"); anim(s, "lean"); });
+    SFX.fold(); say(g, "抓稳了！"); note("抓住吊环，整排吊环跟着晃。");
   },
   person(g){
+    const st = curSp().st;
     anim(g.querySelector(".pp")); SFX.tap();
     const lines = ["请往里走一走", "我包里有鸡蛋！", "别挤别挤", "下一站下，让一让", "（假装在看手机）"];
-    say(g, lines[(+g.dataset.i + (ctx.st.pc = (ctx.st.pc || 0) + 1)) % lines.length]);
-    addEnergy(ENERGY.squeeze); note("挤了一下，电量 " + ENERGY.squeeze + "。车厢里的空气是大家共享的。"); found("person");
+    say(g, lines[(+g.dataset.i + (st.pc = (st.pc || 0) + 1)) % lines.length]);
+    const got = addEnergy(ENERGY.squeeze); note(`挤了一下${got ? `，电量 ${got}` : ""}。车厢里的空气是大家共享的。`); found("person");
   },
   board(g){
-    const t = g.querySelector(".led"); const B = ["下一站：公司站", "还有 6 站", "前方信号故障，临时停车", "下一站：公司站（真的）"];
-    ctx.st.b = ((ctx.st.b || 0) + 1) % B.length; t.classList.add("chg"); SFX.tap();
-    setTimeout(() => { t.textContent = B[ctx.st.b]; t.classList.remove("chg"); }, 200);
-    say(g, ctx.st.b === 2 ? "啊？？" : "到哪了"); note("报站屏：" + B[ctx.st.b] + "。"); found("board");
+    const st = curSp().st, t = g.querySelector(".led"), B = ["下一站：公司站", "还有 6 站", "前方信号故障，临时停车", "下一站：公司站（真的）"];
+    st.b = ((st.b || 0) + 1) % B.length; t.classList.add("chg"); SFX.tap();
+    setTimeout(() => { t.textContent = B[st.b]; t.classList.remove("chg"); }, 200);
+    say(g, st.b === 2 ? "啊？？" : "到哪了"); note("报站屏：" + B[st.b] + "。"); found("board");
   },
-  // 09:30
-  coffee(g){
-    const mug = g.querySelector(".mug"), lvl = g.querySelector(".lvl");
-    if (DAY.coffee >= ENERGY.coffeeMax){ anim(mug.closest("g.hot"), "flick"); SFX.bad(); say(g, "手在抖……"); note("今天已经 " + ENERGY.coffeeMax + " 杯了，再喝就要心慌了。"); found("coffee"); return; }
-    DAY.coffee++; SFX.pour();
-    lvl.style.transform = "scaleY(.1)"; mug.classList.remove("hotcup");
-    setTimeout(() => { lvl.style.transform = "scaleY(1)"; mug.classList.add("hotcup"); }, 420);
-    addEnergy(ENERGY.coffee); say(g, "续上了！");
-    note(`咖啡因到账，电量 +${ENERGY.coffee}（今天第 ${DAY.coffee} 杯，最多 ${ENERGY.coffeeMax} 杯）。`); found("coffee");
-  },
+  coffee(g){ say(g, DAY().coffee >= ENERGY.coffeeMax ? "今天喝够了" : "空杯子"); note("咖啡要靠右页前沿那根「拉杆倒咖啡」往下拉。"); },
   note(g){
     const left = [...g.querySelectorAll(".sn:not(.peel)")];
     if (!left.length) return;
@@ -992,47 +1532,35 @@ const ACT = {
       say(g, "清空了！"); note("待办全撕完了……一眨眼，又长出来了。");
       setTimeout(() => g.querySelectorAll(".sn").forEach(s => { s.classList.remove("peel"); anim(s, "back"); }), 1400);
     } else { say(g, "待办 -1"); note(`撕掉一张「${n.textContent}」，还剩 ${left.length - 1} 张。`); }
-    found("note");
   },
   pc(g){
-    ctx.st.pc = ((ctx.st.pc || 0) + 1) % PC_SCREENS.length;
-    const s = g.querySelector(".scr"); s.innerHTML = pcScreen(ctx.st.pc); anim(s, "flick"); SFX.tap();
-    say(g, ["99+ 未读", "需求又改了", "噼里啪啦", "嘘——"][ctx.st.pc]);
-    note(["收件箱：99+ 封未读，其中 98 封是周报提醒。", "需求文档第 7 版，标题写着「最终版」。", "开始写代码，键盘噼里啪啦。", "屏幕上游过一条鱼。不是我，是屏保。"][ctx.st.pc]);
+    const st = curSp().st;
+    st.pcs = ((st.pcs || 0) + 1) % PC_SCREENS.length;
+    const s = g.querySelector(".scr"); s.innerHTML = pcScreen(st.pcs); anim(s, "flick"); SFX.tap();
+    say(g, ["99+ 未读", "需求又改了", "噼里啪啦", "嘘——"][st.pcs]);
+    note(["收件箱：99+ 封未读，其中 98 封是周报提醒。", "需求文档第 7 版，标题写着「最终版」。", "开始写代码，键盘噼里啪啦。", "屏幕上游过一条鱼。不是我，是屏保。"][st.pcs]);
     found("pc");
   },
   chair(g){ anim(g.querySelector(".spin")); SFX.tap(); say(g, "转一圈"); note("转椅转一圈 = 合法摸鱼 3 秒。"); },
-  // 11:00
-  ppt(g){
-    ctx.st.s = ((ctx.st.s || 0) + 1) % SLIDES.length;
-    const s = g.querySelector(".slide"); s.innerHTML = slideSVG(ctx.st.s); anim(s, "flick"); SFX.tap();
-    addEnergy(ENERGY.meeting); say(g, ctx.st.s === 0 ? "从头再讲一遍" : "下一页");
-    note(`第 ${ctx.st.s + 1}/${SLIDES.length} 页：「${SLIDES[ctx.st.s][0]}」。开会掉电 ${ENERGY.meeting}。`); found("ppt");
-  },
+  ppt(g){ nextSlide(g); },
   wb(g){
-    ctx.st.w = ((ctx.st.w || 0) + 1) % WB.length;
-    g.querySelector(".wbd").innerHTML = wbDoodle(ctx.st.w, true); SFX.fold();
-    say(g, ["画个流程", "上线时间？", "开完了吗", "纪要：无"][ctx.st.w]); note("白板上又多了一幅大作，没人看懂，但大家都点了头。"); found("wb");
+    const st = curSp().st;
+    st.w = ((st.w || 0) + 1) % WB.length;
+    g.querySelector(".wbd").innerHTML = wbDoodle(st.w, true); SFX.fold();
+    say(g, ["画个流程", "上线时间？", "开完了吗", "纪要：无"][st.w]); note("白板上又多了一幅大作，没人看懂，但大家都点了头。"); found("wb");
   },
   mate(g){
+    const st = curSp().st;
     anim(g.querySelector(".jolt")); SFX.tap();
     const L3 = [["+1", "我同意", "这个我会后跟进"], ["啊？我在听！", "嗯嗯，对齐一下", "我刚刚掉线了"], ["拉个群说", "我们下来再聊", "先这样"]];
-    const k = (ctx.st["m" + g.dataset.i] = ((ctx.st["m" + g.dataset.i] ?? -1) + 1) % 3);
+    const k = (st["m" + g.dataset.i] = ((st["m" + g.dataset.i] ?? -1) + 1) % 3);
     say(g, L3[g.dataset.i][k]); note(g.dataset.i === "1" ? "戳醒了正在打盹的同事。他立刻进入了状态。" : "同事认真地点了点头。"); found("mate");
   },
-  // 20:00
-  lamp(g){
-    const off = room.classList.toggle("off"); SFX[off ? "fold" : "tap"]();
-    if (off){
-      say(g, "下班！"); found("lamp");
-      if (!DAY.off){ DAY.off = 1; addEnergy(ENERGY.offwork); note(`关灯，走人。明天的事明天再说（下班的快乐 +${ENERGY.offwork}）。`); }
-      else note("关灯，走人。这次是真的。");
-    } else { say(g, "……再改一版"); note("灯又亮了。屏幕上的方案还在等你。"); }
-  },
+  lamp(g){ const sp = curSp(); mechTo(sp, sp.tab.p > .5 ? 0 : 1); },
   food(g){
-    if (DAY.ate){ say(g, "吃光了"); note("外卖盒空了，汤都喝完了。"); return; }
-    DAY.ate = 1; g.querySelector(".foodg").classList.add("ate"); SFX.good();
-    addEnergy(ENERGY.food); say(g, "吸溜——"); note(`凉了一半的外卖，也是热量。电量 +${ENERGY.food}。`); found("food");
+    if (DAY().ate){ say(g, "吃光了"); note("外卖盒空了，汤都喝完了。"); return; }
+    DAY().ate = 1; g.querySelector(".foodg").classList.add("ate"); SFX.good();
+    const got = addEnergy(ENERGY.food); say(g, "吸溜——"); note(`凉了一半的外卖，也是热量。电量 +${got}。`); found("food");
   },
   city(g){
     const dark = [...g.querySelectorAll(".cw:not(.lit)")];
@@ -1040,27 +1568,27 @@ const ACT = {
     const n = g.querySelectorAll(".cw.lit").length; SFX.tap();
     say(g, "对面也亮了"); note(`对面楼又亮了一盏灯。现在一共 ${n} 盏，大家都在加班。`); found("city");
   },
-  worker(g){ anim(g.querySelector(".jolt")); SFX.tap(); say(g, ["我没事", "再改……最后一版", "几点了？"][(ctx.st.wk = ((ctx.st.wk ?? -1) + 1) % 3)]); note("拍了拍自己的肩。辛苦了。"); },
-  // 23:30
+  worker(g){ const st = curSp().st; anim(g.querySelector(".jolt")); SFX.tap(); say(g, ["我没事", "再改……最后一版", "几点了？"][(st.wk = ((st.wk ?? -1) + 1) % 3)]); note("拍了拍自己的肩。辛苦了。"); },
   phone(g){
-    SFX.tap(); DAY.phone++;
-    if (energy > ENERGY.min) addEnergy(ENERGY.phone);
-    say(g, DAY.phone > 2 ? "手机 1%，我 0%" : "再刷五分钟");
-    note(DAY.phone > 2 ? "手机还剩 1% 的电，你也差不多。" : "短视频一条接一条，五分钟过去了半小时。"); found("phone");
+    SFX.tap(); DAY().phone++;
+    addEnergy(ENERGY.phone);
+    say(g, DAY().phone > 2 ? "手机 1%，我 0%" : "再刷五分钟");
+    note(DAY().phone > 2 ? "手机还剩 1% 的电，你也差不多。" : "短视频一条接一条，五分钟过去了半小时。");
   },
   setalarm(g){
     g.querySelector(".alarm").classList.add("set"); SFX.good(); say(g, "7:00，定好了");
     note("闹钟定好了。翻到下一页，就是新的一天。"); $("#next").classList.add("nudge"); found("setalarm");
   },
   star(g){ anim(g.querySelector(".shoot")); SFX.chime(); say(g, "许愿：明天不上班"); note("一颗流星划过窗外。愿望大概不会实现，但许了也不亏。"); found("star"); },
-  sleeper(g){ anim(g.querySelector(".zz")); anim(g.querySelector(".wig")); say(g, "躺平"); note("鞋都没脱，就这样睡吧。"); },
+  sleeper(g){ anim(curSp().q(".zz")); anim(g.querySelector(".wig")); say(g, "呼——"); note("再拉一下右页的拉杆，就能彻底躺平。"); },
   cal2(g){ SFX.tap(); say(g, "明天周二"); note("日历翻到了周二：又是周一的复刻。"); }
 };
 
-/* ================= 反馈：气泡、底部文案、电量 ================= */
+/* ================= 反馈：气泡、底部文案、清单、电量、时钟 ================= */
 const toastEl = $("#toast");
 function note(t){ toastEl.textContent = t; toastEl.classList.remove("pop"); void toastEl.offsetWidth; toastEl.classList.add("pop"); }
 function say(g, text){
+  if (!g) return;
   const r = g.getBoundingClientRect(), sr = stage.getBoundingClientRect();
   const b = document.createElement("div"); b.className = "bubble"; b.textContent = text;
   stage.appendChild(b);
@@ -1070,194 +1598,106 @@ function say(g, text){
   setTimeout(() => b.remove(), 2300);
 }
 function found(k){
-  const s = DAY.found[cur]; if (s.has(k)) return;
-  s.add(k);
-  qa(`.hot[data-act="${k}"]`).forEach(g => g.classList.add("got"));
-  slotL.querySelectorAll(`li[data-k="${k}"]`).forEach(li => li.classList.add("ok"));
-  syncChip();
-  if (s.size === SCENES[cur].todo.filter(([kk]) => kk).length){ setTimeout(() => SFX.chime(), 300); }
+  const sp = curSp(); if (!sp || sp.title) return;
+  const s = DAY().found[pageOf(cur)]; if (s.has(k)) return;
+  s.add(k); markGot(sp, k);
+  S.L.strips.forEach(st => st.lay.querySelectorAll(`li[data-k="${k}"]`).forEach(li => li.classList.add("ok")));
+  syncChip(); syncMini();
+  if (SCENES[pageOf(cur)].todo.every(([kk]) => s.has(kk))) setTimeout(() => SFX.chime(), 300);
 }
 function syncChip(){
-  const n = SCENES[cur].todo.length, got = SCENES[cur].todo.filter(([k]) => DAY.found[cur].has(k)).length;
+  if (cur < 0) return;
+  const sc = SCENES[pageOf(cur)], n = sc.todo.length, got = sc.todo.filter(([k]) => DAY().found[pageOf(cur)].has(k)).length;
   const chip = $("#chip"); chip.textContent = got === n ? "本页全找到了" : `本页彩蛋 ${got}/${n}`; chip.classList.toggle("all", got === n);
 }
-function addEnergy(d){ const old = energy; setEnergy(energy + d, d); return energy - old; }
-function setEnergy(v, delta){
-  const max = cur === SCENES.length - 1 ? ENERGY.floor : ENERGY.full;
+function syncMini(){
+  if (cur < 0) return;
+  const sc = SCENES[pageOf(cur)], fd = DAY().found[pageOf(cur)];
+  $("#mini").innerHTML = `<b>这页能玩</b>` + sc.todo.map(([k, t]) => `<span class="${fd.has(k) ? "ok" : ""}">${t}</span>`).join("");
+}
+function addEnergy(d){ const old = energy; setEnergy(energy + d, true); return energy - old; }
+function setEnergy(v, show){
+  const max = cur >= 0 && pageOf(cur) === NP - 1 ? ENERGY.floor : ENERGY.full;
   v = Math.round(Math.max(ENERGY.min, Math.min(max, v)));
   const real = v - energy; energy = v;
   $("#bFill").style.width = v + "%";
-  const col = v > 60 ? "#6fae73" : v > 30 ? "#f4b844" : v > 10 ? "#ee8a4f" : "#e2513f";
-  $("#bFill").style.setProperty("--bc", col);
+  $("#bFill").style.setProperty("--bc", v > 60 ? "#6fae73" : v > 30 ? "#f4b844" : v > 10 ? "#ee8a4f" : "#e2513f");
   $("#bNum").textContent = v + "%";
   $("#batt").setAttribute("aria-valuenow", v); $("#batt").classList.toggle("low", v <= 10);
-  $("#bMood").textContent = v >= 90 ? (cur === 0 ? "满电出门" : "精神满满") : v >= 60 ? "还行" : v >= 35 ? "有点累" : v >= 10 ? "快没电了" : "见底了";
-  if (delta && real){
+  $("#bMood").textContent = v >= 90 ? (cur <= 0 || pageOf(cur) === 0 ? "满电出门" : "精神满满") : v >= 60 ? "还行" : v >= 35 ? "有点累" : v >= 10 ? "快没电了" : "见底了";
+  if (show && real){
     const t = document.createElement("span"); t.className = "delta " + (real > 0 ? "pos" : "neg"); t.textContent = (real > 0 ? "+" : "") + real;
     $(".batt-tag").appendChild(t); setTimeout(() => t.remove(), 1400);
   }
 }
-let clockMin = SCENES[0].min;
-function setClock(i){
-  const target = (day - 1) * 1440 + SCENES[i].min;
-  clockMin = target;
-  $("#hh").style.transform = `rotate(${clockMin / 720 * 360}deg)`;
-  $("#mh").style.transform = `rotate(${clockMin / 60 * 360}deg)`;
-  $("#hTime").textContent = SCENES[i].time;
-  $("#hDay").textContent = `第 ${day} 天` + (i === 0 && day > 1 ? " · 满电重来" : "");
+function setClockMin(m){
+  $("#hh").style.transform = `rotate(${(m / 720 * 360).toFixed(2)}deg)`;
+  $("#mh").style.transform = `rotate(${(m / 60 * 360).toFixed(2)}deg)`;
+  const mm = Math.round(m) % 1440, h = Math.floor(mm / 60), mi = mm % 60;
+  $("#hTime").textContent = `${String(h).padStart(2, "0")}:${String(mi).padStart(2, "0")}`;
 }
+function applyTurn(from, to){
+  const pTo = pageOf(to);
+  if (from < 0){ note("拖住右页往左翻，或者按 →。房间会跟着纸一起立起来；页面前沿伸出来的纸条可以往下拉。"); }
+  else if (to === from + 1){
+    if (pTo === 0){ setEnergy(ENERGY.full, true); note("新的一天，满电重来！（彩蛋清单也重置了）"); }
+    else {
+      const old = energy; setEnergy(energy - ENERGY.drain[pTo], true);
+      note(pTo === NP - 1 ? "电量见底。再多咖啡也救不回来了，躺下吧。" : `${SCENES[pTo].time}，${SCENES[pTo].line}。电量 -${old - energy}。`);
+    }
+  } else if (to === from - 1){ setEnergy(energy + ENERGY.drain[pageOf(from)], true); note(`倒回 ${SCENES[pTo].time}。时光倒流，电量也回来一点。`); }
+  $("#hDay").textContent = `第 ${dayOf(to)} 天` + (pTo === 0 && dayOf(to) > 1 ? " · 满电重来" : "");
+  setStacks(pTo); syncNav(); syncMini();
+}
+function stackShadow(n, side){
+  const s = [];
+  for (let k = 1; k <= n; k++) s.push(`${(side * k * .9).toFixed(1)}px ${(k * 2.1).toFixed(1)}px 0 ${k % 2 ? "var(--stack-a)" : "var(--stack-b)"}`);
+  s.push(`${side * (n + 1)}px ${((n + 1) * 2.1 + 1).toFixed(1)}px 0 rgba(58,42,32,.35)`);
+  return s.join(",");
+}
+function setStacks(i){ $("#stackL").style.boxShadow = stackShadow(2 + i * 2, -1); $("#stackR").style.boxShadow = stackShadow(2 + (NP - 1 - i) * 2, 1); }
 
-/* ================= 翻页 ================= */
+/* ================= 时间轴 ================= */
 const tl = $("#tl");
 tl.innerHTML = SCENES.map((s, i) => `<button data-i="${i}" aria-label="翻到 ${s.time} ${s.place}">${s.time}</button>`).join("");
+tl.addEventListener("click", e => { const b = e.target.closest("button"); b && goTo(+b.dataset.i); });
 function syncNav(){
-  tl.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-current", i === cur ? "true" : "false"));
-  $("#prev").disabled = cur === 0;
-  $("#next").setAttribute("aria-label", cur === SCENES.length - 1 ? "新的一天" : "下一页");
-  const sc = SCENES[cur];
+  const pg = cur < 0 ? 0 : pageOf(cur);
+  tl.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-current", i === pg && cur >= 0 ? "true" : "false"));
+  $("#prev").disabled = !canBack();
+  $("#next").setAttribute("aria-label", pg === NP - 1 ? "新的一天" : "下一页");
+  const sc = SCENES[pg];
   $("#sTitle").innerHTML = `<em>${sc.time}</em>${sc.place}<span class="sub"><i> · </i>${sc.line}</span>`;
   syncChip();
 }
-const wait = ms => new Promise(r => setTimeout(r, ms));
-const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-function popTime(){ return still ? 0 : 60 + (SCENES[cur].props.length + 1) * 120 + POP_MS; }
-
-function enter(i){
-  ctx = makeCtx(i, room);
-  if (SCENES[i].key === "bedroom"){
-    if (!DAY.found[i].has("alarm")) startRing();
-  }
-  if (SCENES[i].key === "desk" && DAY.coffee >= ENERGY.coffeeMax){ const l = q(".lvl"); l && (l.style.transform = "scaleY(.15)"); q(".mug")?.classList.remove("hotcup"); }
-  if (SCENES[i].key === "overtime" && DAY.ate){ q(".foodg")?.classList.add("ate"); }
-}
-function leave(){ if (ctx){ ctx.clear(); } $("#next").classList.remove("nudge"); }
-
-async function popUp(el){
-  if (still){ el.classList.add("instant", "up"); return; }
-  await frame(); el.classList.add("up"); SFX.pop(Math.min(6, SCENES[cur].props.length + 2));
-  await wait(popTime());
-}
-async function foldDown(el){
-  if (still) return;
-  el.classList.remove("up", "sunny", "off"); SFX.fold();
-  await wait(FOLD_MS + (+getComputedStyle(el).getPropertyValue("--n") || 5) * 45);
-}
-
-async function go(t){
-  if (busy || t === cur) return;
-  const n = SCENES.length;
-  let newDay = false;
-  if (t >= n){ t = 0; newDay = true; }
-  if (t < 0) return;
-  busy = true; leave();
-  if (newDay) DAY = freshDay();              // 新的一天：先清空当天记录，再搭第一页
-  const fwd = newDay || t > cur, from = cur;
-  await foldDown(room);
-  const next = buildRoom(t);
-  const diaryNew = diaryHTML(t);
-  if (still){
-    fitEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
-    await wait(170);
-    slotR.innerHTML = ""; slotR.appendChild(next); slotL.innerHTML = diaryNew;
-  } else {
-    const leaf = document.createElement("div"); leaf.className = "leaf";
-    leaf.innerHTML = `<div class="lf front"><div class="paper"></div><div class="slotF" style="position:absolute;inset:0"></div><div class="shade"></div></div><div class="lf back"><div class="paper"></div><div class="slotB" style="position:absolute;inset:0"></div><div class="shade"></div></div>`;
-    const front = leaf.querySelector(".slotF"), back = leaf.querySelector(".slotB");
-    if (fwd){
-      front.appendChild(room);                 // 旧房间（已折平）跟着纸翻走
-      back.innerHTML = diaryNew;
-      slotR.appendChild(next);
-    } else {
-      front.appendChild(next);                 // 新房间在纸的正面，从左边翻过来
-      back.innerHTML = slotL.innerHTML;
-      slotL.innerHTML = diaryNew;
-    }
-    book.appendChild(leaf);
-    SFX.flip();
-    const from0 = fwd ? 0 : -180, to0 = fwd ? -180 : 0;
-    const kf = [{ transform: `translateZ(2px) rotateY(${from0}deg)` }, { transform: `translateZ(24px) rotateY(${(from0 + to0) / 2}deg)`, offset: .5 }, { transform: `translateZ(2px) rotateY(${to0}deg)` }];
-    const a = leaf.animate(kf, { duration: FLIP_MS, easing: "cubic-bezier(.45,.05,.35,1)", fill: "forwards" });
-    leaf.querySelector(".front .shade").animate([{ opacity: 0 }, { opacity: fwd ? .28 : 0, offset: .5 }, { opacity: fwd ? 0 : .28, offset: .5 }, { opacity: 0 }], { duration: FLIP_MS, fill: "forwards" });
-    leaf.querySelector(".back .shade").animate([{ opacity: 0 }, { opacity: .22, offset: .5 }, { opacity: 0 }], { duration: FLIP_MS, fill: "forwards" });
-    // 翻到一半时更新页角和电量
-    setTimeout(() => applyTurn(from, t, newDay), FLIP_MS * .45);
-    await a.finished;
-    if (fwd){ slotL.innerHTML = diaryNew; }
-    else { slotR.innerHTML = ""; slotR.appendChild(next); }
-    leaf.remove();
-  }
-  if (still) applyTurn(from, t, newDay);
-  room = next; cur = t; syncNav(); setStacks(t);
-  if (still) fitEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, fill: "forwards" });
-  await popUp(room);
-  enter(t);
-  busy = false;
-}
-function applyTurn(from, t, newDay){
-  if (newDay){
-    day++; cur = t; setEnergy(ENERGY.full); setClock(t);
-    note("新的一天，满电重来！（彩蛋清单也重置了）"); syncNav(); return;
-  }
-  let e = energy;
-  if (t > from) for (let k = from + 1; k <= t; k++) e -= ENERGY.drain[k];
-  else for (let k = t + 1; k <= from; k++) e += ENERGY.drain[k];
-  const old = energy; cur = t;
-  setEnergy(e); const d = energy - old;
-  if (d){ const s = document.createElement("span"); s.className = "delta " + (d > 0 ? "pos" : "neg"); s.textContent = (d > 0 ? "+" : "") + d; $(".batt-tag").appendChild(s); setTimeout(() => s.remove(), 1400); }
-  setClock(t); syncNav();
-  note(t === SCENES.length - 1 ? "电量见底。再多咖啡也救不回来了，躺下吧。" : t > from ? `${SCENES[t].time}，${SCENES[t].line}。电量 -${old - energy}。` : `倒回 ${SCENES[t].time}。时光倒流，电量也回来一点。`);
-}
-
-/* ================= 输入 ================= */
-$("#next").addEventListener("click", () => go(cur + 1));
-$("#prev").addEventListener("click", () => go(cur - 1));
-tl.addEventListener("click", e => { const b = e.target.closest("button"); b && go(+b.dataset.i); });
-addEventListener("keydown", e => {
-  if (e.key === "ArrowRight" || e.key === "PageDown"){ e.preventDefault(); go(cur + 1); }
-  else if (e.key === "ArrowLeft" || e.key === "PageUp"){ e.preventDefault(); go(cur - 1); }
-  else if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("hot")){ e.preventDefault(); hit(e.target); }
-});
-function hit(g){ if (busy || !room || !room.contains(g)) return; const f = ACT[g.dataset.act]; f && f(g); }
-stage.addEventListener("click", e => { if (swiped) return; const g = e.target.closest && e.target.closest(".hot"); g && hit(g); });
-let sx = 0, sy = 0, swiped = false, down = false;
-stage.addEventListener("pointerdown", e => { sx = e.clientX; sy = e.clientY; swiped = false; down = true; });
-stage.addEventListener("pointerup", e => {
-  if (!down) return; down = false;
-  const dx = e.clientX - sx, dy = e.clientY - sy;
-  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4){ swiped = true; go(cur + (dx < 0 ? 1 : -1)); setTimeout(() => swiped = false, 50); }
-});
 
 /* ================= 适配屏幕 ================= */
 function fit(){
   const W = stage.clientWidth;
   narrow = W < 720;
-  // 宽屏看整本跨页；窄屏只看右页上的房间。DH 是「墙顶到书前沿」的实际高度加一点边
-  const DW = narrow ? 450 : 1490, DH = 400, top = -62;
+  // 宽屏看整本跨页；窄屏以书脊为中心，只看两页靠里的半边（房间就在这里）
+  const DW = narrow ? 600 : 1490, DH = VIEW.h, top = VIEW.top;
   const mid = $("#mid"), cs = getComputedStyle($("#hud"));
-  const avail = mid.clientHeight - $("#hud").offsetHeight - parseFloat(cs.marginTop) - $("#foot").offsetHeight;
+  const avail = mid.clientHeight - $("#hud").offsetHeight - parseFloat(cs.marginTop) - $("#mini").offsetHeight - $("#foot").offsetHeight;
   const s = Math.max(.3, Math.min(W / DW, avail / DH, narrow ? 1.3 : 1.15));
+  fitScale = s;
   stage.style.height = Math.floor(DH * s) + "px";
   view.style.width = DW + "px"; view.style.height = DH + "px";
   fitEl.style.width = DW + "px"; fitEl.style.height = DH + "px";
   fitEl.style.transform = `translate(-50%,-50%) scale(${s.toFixed(4)})`;
-  const roomCx = 600 + GEO.fx + (GEO.fwF + 40) / 2;
-  book.style.left = (narrow ? DW / 2 - roomCx + 12 : (DW - 1200) / 2) + "px";   // 窄屏往右挪一点：侧墙透视后占得更宽
+  book.style.left = (DW / 2 - 600) + "px";
   book.style.top = top + "px";
-  view.style.perspectiveOrigin = `${DW / 2}px ${top + 100}px`;
+  view.style.perspectiveOrigin = `${DW / 2}px ${top + VIEW.eye}px`;
 }
 addEventListener("resize", fit);
 
-/* ================= 开场 ================= */
-(async function init(){
+/* ================= 开场：从扉页翻开 ================= */
+(function init(){
   fit();
-  slotL.innerHTML = diaryHTML(0);
-  room = buildRoom(0); slotR.appendChild(room);
-  setStacks(0); setEnergy(ENERGY.full); setClock(0); syncNav();
-  busy = true;
-  await wait(still ? 0 : 500);
-  await popUp(room);
-  enter(0);
-  busy = false;
+  setEnergy(ENERGY.full); setStacks(0); setClockMin(SCENES[0].min);
+  cur = -1; setRest(-1);
+  syncNav(); syncMini();
+  setTimeout(() => go(1), still ? 0 : 450);
 })();
 </script>
 </body>
