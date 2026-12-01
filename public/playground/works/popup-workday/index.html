@@ -268,7 +268,7 @@ button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
 .twk{animation:blink 2.4s steps(2) infinite}
 .twk:nth-child(2n){animation-delay:-1.2s}
 .set .atag{opacity:1}.atag{opacity:0;transition:opacity .4s}
-.torso{transform-origin:158px 46px;transform:rotate(62deg)}
+.torso{transform-origin:96px 52px;transform:rotate(42deg)}
 .slide{transform-box:fill-box}
 
 /* ============ 气泡 ============ */
@@ -785,12 +785,13 @@ const SCENES = [
   },
   props: [
     { at: [.271, .554], w: 200, h: 88, art: () => bedFrame(
-        P("M150,72 Q166,66 182,72 L182,76 L150,76Z", "#8f7cc0", 1.8) + E(48, 46, 17, 8, "#fffdf5", 1.8)
-        + P("M160,38 H186 V50 H160Z", "#4b4a5e") + E(190, 44, 4, 6, "#fffdf5", 1.6)
-        + `<g class="torso">`
-        + HOT("sleeper", "躺平", [56, 26, 104, 30], `<g class="wig">` + P("M58,32 H150 Q160,32 160,42 V52 H58Z", "#a9cdee") + Ln("M70,34 l4,12 4,-12", 2.4, "#e2513f")
-          + limb("M118,50 Q124,62 120,78", "#a9cdee", 5) + C(120, 80, 3.4, "#f6c9a3", 1.4) + `</g>`, { spark: false })
-        + head(50, 36, 11, "#4b3428", "tired") + limb("M58,40 L46,22", "#a9cdee", 5)
+        // 腿和鞋不动（鞋都没脱）；.torso 是上半身（含靠枕、头、胳膊、手机），按躺平的姿势画，绕髋部 (96, 52) 转起来就是靠着枕头坐着刷手机
+        E(48, 46, 17, 8, "#fffdf5", 1.8)
+        + P("M96,38 H178 Q184,38 184,44 V52 H96Z", "#c9a97a") + E(188, 45, 5, 7, "#fffdf5", 1.6)
+        + P("M128,72 Q150,64 176,70 L176,76 L128,76Z", "#8f7cc0", 1.8)
+        + `<g class="torso">` + E(36, 42, 16, 9, "#e6dcf6", 1.8)
+        + HOT("sleeper", "躺平", [56, 28, 52, 28], `<g class="wig">` + P("M58,32 H98 Q106,32 106,42 V54 H58Z", "#a9cdee") + Ln("M70,34 l4,12 4,-12", 2.4, "#e2513f") + `</g>`, { spark: false })
+        + head(48, 38, 11, "#4b3428", "tired") + limb("M66,40 L50,22", "#a9cdee", 5)
         + HOT("phone", "再刷五分钟", [34, 2, 22, 26], `<circle class="pglow" cx="44" cy="14" r="16" fill="#cfe8ff" opacity=".45"/>` + R(37, 4, 15, 21, "#22253a", 3, 1.8) + F("rect", { x: 39.5, y: 6.5, width: 10, height: 15, rx: 1 }, "#cfe8ff", 'class="pscr"'))
         + `</g><g class="zz">${Tx(70, 14, "Z", 15)}${Tx(82, 4, "z", 12)}${Tx(92, -4, "z", 10)}</g>`) },
     { at: [.483, .106], w: 64, h: 94, art: () => nightstand(HOT("setalarm", "定好闹钟", [6, 2, 52, 44], alarmClock("", `<g class="atag">${R(14, -24, 36, 18, "#a9cf94", 5, 1.6)}${Tx(32, -10, "7:00", 11)}</g>`))) }
@@ -944,7 +945,7 @@ const MECH = {
     } },
   night: { label: "拉杆躺平", color: "#8f7cc0", latch: true,
     pull(sp, p, st){
-      const t = sp.q(".torso"); if (t) t.style.transform = `rotate(${(62 * (1 - p)).toFixed(1)}deg)`;
+      const t = sp.q(".torso"); if (t) t.style.transform = `rotate(${(42 * (1 - p)).toFixed(1)}deg)`;
       if (p > .9 && !st.flat){ st.flat = 1; found("tab"); anim(sp.q(".zz")); say(sp.tabEl, "躺平"); note("慢慢躺下去，鞋都没脱。就这样睡吧。"); }
       if (p < .5) st.flat = 0;
     } }
