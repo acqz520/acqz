@@ -1,0 +1,956 @@
+<!doctype html>
+<!--
+  改造说明：水拓画 · Ink Marbling
+  单文件，不依赖脚本库，需要 WebGL 2。
+
+  改哪里（在文件里搜这些名字）：
+  - 墨色和水色：INKS（名字、颜色）、WATER
+  - 工具手感：TOOLS（drop 的大小和按住长大的速度、pick 和 comb 的 lam 影响拖出的纹路宽窄、comb 的 sp 是梳齿间距、swirl 的半径）
+  - 开场演示：intro；「来个花样」的几种做法：RECIPES，用到的动作 sBattal、sGelgit、sComb、sLine、sSwirl
+  - 撒墨：sprinkle 的数量和大小
+  - 拓印纸：PAPER_FS（纸色、纤维、吃墨不匀、漏墨白点），印章 seal，拓印尺寸 PRINT_SCALE
+  - 水面：COMP_FS（涟漪、反光、边缘阴影、换水的刮板 uWipe）
+  - 声音：SND（drip 滴墨、swish 划水、paper 铺纸）
+
+  别改坏：
+  - 墨的形变全在 INK_FS 里「从新往旧」逐个反推：每个动作都要写出逆映射，并把它的雅可比乘进 J，否则墨滴边缘的抗锯齿会糊或起锯齿
+  - 动作攒到 BAKE_AT 个或停手片刻后会烘焙进底图 base；还在变化的动作（live）不能烘焙，烘焙只能烘最前面连续一段
+  - 所有坐标都是托盘的逻辑坐标 TRAY.w × TRAY.h，和屏幕像素无关；底图存的是预乘颜色，alpha 是墨的覆盖率
+  - 试玩窗口里不能下载文件，存图要在新窗口单独打开；localStorage 读写都包了 try/catch
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>水拓画</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@900&text=%E6%B0%B4%E6%8B%93%E7%94%BB&display=swap" rel="stylesheet">
+<style>
+:root{--desk:#ece4d4;--desk2:#d9ccb4;--ink:#2a2420;--muted:#7a6c5d;--line:rgba(42,36,32,.16);--chip:#fffaf1;--chip-line:rgba(42,36,32,.1);--accent:#b3303b;--accent-ink:#fff;
+  --ui:system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;--title:"Noto Serif SC","Songti SC","STSong",serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--desk:#29231d;--desk2:#17130f;--ink:#f0e7d9;--muted:#a99a87;--line:rgba(240,231,217,.16);--chip:#332c25;--chip-line:rgba(240,231,217,.1);color-scheme:dark}}
+:root[data-theme="dark"]{--desk:#29231d;--desk2:#17130f;--ink:#f0e7d9;--muted:#a99a87;--line:rgba(240,231,217,.16);--chip:#332c25;--chip-line:rgba(240,231,217,.1);color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden}
+body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh;color:var(--ink);font-family:var(--ui);-webkit-font-smoothing:antialiased;
+  background:radial-gradient(1300px 900px at 50% 42%,var(--desk),var(--desk2));user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit}
+
+header{display:flex;align-items:center;gap:18px;padding:14px 20px 4px;min-width:0}
+.brand{flex:none}
+.brand h1{font:900 30px/1 var(--title);letter-spacing:.08em}
+.brand p{font-size:13px;color:var(--muted);margin-top:7px;max-width:330px;line-height:1.45}
+/* 晾绳：拓好的画夹在上面 */
+.line{flex:1;min-width:0;height:74px;position:relative;display:flex;align-items:flex-start;justify-content:flex-end;gap:12px;padding:6px 4px 0 10px;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+.line::-webkit-scrollbar{display:none}
+.line::before{content:"";position:absolute;left:0;right:0;top:11px;border-top:1.5px solid var(--line);border-radius:50%}
+.line .empty{font-size:12px;color:var(--muted);padding-top:20px;white-space:nowrap}
+.pin{flex:none;position:relative;border:0;padding:0;background:none;cursor:pointer;margin-top:8px;transform-origin:50% 0;animation:sway 3.5s ease-in-out infinite alternate}
+.pin:nth-child(2n){animation-delay:-1.4s}
+.pin img{display:block;height:54px;border-radius:1px;box-shadow:0 3px 8px rgba(0,0,0,.25)}
+.pin::before{content:"";position:absolute;left:50%;top:-7px;width:7px;height:16px;margin-left:-3.5px;border-radius:2px;background:linear-gradient(90deg,#b98b5b,#d8b082,#b98b5b);box-shadow:0 1px 2px rgba(0,0,0,.3);z-index:1}
+.pin.new{animation:drop .6s cubic-bezier(.3,1.5,.5,1),sway 3.5s ease-in-out .6s infinite alternate}
+@keyframes sway{from{transform:rotate(-1.6deg)}to{transform:rotate(1.6deg)}}
+@keyframes drop{from{transform:translateY(-60px) rotate(8deg);opacity:0}}
+.icon-btn{flex:none;width:38px;height:38px;border-radius:50%;border:1px solid var(--chip-line);background:var(--chip);display:grid;place-items:center;cursor:pointer}
+.icon-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn .off{display:none}.icon-btn[aria-pressed=false] .on{display:none}.icon-btn[aria-pressed=false] .off{display:block}
+
+main{position:relative;min-height:0;display:grid;place-items:center;padding:6px 16px}
+.tray{position:relative;padding:12px;border-radius:16px;perspective:1800px;
+  background:linear-gradient(150deg,#94633b 0%,#7a4d2b 45%,#5c3820 100%);
+  box-shadow:0 26px 50px -14px rgba(50,30,12,.5),0 3px 0 #4a2c17,inset 0 1px 0 rgba(255,235,200,.35),inset 0 -2px 0 rgba(0,0,0,.25)}
+.tray::after{content:"";position:absolute;inset:0;z-index:0;border-radius:inherit;pointer-events:none;opacity:.35;
+  background:repeating-linear-gradient(100deg,transparent 0 9px,rgba(0,0,0,.12) 9px 10px,transparent 10px 23px,rgba(255,220,170,.08) 23px 24px)}
+.well{position:relative;z-index:1;border-radius:5px;overflow:hidden;box-shadow:inset 0 2px 10px rgba(0,0,0,.45);background:#d8d0bd}
+#gl{display:block;touch-action:none;cursor:none}
+#ov{position:absolute;inset:0;pointer-events:none}
+.toast{position:absolute;left:50%;top:14px;translate:-50% -8px;z-index:3;max-width:calc(100% - 28px);padding:8px 14px;border-radius:99px;font-size:13px;line-height:1.35;
+  color:#2a2420;background:rgba(255,250,240,.86);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);box-shadow:0 4px 14px rgba(0,0,0,.18);
+  opacity:0;transition:opacity .3s,translate .3s;pointer-events:none;text-align:center}
+.toast.on{opacity:1;translate:-50% 0}
+.nogl{position:absolute;inset:0;display:grid;place-items:center;padding:24px;text-align:center;color:#3b322a;font-size:15px;line-height:1.6}
+
+/* 拓印纸：铺下去、揭起来翻面 */
+.paper{position:absolute;inset:12px;transform-origin:50% 0;transform-style:preserve-3d;z-index:4;pointer-events:none}
+.paper .face{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden;background:#f6f1e5;border-radius:2px;overflow:hidden;
+  box-shadow:0 18px 40px rgba(0,0,0,.28)}
+.paper .back img{width:100%;height:100%;display:block;transform:scaleY(-1);opacity:0;filter:blur(2px) saturate(.7);mix-blend-mode:multiply}
+.paper .back::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(0deg,transparent 0 3px,rgba(120,100,70,.035) 3px 4px)}
+.paper .front{transform:rotateX(180deg)}
+.paper .front img{width:100%;height:100%;display:block}
+
+footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 16px;padding:8px 16px calc(14px + env(safe-area-inset-bottom))}
+.inks{display:flex;gap:7px;padding:5px 8px;border-radius:99px;background:var(--chip);border:1px solid var(--chip-line)}
+.ink{width:28px;height:28px;border-radius:50%;border:0;padding:0;cursor:pointer;background:var(--c);
+  box-shadow:inset 0 -4px 7px rgba(0,0,0,.28),inset 0 2px 3px rgba(255,255,255,.35),0 1px 2px rgba(0,0,0,.25);transition:transform .15s}
+.ink:hover{transform:translateY(-2px)}
+.ink[aria-checked=true]{outline:2px solid var(--ink);outline-offset:3px}
+.tools{display:flex;gap:2px;padding:4px;border-radius:99px;background:var(--chip);border:1px solid var(--chip-line)}
+.tools button{border:0;background:none;border-radius:99px;padding:7px 12px 7px 10px;font-weight:650;font-size:13px;cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.tools button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.tools button[aria-pressed=true]{background:var(--ink);color:var(--chip)}
+.acts{display:flex;gap:8px}
+.acts button{border:1.5px solid var(--line);background:transparent;border-radius:99px;padding:7px 14px;font-weight:650;font-size:13px;cursor:pointer;white-space:nowrap}
+.acts button:hover{border-color:var(--ink)}
+.acts .primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);padding:7px 18px}
+.acts .primary:hover{border-color:var(--accent);filter:brightness(1.08)}
+body.busy footer button,body.busy .pin{pointer-events:none;opacity:.5}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.modal{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:20px;background:rgba(20,15,10,.55);backdrop-filter:blur(3px);-webkit-backdrop-filter:blur(3px)}
+.modal[hidden]{display:none}
+.modal .sheet{max-width:min(92vw,980px);display:flex;flex-direction:column;gap:12px;animation:pop .35s cubic-bezier(.3,1.3,.5,1)}
+@keyframes pop{from{transform:scale(.92);opacity:0}}
+.modal img{display:block;max-width:100%;max-height:calc(100dvh - 170px);margin:auto;box-shadow:0 24px 60px rgba(0,0,0,.45);border-radius:2px}
+.modal .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#f3eadb}
+.modal .row span{font-size:14px}
+.modal .row div{display:flex;gap:8px}
+.modal button{border:1.5px solid rgba(243,234,219,.5);background:transparent;color:#f3eadb;border-radius:99px;padding:8px 16px;font-weight:650;font-size:13px;cursor:pointer}
+.modal button.primary{background:#f3eadb;color:#2a2420;border-color:#f3eadb}
+.modal p{font-size:12.5px;color:#d9ccb8;line-height:1.5;min-height:1em}
+
+@media (max-width:720px){
+  header{padding:10px 14px 2px;gap:10px}
+  .brand h1{font-size:24px}
+  .brand p{display:none}
+  .line{height:58px}
+  .pin img{height:40px}
+  main{padding:4px 10px}
+  .tray{padding:9px;border-radius:12px}
+  .paper{inset:9px}
+  footer{gap:8px;padding:6px 10px calc(10px + env(safe-area-inset-bottom))}
+  .inks{gap:6px;padding:5px 7px}
+  .ink{width:26px;height:26px}
+  .tools button{padding:7px 9px;font-size:12.5px}
+  .acts{gap:6px}
+  .acts button{padding:7px 11px;font-size:12.5px}
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-drop" viewBox="0 0 24 24"><path d="M12 3c3.5 4.6 6 7.6 6 11a6 6 0 0 1-12 0c0-3.4 2.5-6.4 6-11z"/></symbol>
+  <symbol id="i-pick" viewBox="0 0 24 24"><path d="M5 19 17.5 6.5M15 4l5 5M4 20l1.3-3.8 2.5 2.5z"/></symbol>
+  <symbol id="i-comb" viewBox="0 0 24 24"><path d="M3 6h18M5 6v12M9 6v12M13 6v12M17 6v12M21 6v9"/></symbol>
+  <symbol id="i-swirl" viewBox="0 0 24 24"><path d="M12 12.5c0-1.2 1.6-1.6 2.4-.8 1.5 1.5.2 4-1.9 4.3-3 .4-5-2.4-4.3-5.1.9-3.6 5.3-5 8.4-3 3.7 2.3 3.6 8 .2 10.7"/></symbol>
+</svg>
+
+<header>
+  <div class="brand">
+    <h1>水拓画</h1>
+    <p>在一盘水上滴墨、划线、梳理，再铺一张纸拓下来。每张都只有一次。</p>
+  </div>
+  <div class="line" id="line" aria-label="晾着的拓片"><span class="empty">拓好的画会晾在这根绳上</span></div>
+  <button class="icon-btn" id="snd" aria-pressed="true" aria-label="音效">
+    <svg class="on" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+    <svg class="off" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>
+  </button>
+</header>
+
+<main id="stage">
+  <div class="tray" id="tray">
+    <div class="well" id="well">
+      <canvas id="gl" aria-label="水盘：滴墨、划线、梳理、搅旋涡"></canvas>
+      <canvas id="ov" aria-hidden="true"></canvas>
+      <div class="toast" id="toast" role="status"></div>
+    </div>
+    <div class="paper" id="paper" hidden>
+      <div class="face back"><img id="soak" alt=""></div>
+      <div class="face front"><img id="pfront" alt=""></div>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="inks" id="inks" role="radiogroup" aria-label="墨色"></div>
+  <div class="tools" id="tools" role="toolbar" aria-label="工具">
+    <button data-tool="drop" aria-pressed="true"><svg><use href="#i-drop"/></svg>滴墨</button>
+    <button data-tool="pick" aria-pressed="false"><svg><use href="#i-pick"/></svg>尖笔</button>
+    <button data-tool="comb" aria-pressed="false"><svg><use href="#i-comb"/></svg>梳子</button>
+    <button data-tool="swirl" aria-pressed="false"><svg><use href="#i-swirl"/></svg>旋涡</button>
+  </div>
+  <div class="acts">
+    <button id="sprinkle">撒一层</button>
+    <button id="recipe">来个花样</button>
+    <button id="clear">换水</button>
+    <button id="print" class="primary">拓印</button>
+  </div>
+</footer>
+
+<div class="modal" id="modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="拓好的画">
+    <img id="big" alt="拓好的水拓画">
+    <div class="row"><span id="cap"></span><div><button id="save">存成图片</button><button id="close" class="primary">晾起来</button></div></div>
+    <p id="msg"></p>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const frame = () => new Promise(r => requestAnimationFrame(r));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
+
+/* ============ 托盘、墨色、工具 ============ */
+const stageEl = $("#stage"), well = $("#well");
+const ASPECT = stageEl.clientWidth / Math.max(1, stageEl.clientHeight), LAND = ASPECT >= .95;
+// 托盘的逻辑尺寸，所有坐标都按它算；短边固定 840，长边按打开时的屏幕比例取，不随窗口缩放再变
+const TRAY = LAND ? { w: Math.round(840 * Math.min(1.6, Math.max(1.15, ASPECT))), h: 840 }
+                  : { w: 840, h: Math.round(840 / Math.min(.85, Math.max(.56, ASPECT))) };
+const W = TRAY.w, H = TRAY.h;
+const WATER = "#d8d0bd";                                           // 加了胶的水，带一点米色
+const INKS = [
+  { name: "靛青", c: "#25376a" }, { name: "胭脂", c: "#b3303b" }, { name: "藤黄", c: "#e3b13a" }, { name: "松绿", c: "#2d6957" },
+  { name: "赭石", c: "#b6703a" }, { name: "群青", c: "#3d72b8" }, { name: "墨黑", c: "#1d1b1f" }, { name: "月白", c: "#f7f1e3" },
+];
+const TOOLS = {
+  drop:  { size: 46, grow: 85, max: 190, trail: 42, tip: "点一下滴一滴，按住越久晕得越大，拖着走会一路滴" },
+  pick:  { lam: 15, tip: "在水面上划，墨跟着笔尖拉出尖角" },
+  comb:  { lam: 6.5, sp: 34, tip: "一排梳齿一起走：竖着来回划几道，再横着拉一遍，就是细梳纹" },
+  swirl: { minR: 70, maxR: 320, tip: "按住一点，绕着它画圈，越画越旋" },
+};
+const MAXOPS = 96, BAKE_AT = 40;
+const state = { tool: "drop", ink: 0 };
+let ops = [], gesture = null, dirty = true, lastEdit = 0, printing = false, dropsSince = 0;
+const edit = () => { dirty = true; lastEdit = performance.now(); };
+
+/* ============ WebGL ============ */
+const cv = $("#gl"), ov = $("#ov"), oc = ov.getContext("2d");
+const gl = cv.getContext("webgl2", { antialias: false, alpha: false, premultipliedAlpha: false });
+if (!gl) {
+  well.insertAdjacentHTML("beforeend", '<div class="nogl">这个浏览器没有开启 WebGL 2，水盘画不出来。<br>换新版 Chrome、Edge、Safari 或 Firefox 再试。</div>');
+  throw new Error("no webgl2");
+}
+const VS = `#version 300 es
+out vec2 vUv;
+void main(){ vec2 p = vec2(float((gl_VertexID & 1) << 2) - 1., float((gl_VertexID & 2) << 1) - 1.); vUv = p * .5 + .5; gl_Position = vec4(p, 0., 1.); }`;
+
+/* 墨层：从最新的动作往回推，算出这个像素的墨原来在哪；碰到墨滴就是那滴的颜色，都没碰到就去底图取。
+   J 是「屏幕上挪一个像素，在旧坐标里挪多少」，用它给墨滴边缘做精确的抗锯齿。 */
+const INK_FS = `#version 300 es
+precision highp float; precision highp int;
+uniform highp sampler2D uOps;
+uniform sampler2D uBase;
+uniform int uN, uCubic;
+uniform vec2 uTray, uRes;
+uniform vec4 uView;
+in vec2 vUv; out vec4 o;
+// 底图取色：一个像素反推回去盖住好几个纹素时（细线被挤、被剪切），按 J 给的覆盖范围取 mipmap，细线才不会断成虚点；
+// 否则烘焙时用三次插值，烘焙多次也不发糊
+vec4 baseAt(vec2 q, mat2 J){
+  if (q.x < 0. || q.y < 0. || q.x > uTray.x || q.y > uTray.y) return vec4(0);
+  vec2 uv = q / uTray, gx = J[0] / uTray, gy = J[1] / uTray, sz = vec2(textureSize(uBase, 0));
+  if (uCubic == 0 || max(length(gx * sz), length(gy * sz)) > 1.5) return textureGrad(uBase, uv, gx, gy);
+  vec2 t = uv * sz - .5, f = fract(t);
+  ivec2 i0 = ivec2(floor(t)), mx = ivec2(sz) - 1;
+  vec2 w0 = f * (-.5 + f * (1. - .5 * f)), w1 = 1. + f * f * (-2.5 + 1.5 * f), w2 = f * (.5 + f * (2. - 1.5 * f)), w3 = f * f * (-.5 + .5 * f);
+  float wx[4] = float[4](w0.x, w1.x, w2.x, w3.x), wy[4] = float[4](w0.y, w1.y, w2.y, w3.y);
+  vec4 acc = vec4(0), lo = vec4(1), hi = vec4(0);
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    vec4 s = texelFetch(uBase, clamp(i0 + ivec2(i - 1, j - 1), ivec2(0), mx), 0);
+    acc += s * wx[i] * wy[j];
+    if ((i == 1 || i == 2) && (j == 1 || j == 2)) { lo = min(lo, s); hi = max(hi, s); }
+  }
+  return clamp(acc, lo, hi);
+}
+void main(){
+  vec2 q = mix(uView.xy, uView.zw, vUv);
+  vec2 px = (uView.zw - uView.xy) / uRes;
+  mat2 J = mat2(px.x, 0., 0., px.y);
+  vec3 acc = vec3(0); float w = 1.;
+  for (int i = uN - 1; i >= 0; i--) {
+    vec4 a = texelFetch(uOps, ivec2(0, i), 0), b = texelFetch(uOps, ivec2(1, i), 0);
+    int t = int(a.x + .5);
+    if (t == 0) {                       // 墨滴：落下时把周围的墨按面积往外推
+      vec2 c = a.yz, d = q - c; float r = a.w;
+      if (r < .01) continue;
+      float L2 = max(dot(d, d), 1e-8), L = sqrt(L2), r2 = r * r;
+      if (L2 <= r2) { acc += w * b.rgb; w = 0.; break; }
+      vec2 g = (d / L) * J;
+      float al = clamp(.5 - (L - r) / max(length(g), 1e-6), 0., 1.);
+      if (al > 0.) { acc += w * al * b.rgb; w *= 1. - al; if (w < .002) break; }
+      float k = max(sqrt(1. - r2 / L2), 1e-4);
+      J = (mat2(k) + (r2 / (k * L2 * L2)) * outerProduct(d, d)) * J;
+      q = c + d * k;
+    } else if (t == 1) {                // 尖笔 / 梳子：沿笔划方向拖动，离齿越远拖得越少
+      vec2 A = a.yz, M = b.xy - A; float lam = a.w, sp = b.z, Lz = length(M);
+      if (Lz < .01) continue;
+      vec2 T = M / Lz, N = vec2(-T.y, T.x), rel = q - A;
+      float s1 = dot(rel, T), pn = dot(rel, N), E = lam * 3. + Lz * .6;
+      if (s1 <= -E || s1 >= Lz) continue;
+      float off = sp > 0. ? pn - sp * floor(pn / sp + .5) : pn;
+      float wv = exp(-abs(off) / lam), dw = -wv / lam * sign(off);
+      if (wv > .97) { wv = .97; dw = 0.; }
+      float wl = wv * Lz, s0, ds, dwv;
+      if (s1 < wl) { float k = 1. + wl / E; s0 = (s1 - wl) / k; ds = 1. / k; dwv = -Lz * (E + s1) / (E * k * k); }
+      else { float m = 1. - wv; s0 = (s1 - wl) / m; ds = 1. / m; dwv = (s1 - Lz) / (m * m); }
+      J = (mat2(1.) + outerProduct(T, (ds - 1.) * T + dwv * dw * N)) * J;
+      q += T * (s0 - s1);
+    } else {                            // 旋涡：离中心越近转得越多
+      vec2 c = a.yz, d = q - c; float th = a.w, R = b.x, r2 = dot(d, d) / (R * R);
+      if (r2 > 16.) continue;
+      float phi = -th * exp(-r2), cs = cos(phi), sn = sin(phi);
+      mat2 Rm = mat2(cs, sn, -sn, cs);
+      vec2 rd = Rm * d;
+      J = (Rm + outerProduct(vec2(-rd.y, rd.x), phi * (-2. / (R * R)) * d)) * J;
+      q = c + rd;
+    }
+  }
+  vec4 bs = w > 0. ? baseAt(q, J) : vec4(0);
+  o = vec4(acc + w * bs.rgb, 1. - w + w * bs.a);
+}`;
+
+/* 水面：墨层叠在水色上，加涟漪、反光、盘边阴影，换水时有一块刮板扫过去 */
+const COMP_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uInk; uniform vec2 uTray; uniform vec3 uWater; uniform vec4 uRip[8]; uniform int uRipN; uniform float uWipe;
+in vec2 vUv; out vec4 o;
+void main(){
+  vec2 uv = vec2(vUv.x, 1. - vUv.y), p = uv * uTray, disp = vec2(0); float h = 0.;
+  for (int i = 0; i < uRipN; i++) {
+    vec4 r = uRip[i]; vec2 d = p - r.xy; float L = length(d) + 1e-3, x = L - (r.w + r.z * 250.);
+    float wv = sin(x * .12) * exp(-r.z * 2.8) * exp(-x * x / 1600.);
+    disp += d / L * wv * 2.4; h += wv;
+  }
+  vec4 ink = texture(uInk, (p + disp) / uTray);
+  vec3 col = uWater * (1. - ink.a) + ink.rgb;
+  if (uWipe > -100.) {
+    col = mix(uWater, col, smoothstep(uWipe - 1.5, uWipe + 1.5, p.x));
+    float bar = exp(-pow((p.x - uWipe - 7.) / 6., 2.));
+    col = mix(col, vec3(.95, .93, .87), bar * .9);
+  }
+  col += h * .055;
+  float edge = min(min(p.x, p.y), min(uTray.x - p.x, uTray.y - p.y));
+  col *= mix(.78, 1., smoothstep(0., 34., edge));
+  col += .05 * smoothstep(0., 1., 1. - abs(uv.x * .7 + uv.y - .6) * 2.4);
+  o = vec4(col, 1.);
+}`;
+
+/* 拓印纸：纸色、纤维、吃墨不匀，偶尔有气泡留下的小白点 */
+const PAPER_FS = `#version 300 es
+precision highp float;
+uniform sampler2D uInk; uniform vec2 uRes; uniform float uSeed;
+in vec2 vUv; out vec4 o;
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+void main(){
+  vec4 ink = texture(uInk, vUv);
+  vec2 px = vUv * uRes;
+  vec3 paper = vec3(.966, .947, .902);
+  float fib = noise(px * vec2(.7, .045) + uSeed) * .55 + noise(px * .3) * .45;
+  float blot = noise(px * .01 + uSeed * 7.) * .6 + noise(px * .03 - uSeed) * .4;
+  float a = ink.a * (.88 + .12 * blot);
+  float bub = smoothstep(.93, .97, noise(px * .05 + uSeed * 3.)) * smoothstep(.55, .75, noise(px * .004 + uSeed));
+  a *= 1. - bub * .9;
+  vec3 c = ink.a > .001 ? ink.rgb / ink.a : paper;
+  vec3 col = mix(paper, c * (.93 + .1 * blot), a);
+  col *= .972 + .05 * fib;
+  o = vec4(col, 1.);
+}`;
+
+function compile(fs) {
+  const p = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+    gl.attachShader(p, s);
+  }
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const locs = {};
+  return { p, u: n => (n in locs ? locs[n] : (locs[n] = gl.getUniformLocation(p, n))) };
+}
+const P = { ink: compile(INK_FS), comp: compile(COMP_FS), paper: compile(PAPER_FS) };
+gl.bindVertexArray(gl.createVertexArray());
+
+function makeTex(w, h, internal, format, type, filter) {
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, internal, w, h, 0, format, type, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+function target(w, h) {
+  const t = makeTex(w, h, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, gl.LINEAR), f = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  return { t, f, w, h, free() { gl.deleteTexture(t); gl.deleteFramebuffer(f); } };
+}
+const opsData = new Float32Array(MAXOPS * 12);
+const opsTex = makeTex(3, MAXOPS, gl.RGBA32F, gl.RGBA, gl.FLOAT, gl.NEAREST);
+// 底图分辨率是托盘的 2 倍左右，烘焙时用三次插值重采样，烘焙多次也不发糊
+const BS = Math.min(2, Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), 2560) / Math.max(W, H));
+const base = [0, 1].map(() => target(Math.round(W * BS), Math.round(H * BS)));
+const ANISO = gl.getExtension("EXT_texture_filter_anisotropic");
+for (const b of base) {
+  gl.bindTexture(gl.TEXTURE_2D, b.t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+  if (ANISO) gl.texParameterf(gl.TEXTURE_2D, ANISO.TEXTURE_MAX_ANISOTROPY_EXT, Math.min(8, gl.getParameter(ANISO.MAX_TEXTURE_MAX_ANISOTROPY_EXT)));
+  gl.generateMipmap(gl.TEXTURE_2D);
+}
+const mip = t => { gl.bindTexture(gl.TEXTURE_2D, t); gl.generateMipmap(gl.TEXTURE_2D); };
+let cur = 0, inkT = null;
+
+function pack(list) {
+  opsData.fill(0);
+  list.forEach((o, i) => {
+    const k = i * 12;
+    if (o.t === 0) opsData.set([0, o.x, o.y, o.r, o.c[0], o.c[1], o.c[2], 0], k);
+    else if (o.t === 1) opsData.set([1, o.ax, o.ay, o.lam, o.bx, o.by, o.sp, 0], k);
+    else opsData.set([2, o.x, o.y, o.th, o.R, 0, 0, 0], k);
+  });
+  gl.bindTexture(gl.TEXTURE_2D, opsTex);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 3, MAXOPS, gl.RGBA, gl.FLOAT, opsData);
+}
+function renderInk(list, dst, view, cubic) {
+  pack(list);
+  const pr = P.ink;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f); gl.viewport(0, 0, dst.w, dst.h); gl.useProgram(pr.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, opsTex);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, base[cur].t);
+  gl.uniform1i(pr.u("uOps"), 0); gl.uniform1i(pr.u("uBase"), 1);
+  gl.uniform1i(pr.u("uN"), list.length); gl.uniform1i(pr.u("uCubic"), cubic ? 1 : 0);
+  gl.uniform2f(pr.u("uTray"), W, H); gl.uniform2f(pr.u("uRes"), dst.w, dst.h);
+  gl.uniform4f(pr.u("uView"), ...view);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+const FULL = [0, 0, W, H];
+function bake(k) {                       // 把最前面 k 个动作画进底图
+  if (k <= 0) return;
+  renderInk(ops.slice(0, k), base[1 - cur], FULL, true);
+  cur = 1 - cur; mip(base[cur].t); ops.splice(0, k); dirty = true;
+}
+function clearAll() {
+  ops = []; gesture = null; dropsSince = 0;
+  for (const b of base) { gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); mip(b.t); }
+  edit();
+}
+const firstLive = () => { const i = ops.findIndex(o => o.live); return i < 0 ? ops.length : i; };
+function finalize(o) { if (o.t === 0) { o.r = o.R; o.hold = false; } o.live = false; }
+
+/* ============ 涟漪和换水 ============ */
+const ripples = [], ripData = new Float32Array(32);
+const ripple = (x, y, r) => { ripples.push({ x, y, r, age: 0 }); if (ripples.length > 8) ripples.shift(); };
+const wipe = { on: false, x: 0 };
+const WATER_RGB = hex(WATER);
+function composite() {
+  const pr = P.comp;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.useProgram(pr.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, inkT.t); gl.uniform1i(pr.u("uInk"), 0);
+  gl.uniform2f(pr.u("uTray"), W, H); gl.uniform3f(pr.u("uWater"), ...WATER_RGB);
+  ripData.fill(0); ripples.forEach((r, i) => ripData.set([r.x, r.y, r.age, r.r], i * 4));
+  gl.uniform4fv(pr.u("uRip"), ripData); gl.uniform1i(pr.u("uRipN"), ripples.length);
+  gl.uniform1f(pr.u("uWipe"), wipe.on ? wipe.x : -1e3);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ============ 尺寸 ============ */
+let scale = 1, dpr = 1;
+function layout() {
+  const r = stageEl.getBoundingClientRect(), pad = innerWidth <= 720 ? 18 : 24;
+  const aw = r.width - 2 * (innerWidth <= 720 ? 10 : 16) - pad, ah = r.height - 12 - pad;
+  scale = Math.max(.1, Math.min(aw / W, ah / H));
+  const cw = Math.floor(W * scale), ch = Math.floor(H * scale);
+  for (const c of [cv, ov]) { c.style.width = cw + "px"; c.style.height = ch + "px"; }
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = ov.width = Math.round(cw * dpr); cv.height = ov.height = Math.round(ch * dpr);
+  if (inkT) inkT.free();
+  inkT = target(cv.width, cv.height);
+  dirty = true; ovDirty = true;
+}
+let ovDirty = true;
+addEventListener("resize", layout);
+
+/* ============ 声音 ============ */
+const SND = {
+  ctx: null, on: lsGet("marble-sound") !== "0", sv: 0,
+  init() {
+    if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
+    try {
+      const C = window.AudioContext || window.webkitAudioContext; const c = this.ctx = new C();
+      this.out = c.createGain(); this.out.gain.value = .8; this.out.connect(c.destination);
+      const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+      const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+      this.bp = c.createBiquadFilter(); this.bp.type = "bandpass"; this.bp.frequency.value = 700; this.bp.Q.value = .8;
+      this.sw = c.createGain(); this.sw.gain.value = 0;
+      src.connect(this.bp).connect(this.sw).connect(this.out); src.start();
+    } catch (e) { this.ctx = null; }
+  },
+  drip(r) {                                // 水滴声：一声往上挑的「啵」
+    const c = this.ctx; if (!this.on || !c) return;
+    const t = c.currentTime, o = c.createOscillator(), g = c.createGain(), f = Math.max(320, 1100 - r * 4.5) * rnd(.9, 1.1);
+    o.type = "sine"; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * 2.3, t + .06);
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.16, t + .006); g.gain.exponentialRampToValueAtTime(.001, t + .13);
+    o.connect(g).connect(this.out); o.start(t); o.stop(t + .15);
+  },
+  swish(v) {                               // 划水声跟着手速走
+    if (!this.sw) return;
+    this.sv += (v - this.sv) * .25;
+    const t = this.ctx.currentTime;
+    this.sw.gain.setTargetAtTime(this.on ? Math.min(.13, this.sv * .00012) : 0, t, .04);
+    this.bp.frequency.setTargetAtTime(420 + Math.min(1600, this.sv * .6), t, .06);
+  },
+  paper(dur = .5, f = 1400) {              // 纸铺下去、揭起来的沙沙声
+    const c = this.ctx; if (!this.on || !c) return;
+    const t = c.currentTime, s = c.createBufferSource(), lp = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noise; lp.type = "lowpass"; lp.frequency.value = f;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.12, t + dur * .3); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    s.connect(lp).connect(g).connect(this.out); s.start(t, rnd(0, 1)); s.stop(t + dur + .05);
+  },
+};
+const sndBtn = $("#snd");
+sndBtn.setAttribute("aria-pressed", String(SND.on));
+sndBtn.onclick = () => { SND.on = !SND.on; sndBtn.setAttribute("aria-pressed", String(SND.on)); lsSet("marble-sound", SND.on ? "1" : "0"); SND.init(); };
+addEventListener("pointerdown", () => SND.init(), { capture: true });
+addEventListener("keydown", () => SND.init(), { capture: true });
+
+/* ============ 动作 ============ */
+const inkRGB = i => hex(INKS[i].c);
+let speed = 0;
+function addDrop(x, y, c, R, hold = false) {
+  const o = { t: 0, x, y, r: 0, R, c, live: true, hold, born: performance.now() };
+  ops.push(o); edit(); dropsSince++; ripple(x, y, R * .6); SND.drip(R); return o;
+}
+function dropG(p) {
+  const T = TOOLS.drop, c = inkRGB(state.ink);
+  const o = addDrop(p.x, p.y, c, T.size * rnd(.9, 1.1), true);
+  let last = { ...p };
+  return {
+    op: o, tool: "drop",
+    move(q) {
+      if (Math.hypot(q.x - last.x, q.y - last.y) < T.trail) return;
+      o.hold = false; addDrop(q.x, q.y, c, rnd(13, 22)); last = { ...q };
+    },
+    end() { o.hold = false; },
+  };
+}
+function strokeG(p, tool) {
+  const T = TOOLS[tool];
+  const mk = (a, b) => { const o = { t: 1, ax: a.x, ay: a.y, bx: b.x, by: b.y, lam: T.lam, sp: T.sp || 0, live: true }; ops.push(o); return o; };
+  let prev = { ...p };
+  const g = {
+    op: mk(p, p), tool, dir: null,
+    move(q) {
+      const mx = q.x - prev.x, my = q.y - prev.y, ml = Math.hypot(mx, my);
+      if (ml < 2.5) return;
+      const o = g.op, sx = o.bx - o.ax, sy = o.by - o.ay, sl = Math.hypot(sx, sy);
+      const turn = sl > 6 ? Math.acos(Math.max(-1, Math.min(1, (sx * mx + sy * my) / (sl * ml)))) : 0;
+      if (!o.live || turn > .38 || sl > 170) { o.live = false; g.op = mk(prev, q); }   // 拐弯了就从这里接一段新的
+      else { o.bx = q.x; o.by = q.y; }
+      g.dir = [mx / ml, my / ml]; prev = { ...q }; speed += ml * 60; edit();
+    },
+    end() {
+      const o = g.op;
+      if (Math.hypot(o.bx - o.ax, o.by - o.ay) < .5) ops = ops.filter(x => x !== o);
+      o.live = false; edit();
+    },
+  };
+  return g;
+}
+function swirlG(p) {
+  const S = TOOLS.swirl, o = { t: 2, x: p.x, y: p.y, th: 0, R: S.minR, live: true };
+  ops.push(o);
+  let la = null, lp = { ...p };
+  return {
+    op: o, tool: "swirl",
+    move(q) {
+      const dx = q.x - o.x, dy = q.y - o.y, L = Math.hypot(dx, dy);
+      speed += Math.hypot(q.x - lp.x, q.y - lp.y) * 60; lp = { ...q };
+      if (L < 8) return;
+      const a = Math.atan2(dy, dx);
+      if (la !== null) { let d = a - la; d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; o.th += d; }
+      la = a; o.R = Math.max(o.R, Math.min(S.maxR, L * 1.1)); edit();
+    },
+    end() { o.live = false; if (Math.abs(o.th) < .01) ops = ops.filter(x => x !== o); edit(); },
+  };
+}
+const startG = (p, tool) => tool === "drop" ? dropG(p) : tool === "swirl" ? swirlG(p) : strokeG(p, tool);
+
+async function sprinkle(c, n, g) {
+  for (let i = 0; i < n; i++) {
+    if (g !== undefined && g !== gen) return;
+    addDrop(rnd(-10, W + 10), rnd(-10, H + 10), c, 9 + Math.pow(Math.random(), 1.7) * 32);
+    await sleep(24);
+  }
+}
+
+/* ============ 指针 ============ */
+let hover = null;
+const toTray = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale }; };
+cv.addEventListener("pointerdown", e => {
+  if (printing) return;
+  if (scripting) cancel();
+  cv.setPointerCapture(e.pointerId);
+  const p = toTray(e); hover = p;
+  if (gesture) gesture.end();
+  gesture = startG(p, state.tool); ovDirty = true;
+});
+cv.addEventListener("pointermove", e => {
+  const p = toTray(e); hover = p; ovDirty = true;
+  if (gesture && !scripting) gesture.move(p);
+});
+const up = e => { if (gesture && !scripting) { gesture.end(); gesture = null; } if (e.pointerType !== "mouse") hover = null; ovDirty = true; };
+cv.addEventListener("pointerup", up);
+cv.addEventListener("pointercancel", up);
+cv.addEventListener("pointerleave", e => { if (!gesture) { hover = null; ovDirty = true; } });
+
+/* ============ 光标层：笔尖、梳齿、旋涡圈 ============ */
+const vp = { on: false, x: 0, y: 0, tool: "drop" };
+function drawOverlay() {
+  if (!ovDirty) return; ovDirty = false;
+  oc.clearRect(0, 0, ov.width, ov.height);
+  const pt = vp.on ? vp : hover; if (!pt || printing) return;
+  const tool = vp.on ? vp.tool : (gesture ? gesture.tool : state.tool), s = scale * dpr, x = pt.x * s, y = pt.y * s;
+  oc.lineWidth = 1.5 * dpr;
+  const ring = (r, col) => { oc.beginPath(); oc.arc(x, y, r, 0, 7); oc.strokeStyle = "rgba(255,255,255,.75)"; oc.lineWidth = 3 * dpr; oc.stroke(); oc.strokeStyle = col; oc.lineWidth = 1.5 * dpr; oc.stroke(); };
+  const dot = (cx, cy, r, col) => { oc.beginPath(); oc.arc(cx, cy, r, 0, 7); oc.fillStyle = col; oc.fill(); };
+  if (tool === "drop") {
+    const busy = gesture && gesture.tool === "drop";
+    if (!busy) ring(TOOLS.drop.size * s * .55, INKS[state.ink].c);
+    dot(x, y, 2.5 * dpr, "rgba(40,30,20,.8)");
+  } else if (tool === "pick") {
+    ring(9 * dpr, "rgba(40,30,20,.7)"); dot(x, y, 2.5 * dpr, "rgba(40,30,20,.9)");
+  } else if (tool === "comb") {
+    const d = (gesture && gesture.dir) || vp.dir || [1, 0], n = [-d[1], d[0]], sp = TOOLS.comb.sp * s, L = Math.hypot(ov.width, ov.height);
+    oc.beginPath(); oc.moveTo(x - n[0] * L, y - n[1] * L); oc.lineTo(x + n[0] * L, y + n[1] * L);
+    oc.strokeStyle = "rgba(120,80,40,.35)"; oc.lineWidth = 6 * dpr; oc.stroke();
+    for (let k = -Math.ceil(L / sp); k <= Math.ceil(L / sp); k++) dot(x + n[0] * k * sp, y + n[1] * k * sp, 2.2 * dpr, "rgba(40,30,20,.75)");
+  } else {
+    const o = gesture && gesture.tool === "swirl" ? gesture.op : null;
+    if (o) {
+      const cx = o.x * s, cy = o.y * s;
+      oc.setLineDash([5 * dpr, 6 * dpr]); oc.beginPath(); oc.arc(cx, cy, o.R * s, 0, 7);
+      oc.strokeStyle = "rgba(40,30,20,.45)"; oc.stroke(); oc.setLineDash([]);
+      dot(cx, cy, 3 * dpr, "rgba(40,30,20,.6)");
+    } else {
+      oc.beginPath(); for (let a = 0; a < 12; a += .2) { const r = (2 + a * 1.4) * dpr; oc.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); }
+      oc.strokeStyle = "rgba(40,30,20,.6)"; oc.stroke();
+    }
+    dot(x, y, 2.5 * dpr, "rgba(40,30,20,.9)");
+  }
+}
+
+/* ============ 主循环 ============ */
+let lastT = performance.now();
+function tick(now) {
+  const dt = Math.min(.05, (now - lastT) / 1000); lastT = now;
+  for (const o of ops) if (o.t === 0 && o.live) {             // 墨滴落下后很快晕开，然后越来越慢
+    if (o.hold) o.R = Math.min(TOOLS.drop.max, o.R + TOOLS.drop.grow * dt);
+    const e = (now - o.born) / 1000;
+    o.r = o.R * Math.sqrt(1 - Math.exp(-e * 9));
+    if (!o.hold && e > .75) finalize(o);
+    dirty = true;
+  }
+  if (ops.length >= MAXOPS - 4) {                                // 快满了：让其它还在动的都定下来
+    for (const o of ops) if (o.live && !(gesture && o === gesture.op)) finalize(o);
+    bake(firstLive());
+  } else {
+    const k = firstLive();
+    if (ops.length >= BAKE_AT && k >= 8) bake(k);
+    else if (!gesture && !scripting && k === ops.length && ops.length >= 6 && now - lastEdit > 500) bake(k);
+  }
+  for (const r of ripples) r.age += dt;
+  while (ripples.length && ripples[0].age > 1.8) ripples.shift();
+  if (wipe.on) {
+    wipe.x += dt * (W + 80) / .75;
+    if (wipe.x > W + 30) { wipe.on = false; clearAll(); }
+  }
+  if (dirty) renderInk(ops, inkT, FULL, false);
+  if (dirty || ripples.length || wipe.on || compDirty) composite();
+  dirty = false; compDirty = false;
+  if (gesture || vp.on) ovDirty = true;
+  drawOverlay();
+  speed *= .8; SND.swish(speed);
+  requestAnimationFrame(tick);
+}
+let compDirty = true;
+
+/* ============ 演示脚本 ============ */
+let gen = 0, scripting = false;
+const STOP = {};
+function cancel() {
+  gen++; scripting = false; vp.on = false; vp.dir = null; ovDirty = true;
+  if (gesture) { gesture.end(); gesture = null; }
+}
+async function run(fn) {
+  cancel(); const g = gen; scripting = true;
+  try { await fn(g); } catch (e) { if (e !== STOP) console.error(e); }
+  finally { if (g === gen) { scripting = false; vp.on = false; vp.dir = null; ovDirty = true; } }
+}
+const chk = g => { if (g !== gen) throw STOP; };
+function along(pts, d) {
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i], l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (d <= l || i === pts.length - 1) { const u = l ? Math.min(1, d / l) : 1; return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u }; }
+    d -= l;
+  }
+  return pts[0];
+}
+async function sLine(g, pts, tool, dur) {               // 让虚拟笔沿一条折线走
+  chk(g);
+  let total = 0; for (let i = 1; i < pts.length; i++) total += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  vp.on = true; vp.tool = tool; vp.x = pts[0].x; vp.y = pts[0].y; vp.dir = null;
+  gesture = startG(pts[0], tool);
+  const t0 = performance.now();
+  try {
+    for (;;) {
+      await frame(); chk(g);
+      const u = Math.min(1, (performance.now() - t0) / dur), p = along(pts, u * total);
+      vp.x = p.x; vp.y = p.y; vp.dir = gesture.dir; gesture.move(p);
+      if (u >= 1) break;
+    }
+  } finally { if (gesture) { gesture.end(); gesture = null; } }
+}
+async function sBattal(g, inks, n, rmin = 20, rmax = 62, gap = 12) {   // 撒底：一种颜色撒一层
+  vp.on = true; vp.tool = "drop";
+  for (const i of inks) for (let k = 0; k < n; k++) {
+    chk(g);
+    const x = rnd(-20, W + 20), y = rnd(-20, H + 20);
+    vp.x = x; vp.y = y; addDrop(x, y, inkRGB(i), rmin + Math.pow(Math.random(), 1.4) * (rmax - rmin));
+    await sleep(gap);
+  }
+}
+async function sGelgit(g, step, dur = 170) {            // 竖着来回划：一道往下、一道往上
+  let k = 0;
+  for (let x = step / 2; x < W; x += step, k++) {
+    const a = { x, y: -12 }, b = { x, y: H + 12 };
+    await sLine(g, k % 2 ? [b, a] : [a, b], "pick", dur);
+  }
+}
+const sComb = (g, dur = 1300) => sLine(g, [{ x: -30, y: H / 2 }, { x: W + 30, y: H / 2 }], "comb", dur);
+async function sSwirl(g, c, R, turns, dur) {
+  const pts = [c], n = Math.ceil(Math.abs(turns) * 40);
+  for (let i = 0; i <= n; i++) { const a = turns * 2 * Math.PI * i / n; pts.push({ x: c.x + Math.cos(a) * R, y: c.y + Math.sin(a) * R }); }
+  await sLine(g, pts, "swirl", dur);
+}
+const grid = (cols, rows) => { const out = []; for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) out.push({ x: W * (i + .5) / cols, y: H * (j + .5) / rows }); return out; };
+const RECIPES = [
+  { name: "细梳纹", async run(g) {
+    await sBattal(g, [0, 2, 1, 7], 26);
+    await sGelgit(g, W / 17);
+    await sComb(g);
+  } },
+  { name: "郁金香", async run(g) {
+    await sBattal(g, [3, 7, 5], 34, 14, 38, 8);
+    const cs = LAND ? grid(3, 2) : grid(2, 3);
+    for (const c of cs) {
+      vp.x = c.x; vp.y = c.y;
+      for (const [i, r] of [[1, 66], [7, 54], [2, 42], [0, 30]]) { chk(g); addDrop(c.x, c.y, inkRGB(i), r); await sleep(110); }
+    }
+    await sleep(500);
+    for (const c of cs) {
+      await sLine(g, [{ x: c.x, y: c.y + 170 }, { x: c.x, y: c.y - 45 }], "pick", 460);
+      for (const s of [-1, 1]) await sLine(g, [{ x: c.x + s * 60, y: c.y + 150 }, { x: c.x + s * 22, y: c.y + 14 }], "pick", 300);
+    }
+  } },
+  { name: "旋涡", async run(g) {
+    await sBattal(g, [5, 1, 2, 7], 26);
+    const cs = LAND ? [[.22, .3], [.55, .62], [.82, .3], [.3, .78], [.8, .8]] : [[.3, .2], [.7, .38], [.3, .58], [.7, .78], [.4, .9]];
+    let k = 0;
+    for (const [u, v] of cs) await sSwirl(g, { x: W * u, y: H * v }, rnd(110, 150), (k++ % 2 ? -1 : 1) * 1.15, 900);
+  } },
+  { name: "波浪", async run(g) {
+    vp.on = true; vp.tool = "drop";
+    const cols = [0, 7, 1, 2, 3, 7];
+    let row = 0;
+    for (let y = 20; y < H; y += 74, row++) for (let x = (row % 2) * 35; x < W + 40; x += 70) {
+      chk(g); vp.x = x; vp.y = y; addDrop(x, y, inkRGB(cols[row % cols.length]), 40); await sleep(14);
+    }
+    await sleep(600);
+    const pts = []; for (let x = -30; x <= W + 30; x += 12) pts.push({ x, y: H / 2 + Math.sin(x / W * Math.PI * 4) * 60 });
+    await sLine(g, pts, "comb", 2200);
+  } },
+];
+let recipeIdx = 0;
+
+/* ============ 拓印 ============ */
+const PRINT_SCALE = 1.25, prints = [];
+let printInk = null, printOut = null;
+const sealFont = () => document.fonts && document.fonts.load ? document.fonts.load('900 40px "Noto Serif SC"', "水拓").catch(() => {}) : Promise.resolve();
+function seal(g, w, h) {                              // 右下角盖一个小红印
+  const s = Math.round(w * .05), x = w - s - w * .035, y = h - s - h * .05;
+  g.save(); g.translate(x + s / 2, y + s / 2); g.rotate(-.05);
+  g.fillStyle = "rgba(168,32,40,.9)"; g.beginPath();
+  if (g.roundRect) g.roundRect(-s / 2, -s / 2, s, s, s * .12); else g.rect(-s / 2, -s / 2, s, s);
+  g.fill();
+  g.fillStyle = "#f6efe2"; g.font = `900 ${Math.round(s * .4)}px "Noto Serif SC","Songti SC","STSong",serif`;
+  g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText("水", 0, -s * .2); g.fillText("拓", 0, s * .22);
+  g.restore();
+}
+function makePrint() {
+  const pw = Math.round(W * PRINT_SCALE), ph = Math.round(H * PRINT_SCALE), m = 16;
+  if (!printInk) { printInk = target(pw, ph); printOut = target(pw, ph); }
+  // 纸是扣在水面上拓的，揭起来翻过来看，图案上下颠倒：视图的 y 从托盘底边取到顶边
+  renderInk(ops, printInk, [m, H - m, W - m, m], true);
+  const pr = P.paper;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, printOut.f); gl.viewport(0, 0, pw, ph); gl.useProgram(pr.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, printInk.t); gl.uniform1i(pr.u("uInk"), 0);
+  gl.uniform2f(pr.u("uRes"), pw, ph); gl.uniform1f(pr.u("uSeed"), Math.random() * 100);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const px = new Uint8Array(pw * ph * 4);
+  gl.readPixels(0, 0, pw, ph, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  const c = document.createElement("canvas"); c.width = pw; c.height = ph;
+  const g = c.getContext("2d");
+  g.putImageData(new ImageData(new Uint8ClampedArray(px.buffer), pw, ph), 0, 0);
+  const bare = c.toDataURL("image/jpeg", .8);           // 透过纸背看到的那一面还没盖印
+  seal(g, pw, ph);
+  return { url: c.toDataURL("image/jpeg", .9), bare };
+}
+const anim = (el, kf, opt) => el.animate(kf, { fill: "forwards", ...opt }).finished.catch(() => {});
+async function printIt() {
+  if (printing || wipe.on) return;
+  cancel();
+  for (const o of ops) finalize(o);
+  if (!dropsSince) { toast("水面上还没有墨，先滴几滴"); return; }
+  printing = true; document.body.classList.add("busy"); ovDirty = true;
+  await sealFont();
+  const { url, bare } = makePrint();
+  const paper = $("#paper"), soak = $("#soak"), front = $("#pfront");
+  soak.src = bare; front.src = url; soak.style.opacity = 0;
+  paper.hidden = false;
+  SND.paper(.7, 900);
+  await anim(paper, [{ transform: "translateY(-4%) rotateX(78deg)", opacity: 0 }, { transform: "translateY(0) rotateX(0deg)", opacity: 1 }],
+    { duration: 750, easing: "cubic-bezier(.3,.7,.4,1)" });
+  await anim(soak, [{ opacity: 0 }, { opacity: .34 }], { duration: 650, easing: "ease-out" });
+  clearAll();                                              // 墨都吃进纸里了
+  await sleep(250);
+  SND.paper(.8, 2000);
+  await anim(paper, [
+    { transform: "translateY(0) translateZ(0) rotateX(0deg)" },
+    { transform: "translateY(40%) translateZ(160px) rotateX(90deg)", offset: .5 },
+    { transform: "translateY(100%) translateZ(0) rotateX(180deg)" },
+  ], { duration: 1000, easing: "cubic-bezier(.45,.05,.35,1)" });
+  await sleep(250);
+  const n = prints.length ? prints[prints.length - 1].n + 1 : 1;
+  const d = new Date(), when = `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+  const item = { url, n, when };
+  prints.push(item);
+  openPrint(item, true);
+  await anim(paper, [{ opacity: 1 }, { opacity: 0 }], { duration: 300 });
+  paper.hidden = true; paper.getAnimations().forEach(a => a.cancel()); soak.getAnimations().forEach(a => a.cancel());
+  printing = false; document.body.classList.remove("busy");
+}
+
+/* ============ 晾绳和大图 ============ */
+const modal = $("#modal"), line = $("#line");
+let shown = null, pendingHang = null;
+function openPrint(item, fresh) {
+  shown = item; pendingHang = fresh ? item : null;
+  $("#big").src = item.url; $("#cap").textContent = `第 ${item.n} 张 · ${item.when}`; $("#msg").textContent = "";
+  $("#close").textContent = fresh ? "晾起来" : "收好";
+  modal.hidden = false; $("#close").focus();
+}
+function closePrint() {
+  modal.hidden = true;
+  if (pendingHang) hang(pendingHang);
+  pendingHang = null;
+  toast("水面清空了，再来一张");
+}
+function hang(item) {
+  line.querySelector(".empty")?.remove();
+  const b = document.createElement("button");
+  b.className = "pin new"; b.setAttribute("aria-label", `看第 ${item.n} 张`);
+  b.innerHTML = `<img alt="" src="${item.url}">`;
+  b.onclick = () => openPrint(item, false);
+  line.prepend(b);
+  while (line.children.length > 8) { const last = line.lastElementChild; const it = prints.find(p => last.querySelector("img").src === p.url); line.removeChild(last); if (it) prints.splice(prints.indexOf(it), 1); }
+  line.scrollLeft = 0;
+}
+$("#close").onclick = closePrint;
+modal.addEventListener("click", e => { if (e.target === modal) closePrint(); });
+addEventListener("keydown", e => { if (e.key === "Escape" && !modal.hidden) closePrint(); });
+$("#save").onclick = () => {
+  const msg = $("#msg");
+  if (!shown) return;
+  if (inFrame) { msg.textContent = "展厅的试玩窗口不允许下载文件：右键上面的画「图片另存为」，手机长按保存；也可以在新窗口单独打开本作品再存。"; return; }
+  try {
+    const a = document.createElement("a"); a.href = shown.url; a.download = `ink-marble-${shown.n}.jpg`;
+    document.body.append(a); a.click(); a.remove();
+    msg.textContent = "已开始下载；没反应的话，右键上面的画另存。";
+  } catch (e) { msg.textContent = "下载被浏览器拦了：右键上面的画「另存为」即可。"; }
+};
+
+/* ============ 工具条 ============ */
+let toastT = 0;
+function toast(s, ms = 3200) {
+  const t = $("#toast"); t.textContent = s; t.classList.add("on");
+  clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), ms);
+}
+const inksEl = $("#inks");
+INKS.forEach((k, i) => {
+  const b = document.createElement("button");
+  b.className = "ink"; b.style.setProperty("--c", k.c); b.setAttribute("role", "radio");
+  b.setAttribute("aria-checked", String(i === state.ink)); b.setAttribute("aria-label", k.name); b.title = k.name;
+  b.onclick = () => setInk(i);
+  inksEl.append(b);
+});
+function setInk(i) {
+  state.ink = i; [...inksEl.children].forEach((b, j) => b.setAttribute("aria-checked", String(j === i)));
+  if (state.tool !== "drop") setTool("drop", true);
+  toast(`${INKS[i].name}：点水面滴墨，或者点「撒一层」`, 2200); ovDirty = true;
+}
+function setTool(t, quiet) {
+  state.tool = t;
+  document.querySelectorAll("#tools button").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tool === t)));
+  if (!quiet) toast(TOOLS[t].tip);
+  ovDirty = true;
+}
+document.querySelectorAll("#tools button").forEach(b => b.onclick = () => { if (scripting) cancel(); setTool(b.dataset.tool); });
+addEventListener("keydown", e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || !modal.hidden) return;
+  const t = { 1: "drop", 2: "pick", 3: "comb", 4: "swirl" }[e.key];
+  if (t) setTool(t);
+});
+$("#sprinkle").onclick = () => { if (scripting) cancel(); sprinkle(inkRGB(state.ink), 22, gen); };
+$("#clear").onclick = () => { if (printing) return; cancel(); for (const o of ops) finalize(o); wipe.on = true; wipe.x = -40; SND.paper(.6, 700); };
+$("#print").onclick = printIt;
+$("#recipe").onclick = () => {
+  if (printing) return;
+  const r = RECIPES[recipeIdx++ % RECIPES.length];
+  $("#recipe").textContent = `来个花样 · ${RECIPES[recipeIdx % RECIPES.length].name}`;
+  toast(`示范「${r.name}」：随时点水面就能接手`);
+  run(async g => {
+    for (const o of ops) finalize(o);
+    wipe.on = true; wipe.x = -40;
+    while (wipe.on) { await frame(); chk(g); }
+    await r.run(g);
+    vp.on = false; ovDirty = true;
+    toast(`「${r.name}」做好了，点「拓印」把它拓下来`);
+  });
+};
+
+/* ============ 开场：撒一层底，再竖着来回划，留给你横着梳一遍 ============ */
+async function intro(g) {
+  await sleep(350);
+  await sBattal(g, [0, 1, 2, 7], 26);
+  await sleep(250);
+  await sGelgit(g, W / 15, 150);
+  vp.on = false; ovDirty = true;
+  setTool("comb", true);
+  await sleep(2600); chk(g);
+  toast("换好梳子了：从左往右横着拉一遍试试", 5000);
+}
+
+layout();
+requestAnimationFrame(tick);
+$("#recipe").textContent = `来个花样 · ${RECIPES[0].name}`;
+run(intro);
+</script>
+</body>
+</html>
