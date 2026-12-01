@@ -15,6 +15,7 @@
   - 卡包外观：skin 模板，CSS 的 .pack、.pack-top、.pack-body
   - 撕包手感：pointermove 里的 drag.w * .85，pointerup 里的 p > .55；动画在 tear
   - 发牌排版：layout；翻牌：flip、doFlip、bigReveal（人物冲出卡框在 bigReveal 里 fg.animate）
+  - 特写背景：CSS 的 .glow（聚光灯 .spot、地面光 .floor、飘浮光斑 .mote，光斑数量在 stage 下面那段 length: 34）和 .streak
   - 音效：SND（Web Audio 合成），静音存在 localStorage 的 pack-sound
 
   自己的插画怎么拆成两层：用收藏卡作品里的 tools/layers.swift（macOS 14+ 自带 Vision 抠图），
@@ -198,10 +199,21 @@ header{position:relative}
 .ring{position:absolute;left:50%;top:50%;width:40px;height:40px;border-radius:50%;translate:-50% -50%;border:5px solid var(--gc,#fff);pointer-events:none;z-index:9}
 .fxstage{position:fixed;inset:0;z-index:15;pointer-events:none}
 .fxstage[hidden]{display:none}
-.fxstage .dim{position:absolute;inset:0;pointer-events:auto;background:radial-gradient(circle at 50% 46%,rgba(16,8,36,.55),rgba(4,2,10,.94) 70%);opacity:0}
-.fxstage .godrays{position:absolute;left:50%;top:46%;width:240vmax;height:240vmax;translate:-50% -50%;opacity:0;mix-blend-mode:screen;
-  background:repeating-conic-gradient(from 0deg,var(--gc) 0 3deg,transparent 3deg 13deg);
-  -webkit-mask:radial-gradient(closest-side,#000 0%,rgba(0,0,0,.5) 25%,transparent 60%);mask:radial-gradient(closest-side,#000 0%,rgba(0,0,0,.5) 25%,transparent 60%);animation:spin 22s linear infinite}
+.fxstage .dim{position:absolute;inset:0;pointer-events:auto;opacity:0;
+  background:radial-gradient(70vmax 60vmax at 50% 46%,color-mix(in srgb,var(--gc) 18%,#140a2a) 0%,rgba(10,5,22,.94) 55%,rgba(3,2,8,.98) 100%)}
+/* 舞台光（.glow 整体淡入淡出）：顶上一束聚光灯打在卡上、卡下一圈地面光、四周慢慢往上飘的光斑 */
+.fxstage .glow{position:absolute;inset:0;opacity:0}
+.glow .spot{position:absolute;left:50%;top:-12vh;width:calc(var(--sw) * 2.3);height:calc(58vh + var(--sw) * .55);translate:-50% 0;filter:blur(22px);mix-blend-mode:screen}
+.glow .spot::before{content:"";position:absolute;inset:0;clip-path:polygon(40% 0,60% 0,100% 100%,0 100%);
+  background:linear-gradient(to bottom,rgba(255,255,255,.55),color-mix(in srgb,var(--gc) 55%,transparent) 45%,color-mix(in srgb,var(--gc) 20%,transparent) 85%,transparent)}
+.glow .floor{position:absolute;left:50%;top:calc(46% + var(--sw) * .74);width:calc(var(--sw) * 2);height:calc(var(--sw) * .42);translate:-50% -50%;border-radius:50%;
+  background:radial-gradient(closest-side,color-mix(in srgb,var(--gc) 75%,#fff),color-mix(in srgb,var(--gc) 35%,transparent) 45%,transparent);mix-blend-mode:screen}
+.glow .mote{position:absolute;left:var(--x);top:var(--y);width:var(--d);aspect-ratio:1;border-radius:50%;opacity:var(--o);mix-blend-mode:screen;
+  background:radial-gradient(circle,#fff 0 12%,var(--gc) 35%,transparent 70%);filter:blur(var(--b));animation:rise var(--t) linear var(--dl) infinite}
+@keyframes rise{from{transform:translateY(0)}to{transform:translateY(-34vh)}}
+/* 爆点时横穿屏幕的一道镜头光 */
+.fxstage .streak{position:absolute;left:50%;top:46%;width:150vw;height:10px;translate:-50% -50%;opacity:0;mix-blend-mode:screen;
+  background:radial-gradient(closest-side,#fff,color-mix(in srgb,var(--gc) 80%,#fff) 30%,color-mix(in srgb,var(--gc) 40%,transparent) 60%,transparent)}
 .fxstage .halo{position:absolute;left:50%;top:46%;width:min(90vw,720px);aspect-ratio:1;translate:-50% -50%;border-radius:50%;opacity:0;
   background:radial-gradient(circle,var(--gc) 0%,color-mix(in srgb,var(--gc) 40%,transparent) 30%,transparent 65%)}
 .fxstage .shock{position:absolute;left:50%;top:46%;width:60px;height:60px;translate:-50% -50%;border-radius:50%;border:8px solid #fff;box-shadow:0 0 30px 8px var(--gc);opacity:0}
@@ -240,7 +252,7 @@ header{position:relative}
 </div>
 <div class="flash" id="flash"></div>
 <div class="fxstage" id="fxstage" hidden>
-  <div class="dim"></div><div class="godrays"></div><div class="halo"></div><div class="shock"></div>
+  <div class="dim"></div><div class="glow"><div class="spot"></div><div class="floor"></div></div><div class="halo"></div><div class="shock"></div><div class="streak"></div>
   <div class="show" id="show"></div>
   <div class="banner" id="banner"><b></b><span></span></div>
 </div>
@@ -516,6 +528,10 @@ function ring(s, color) {
 
 /* ============ 主角特写：全息和金卡飞到屏幕中央，暗场蓄力 → 定格 → 旋转翻面 → 冲击波 + 横幅 → 飞回原位 ============ */
 const stage = $("#fxstage"), show = $("#show"), banner = $("#banner");
+stage.querySelector(".glow").insertAdjacentHTML("beforeend", Array.from({ length: 34 }, () => {
+  const d = 4 + Math.random() ** 2 * 26;   // 大多是小光点，少数大的虚化光斑
+  return `<i class="mote" style="--x:${(Math.random() * 100).toFixed(1)}%;--y:${(30 + Math.random() * 80).toFixed(1)}%;--d:${d.toFixed(1)}px;--b:${(d > 16 ? 3 : 0.5).toFixed(1)}px;--o:${(.35 + Math.random() * .55).toFixed(2)};--t:${(7 + Math.random() * 9).toFixed(1)}s;--dl:${(-Math.random() * 16).toFixed(1)}s"></i>`;
+}).join(""));
 async function bigReveal(s) {
   const rk = s.dataset.r, R = RAR[rk], gold = rk === "gold";
   const sw = Math.min(innerWidth * .62, innerHeight * .5 / 1.46 * 1.4, 360);
@@ -530,8 +546,8 @@ async function bigReveal(s) {
   fl.style.transition = "none"; fl.style.transform = "rotateY(0deg)"; tl.style.animation = "none";
   show.querySelector(".shaker").appendChild(tl);
   const aura = show.querySelector(".aura"), shaker = show.querySelector(".shaker");
-  const [dim, rays, halo, shock] = ["dim", "godrays", "halo", "shock"].map(c => stage.querySelector("." + c));
-  [dim, rays, halo, shock, banner].forEach(el => el.getAnimations().forEach(a => a.cancel()));
+  const [dim, rays, halo, shock, streak] = ["dim", "glow", "halo", "shock", "streak"].map(c => stage.querySelector("." + c));
+  [dim, rays, halo, shock, streak, banner].forEach(el => el.getAnimations().forEach(a => a.cancel()));
   s.style.visibility = "hidden"; stage.hidden = false;
 
   // 飞到中央 + 暗场
@@ -542,7 +558,7 @@ async function bigReveal(s) {
   const T = R.charge * 1000;
   SND.charge(R.charge + .15);
   aura.animate([{ opacity: 0, scale: .6 }, { opacity: 1, scale: 1.15 }], { duration: T, easing: "ease-in", fill: "forwards" });
-  rays.animate([{ opacity: 0 }, { opacity: .35 }], { duration: T, easing: "ease-in", fill: "forwards" });
+  rays.animate([{ opacity: 0 }, { opacity: .55 }], { duration: T, easing: "ease-in", fill: "forwards" });
   halo.animate([{ opacity: 0, scale: .4 }, { opacity: .55, scale: .9 }], { duration: T, easing: "ease-in", fill: "forwards" });
   const steps = Math.round(T / 45), k = [];
   for (let i = 0; i <= steps; i++) { const a = 1 + (i / steps) ** 2 * (gold ? 14 : 9); k.push({ transform: `translate(${(Math.random() - .5) * a}px,${(Math.random() - .5) * a}px) rotate(${(Math.random() - .5) * a * .35}deg)` }); }
@@ -558,7 +574,8 @@ async function bigReveal(s) {
   flash(gold ? 1 : .7);
   quake(gold ? 22 : 14, gold ? 700 : 500);
   shock.animate([{ opacity: 1, width: "60px", height: "60px", borderWidth: "14px" }, { opacity: 0, width: "180vmax", height: "180vmax", borderWidth: "1px" }], { duration: 900, easing: "cubic-bezier(.1,.75,.3,1)" });
-  rays.animate([{ opacity: .35 }, { opacity: 1, offset: .15 }, { opacity: .75 }], { duration: 1400, fill: "forwards" });
+  rays.animate([{ opacity: .55 }, { opacity: 1, offset: .15 }, { opacity: .85 }], { duration: 1400, fill: "forwards" });
+  streak.animate([{ opacity: 0, transform: "scaleX(.2)" }, { opacity: 1, transform: "scaleX(1)", offset: .18 }, { opacity: 0, transform: "scaleX(1.1) scaleY(.4)" }], { duration: 900, easing: "ease-out" });
   halo.animate([{ opacity: .55, scale: .9 }, { opacity: 1, scale: 1.25, offset: .2 }, { opacity: .7, scale: 1.05 }], { duration: 1400, fill: "forwards" });
   aura.animate([{ opacity: 1 }, { opacity: .7 }], { duration: 1400, fill: "forwards" });
   const cols = gold ? ["#ffd23f", "#fff3c4", "#ff9d00", "#ffffff"] : ["#ff2e88", "#ffcf3a", "#39ffb0", "#3ab8ff", "#b03aff", "#ffffff"];
