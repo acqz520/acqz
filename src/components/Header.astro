@@ -5,6 +5,7 @@ import IconMenuDeep from "@/assets/icons/IconMenuDeep.svg";
 import IconArchive from "@/assets/icons/IconArchive.svg";
 import IconSunHigh from "@/assets/icons/IconSunHigh.svg";
 import IconSearch from "@/assets/icons/IconSearch.svg";
+import IconSparkles from "@/assets/icons/IconSparkles.svg";
 import IconMoon from "@/assets/icons/IconMoon.svg";
 import IconX from "@/assets/icons/IconX.svg";
 import LinkButton from "./LinkButton.astro";
@@ -108,14 +109,6 @@ const isActive = (path: string) => {
         </li>
         <li class="col-span-2">
           <a
-            href={getRelativeLocaleUrl(locale, "ask")}
-            class:list={{ "active-nav": isActive("/ask") }}
-          >
-            {t.nav.ask}
-          </a>
-        </li>
-        <li class="col-span-2">
-          <a
             href={getRelativeLocaleUrl(locale, "guestbook")}
             class:list={{ "active-nav": isActive("/guestbook") }}
           >
@@ -154,6 +147,30 @@ const isActive = (path: string) => {
             </li>
           )
         }
+        <li class="col-span-2">
+          <LinkButton
+            href={getRelativeLocaleUrl(locale, "ask")}
+            class:list={[
+              "focus-outline flex size-full justify-center p-3 lg:relative lg:size-8 lg:p-0",
+              { "active-nav": isActive("/ask") },
+            ]}
+            title={t.nav.ask}
+            aria-label={t.nav.ask}
+          >
+            <IconSparkles
+              class="hidden lg:absolute lg:top-1/2 lg:left-1/2 lg:block lg:size-6 lg:-translate-x-1/2 lg:-translate-y-1/2"
+            />
+            <span class="lg:sr-only">{t.nav.ask}</span>
+            {
+              isActive("/ask") && (
+                <IconUnderline
+                  aria-hidden="true"
+                  class="scale-125 max-lg:hidden lg:absolute lg:bottom-0 lg:w-6"
+                />
+              )
+            }
+          </LinkButton>
+        </li>
         {
           features.search !== false && (
             <li class="col-span-1 flex items-center justify-center">
