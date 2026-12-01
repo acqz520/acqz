@@ -28,7 +28,7 @@
   - 弹簧手感：SPRING（tab 拉杆、flap 翻翻页，都是 [刚度, 阻尼]）
   - 点物件的次要交互：ACT（键名是 HOT 的第一个参数）
   - 电量：ENERGY（full、drain 进入每间扣多少、floor 最后一间压到多少、coffee、coffeeMax、snooze、food、offwork……）
-  - 书在屏幕上多大：fit 和 measureBook（把所有页角、地板顶点、纸条投影一遍，取包围盒），CAM.pad 留白
+  - 书在屏幕上多大：fit 和 measureBook（把正对镜头那一间的墙角、地板顶点、纸条投影一遍，取包围盒；两侧书页堆允许出画），CAM.pad 留白
   - 声音：SFX（Web Audio 现场合成：拖动的沙沙声 rustle 跟速度走、房间张到 90° 的 snap、闹钟、成功音；静音存 localStorage 的 MUTE_KEY）
   - 配色：:root 的 token，暗色在 prefers-color-scheme 和 [data-theme="dark"] 两处各写一遍
 
@@ -1364,19 +1364,24 @@ function flapGeom(sp){
   sp.flapK = Math.hypot(cam.s * vdot(m, cam.R), cam.s * vdot(m, cam.U)) * fp.h;
   [sp.underF, sp.flapF, sp.flapBk].forEach(F => fade(F, g.rise));
 }
-// 把所有页角、地板顶点、拉杆纸条投影一遍，得到书在各种姿态下的包围盒（世界像素，相对镜头中心）
+// 把正对镜头那一间的两面墙、地板顶点、拉杆纸条投影一遍，取各间的并集当包围盒（世界像素，相对镜头中心）。
+// 只框这一间：两侧的书页堆可以出画。要是把整本书都框进来，转到头尾时封面翘起来会把框撑大，房间就只剩画面三分之一
+// EXT.wide 是整本书（含两侧书页堆）的横向跨度，以这个框的中心为准，fit 用它保证书页不钻到手账卡片底下
 function measureBook(){
-  const o = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 };
-  for (let f = -.3; f <= N - .7 + 1e-9; f += .25){
-    const phi = pageAngles(f, 1), c = aimCamera(phi, f, 1);
-    const add = W => { const d = vsub(W, c.T), x = vdot(d, c.R), y = -vdot(d, c.U); o.x0 = Math.min(o.x0, x); o.x1 = Math.max(o.x1, x); o.y0 = Math.min(o.y0, y); o.y1 = Math.max(o.y1, y); };
-    for (let k = 0; k <= N; k++){ const d = dirOf(phi[k]); [[0, 0], [0, PG.H], [PG.L, 0], [PG.L, PG.H]].forEach(([u, v]) => add([d[0] * u, v, d[2] * u])); }
-    for (let p = 0; p < N; p++) add(floorApex(phi[p], phi[p + 1]));
-    const pi = Math.round(f);
-    if (Math.abs(f - pi) < 1e-6 && pi >= 0 && pi < N){ const d = dirOf(phi[pi]), r = PG.L - TAB.in + TAB.max + TAB.len; add([d[0] * r, TAB.v, d[2] * r]); add([d[0] * r, TAB.v + TAB.h, d[2] * r]); }
+  const o = { x0: 1e9, x1: -1e9, y0: 1e9, y1: -1e9 }, xs = [];
+  for (let pi = 0; pi < N; pi++){
+    const phi = pageAngles(pi, 1), c = aimCamera(phi, pi, 1);
+    const proj = W => { const d = vsub(W, c.T); return [vdot(d, c.R), -vdot(d, c.U)]; };
+    const add = W => { const [x, y] = proj(W); o.x0 = Math.min(o.x0, x); o.x1 = Math.max(o.x1, x); o.y0 = Math.min(o.y0, y); o.y1 = Math.max(o.y1, y); };
+    const corners = k => { const d = dirOf(phi[k]); return [[0, 0], [0, PG.H], [PG.L, 0], [PG.L, PG.H]].map(([u, v]) => [d[0] * u, v, d[2] * u]); };
+    for (const k of [pi, pi + 1]) corners(k).forEach(add);
+    add(floorApex(phi[pi], phi[pi + 1]));
+    const d = dirOf(phi[pi]), r = PG.L - TAB.in + TAB.max + TAB.len; add([d[0] * r, TAB.v, d[2] * r]); add([d[0] * r, TAB.v + TAB.h, d[2] * r]);
+    for (let k = 0; k <= N; k++) corners(k).forEach(W => xs.push(proj(W)[0]));
   }
   const cx = (o.x0 + o.x1) / 2, cy = (o.y0 + o.y1) / 2, hw = (o.x1 - o.x0) / 2 * CAM.pad, hh = (o.y1 - o.y0) / 2 * CAM.pad;
   EXT.o = { x0: cx - hw, x1: cx + hw, y0: cy - hh, y1: cy + hh };
+  EXT.wide = 2 * Math.max(...xs.map(x => Math.abs(x - cx))) * CAM.pad;
   EXT.c = { x0: -.95 * PG.L, x1: .95 * PG.L, y0: -.85 * PG.H, y1: .85 * PG.H };   // 合上时：封面占画面六成
 }
 
@@ -1817,11 +1822,14 @@ function fit(){
   };
   let L1 = layout();
   const side = 250 + 2 * Math.min(44, W * .03) + 16;
-  const sFull = Math.min((W - 48) / bw, L1.h / bh), sCard = Math.min((W - 2 * side) / bw, L1.h / bh);
-  const wantCard = !narrow && sCard >= sFull * .9;
+  // 有卡片时中间一栏要放得下整本书（EXT.wide），不然两侧书页会钻到卡片底下。开卡片会让书变小就不开，书铺满整个宽度。
+  // 不开卡片时书下面多一行「这间能玩」（约 48px），每间字数不同，所以两边都按开卡片时的舞台高度算，免得翻一页卡片就闪一下
+  const Hc = L1.Hs + (document.body.classList.contains("has-card") ? 0 : $("#mini").offsetHeight + 2) - 14;
+  const sCard = Math.min((W - 2 * side) / EXT.wide, Hc / bh), sFull = Math.min((W - 48) / bw, (Hc - 48) / bh);
+  const wantCard = !narrow && sCard >= sFull * .97;
   if (document.body.classList.contains("has-card") !== wantCard){ document.body.classList.toggle("has-card", wantCard); L1 = layout(); }
   let { top, h } = L1;
-  const w = wantCard ? W - 2 * side : W - (narrow ? 12 : 48);
+  const w = wantCard ? (W - 2 * side) * bw / EXT.wide : W - (narrow ? 12 : 48);
   if (!narrow){
     // 书的上沿伸到两角的标签底下就整体往下让
     const s = Math.min(w / bw, h / bh), tagW = Math.max(...[...hudEl.children].map(c => c.offsetWidth)) + Math.min(36, W * .03) + 20;
