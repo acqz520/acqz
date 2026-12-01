@@ -1,0 +1,107 @@
+---
+/**
+ * View count and like button for one post, backed by /api/stats, /api/view
+ * and /api/like (Pages Functions + D1). Renders empty and fills in on load,
+ * so the page still works when the API is down.
+ */
+type Props = {
+  slug: string;
+  class?: string;
+};
+
+const { slug, class: className } = Astro.props;
+---
+
+<div
+  class:list={[
+    "post-stats text-muted-foreground flex items-center gap-3 text-sm",
+    className,
+  ]}
+  data-stats-key={`post:${slug}`}
+  data-pagefind-ignore
+>
+  <span class="post-views" hidden></span>
+  <button
+    type="button"
+    class="post-like border-border hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:text-accent inline-flex items-center gap-1 rounded-full border px-3 py-0.5 transition-colors"
+    aria-pressed="false"
+    hidden
+  >
+    <span aria-hidden="true" class="heart">♡</span>
+    <span class="like-label">Like</span>
+    <span class="like-count tabular-nums"></span>
+  </button>
+</div>
+
+<script>
+  type Stat = { views: number; likes: number; liked: boolean };
+
+  function render(box: HTMLElement, s: Stat) {
+    const views = box.querySelector<HTMLElement>(".post-views")!;
+    const like = box.querySelector<HTMLButtonElement>(".post-like")!;
+    views.textContent = `${s.views.toLocaleString()} ${s.views === 1 ? "view" : "views"}`;
+    views.hidden = false;
+    like.setAttribute("aria-pressed", String(s.liked));
+    like.querySelector(".heart")!.textContent = s.liked ? "♥" : "♡";
+    like.querySelector(".like-label")!.textContent = s.liked ? "Liked" : "Like";
+    like.querySelector(".like-count")!.textContent = s.likes
+      ? `· ${s.likes}`
+      : "";
+    like.hidden = false;
+  }
+
+  async function init() {
+    const box = document.querySelector<HTMLElement>(".post-stats");
+    if (!box || box.dataset.ready) return;
+    box.dataset.ready = "1";
+    const key = box.dataset.statsKey!;
+    let stat: Stat;
+    try {
+      const res = await fetch(`/api/stats?keys=${encodeURIComponent(key)}`);
+      if (!res.ok) return;
+      stat = (await res.json())[key];
+      if (!stat) return;
+    } catch {
+      return;
+    }
+
+    // Count a view once per browser session.
+    let seen = false;
+    try {
+      seen = sessionStorage.getItem(`viewed:${key}`) === "1";
+      sessionStorage.setItem(`viewed:${key}`, "1");
+    } catch {
+      /* storage blocked: count anyway */
+    }
+    if (!seen) {
+      stat.views += 1;
+      fetch("/api/view", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ key }),
+      }).catch(() => {});
+    }
+    render(box, stat);
+
+    const like = box.querySelector<HTMLButtonElement>(".post-like")!;
+    like.addEventListener("click", async () => {
+      like.disabled = true;
+      try {
+        const res = await fetch("/api/like", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ key }),
+        });
+        if (res.ok) {
+          const r = await res.json();
+          stat = { ...stat, likes: r.likes, liked: r.liked };
+          render(box, stat);
+        }
+      } finally {
+        like.disabled = false;
+      }
+    });
+  }
+
+  document.addEventListener("astro:page-load", init);
+</script>

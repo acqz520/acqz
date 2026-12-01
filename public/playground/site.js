@@ -168,3 +168,77 @@
     }
   });
 })();
+
+// 试玩次数和点赞：/api/stats、/api/view、/api/like（Cloudflare Pages Functions + D1）。
+// 接口不通时什么都不显示，不影响展厅本身。
+(() => {
+  const cards = [...document.querySelectorAll('.work-card[id^="work-"]')];
+  if (!cards.length || !window.fetch) return;
+  const keyOf = (slug) => `work:${slug}`;
+  const slugOfHref = (href) => (/works\/([a-z0-9-]+)\//.exec(href) || [])[1];
+  const stats = {};
+  const ui = {};
+
+  function render(slug) {
+    const s = stats[slug];
+    const u = ui[slug];
+    if (!s || !u) return;
+    u.plays.textContent = `▶ ${s.views.toLocaleString()} 次试玩`;
+    u.like.setAttribute('aria-pressed', String(s.liked));
+    u.like.setAttribute('aria-label', s.liked ? `取消点赞，当前 ${s.likes} 个赞` : `点赞，当前 ${s.likes} 个赞`);
+    u.like.textContent = `${s.liked ? '♥' : '♡'} ${s.likes}`;
+    u.box.hidden = false;
+  }
+
+  for (const card of cards) {
+    const slug = card.id.slice('work-'.length);
+    const foot = card.querySelector('.work-foot');
+    if (!foot) continue;
+    const box = document.createElement('span');
+    box.className = 'work-stats mono';
+    box.hidden = true;
+    const plays = document.createElement('span');
+    const like = document.createElement('button');
+    like.type = 'button';
+    like.className = 'like';
+    like.addEventListener('click', async () => {
+      like.disabled = true;
+      try {
+        const res = await fetch('/api/like', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: keyOf(slug) }) });
+        if (res.ok) {
+          const r = await res.json();
+          stats[slug] = { ...stats[slug], likes: r.likes, liked: r.liked };
+          render(slug);
+        }
+      } catch { /* 网络失败就保持原样 */ } finally {
+        like.disabled = false;
+      }
+    });
+    box.append(plays, like);
+    foot.insertBefore(box, foot.querySelector('small'));
+    ui[slug] = { box, plays, like };
+  }
+
+  const slugs = Object.keys(ui);
+  fetch(`/api/stats?keys=${slugs.map(keyOf).join(',')}`)
+    .then((res) => (res.ok ? res.json() : {}))
+    .then((data) => {
+      for (const slug of slugs) {
+        if (data[keyOf(slug)]) { stats[slug] = data[keyOf(slug)]; render(slug); }
+      }
+    })
+    .catch(() => {});
+
+  // 点「试玩」记一次，同一个浏览器会话里同一件作品只记一次。
+  document.addEventListener('click', (event) => {
+    const link = event.target.closest('a[href*="works/"]');
+    const slug = link && !link.hasAttribute('download') && slugOfHref(link.getAttribute('href'));
+    if (!slug) return;
+    try {
+      if (sessionStorage.getItem(`played:${slug}`)) return;
+      sessionStorage.setItem(`played:${slug}`, '1');
+    } catch { /* 存储被禁用时照样计数 */ }
+    fetch('/api/view', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key: keyOf(slug) }), keepalive: true }).catch(() => {});
+    if (stats[slug]) { stats[slug].views += 1; render(slug); }
+  });
+})();

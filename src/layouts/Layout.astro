@@ -115,6 +115,14 @@ const rssHref = getRelativeLocaleUrl(
     </script>
 
     <ClientRouter />
+
+    <!-- Cloudflare Web Analytics (public site token; also counts ClientRouter navigations) -->
+    <script
+      is:inline
+      defer
+      src="https://static.cloudflareinsights.com/beacon.min.js"
+      data-cf-beacon='{"token": "50ce2a1dd2994b38b9baa76f5e943f47", "spa": true}'
+    ></script>
   </head>
   <body
     class="bg-background font-app text-foreground selection:bg-accent/75 selection:text-accent-foreground flex min-h-svh flex-col"

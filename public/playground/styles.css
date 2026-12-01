@@ -80,3 +80,4 @@ html:has(.player[open]){overflow:hidden}.player{padding:0;border:1px solid #aab5
 @media(max-width:700px){.remix-side{border-radius:4px 4px 0 0}}
 .picker-list.up{top:auto;bottom:calc(100% + 8px);animation-name:pick-up}
 @keyframes pick-up{from{opacity:0;translate:0 6px}}
+.work-stats{display:inline-flex;align-items:center;gap:10px;color:var(--dim);font-size:10px;letter-spacing:.06em}.work-stats[hidden]{display:none}.work-stats .like{min-height:28px;padding:3px 9px;border:1px solid var(--line);border-radius:999px;background:transparent;font:700 11px var(--mono);color:var(--ink);transition:background .16s,border-color .16s}.work-stats .like:hover{border-color:var(--ink)}.work-stats .like[aria-pressed=true]{background:var(--lime);border-color:var(--ink)}.work-stats .like:disabled{opacity:.6}
