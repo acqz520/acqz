@@ -98,6 +98,9 @@ def card(w):
     href = f"works/{s}/index.html"
     tags = "".join(f"<li>{e(x)}</li>" for x in w["tags"])
     note = "解压后双击 <code>index.html</code>"
+    # 有录屏（assets/<slug>.mp4，比如作品 tools/ 里的录屏脚本录出来的）就多一个「看录屏」，桌面上在试玩弹窗里播，手机上直接打开 mp4
+    clip = (f'<a class="text-link" href="assets/{s}.mp4" data-video="{t}">看录屏 <svg><use href="#film"/></svg></a>'
+            if (ASSETS / f"{s}.mp4").exists() else "")
     return (
         f'    <article class="work-card" id="work-{s}">\n'
         f'      <a class="work-thumb" href="{href}" data-play="{t}" aria-label="在线试玩{t}">'
@@ -106,7 +109,7 @@ def card(w):
         f'<ul class="tags" aria-label="作品信息">{tags}</ul></div>\n'
         f'      <div class="work-actions"><a class="button plain" href="{href}" data-play="{t}">在线试玩 <svg><use href="#up-right"/></svg></a>'
         f'<a class="button primary" href="downloads/{s}.zip" download="{s}.zip">下载源码包 <svg><use href="#down"/></svg></a>'
-        f'<div class="work-foot"><a class="text-link" href="#remix" data-remix="{s}">魔改点子 <svg><use href="#arrow"/></svg></a><small>{note}</small></div></div>\n'
+        f'<div class="work-foot"><span class="foot-links"><a class="text-link" href="#remix" data-remix="{s}">魔改点子 <svg><use href="#arrow"/></svg></a>{clip}</span><small>{note}</small></div></div>\n'
         f'    </article>\n'
     )
 

@@ -3,11 +3,13 @@
   const demo = document.getElementById('demo');
   const openWork = document.getElementById('open-work');
   const workTitle = document.getElementById('player-work');
+  const clip = document.getElementById('clip');
+  const kind = document.getElementById('player-kind');
   let opener;
 
   if (typeof player.showModal === 'function') {
     const inlinePreview = matchMedia('(min-width: 701px) and (pointer: fine)');
-    const playLinks = document.querySelectorAll('[data-play]');
+    const playLinks = document.querySelectorAll('[data-play],[data-video]');
     const setPreviewHints = () => {
       for (const link of playLinks) {
         if (inlinePreview.matches) link.setAttribute('aria-haspopup', 'dialog');
@@ -22,12 +24,15 @@
         event.preventDefault();
         if (player.open) return;
         opener = link;
-        const title = link.dataset.play;
+        const video = 'video' in link.dataset, title = video ? link.dataset.video : link.dataset.play;
         workTitle.textContent = title;
-        demo.title = `${title}：作品预览`;
+        kind.textContent = video ? '录屏' : '试玩';
         openWork.href = link.href;
-        demo.src = link.href;
+        demo.hidden = video; clip.hidden = !video;
+        if (video){ clip.src = link.href; clip.setAttribute('aria-label', `${title}：交互录屏`); }
+        else { demo.title = `${title}：作品预览`; demo.src = link.href; }
         player.showModal();
+        if (video) clip.play().catch(() => {});
       });
     }
     document.getElementById('close-player').addEventListener('click', () => player.close());
@@ -35,6 +40,7 @@
       if (player.open) return;
       // Stop animation and audio when the preview is dismissed.
       demo.removeAttribute('src');
+      clip.pause(); clip.removeAttribute('src'); clip.load();
       opener?.focus({ preventScroll: true });
     });
   }
