@@ -1,0 +1,26 @@
+{
+  "slug": "popup-workday",
+  "title": "打工人的一天",
+  "titleEn": "NINE TO NINE",
+  "summary": "一本手绘的立体书：每翻一页过一个钟头，房间的地板、两面墙和纸片家具沿折痕从纸上立起来。按掉闹钟、抓地铁吊环、续咖啡、翻 PPT、关灯下班，页角的电量一路往下掉，翻过最后一页又是满电的新一天。",
+  "tags": [
+    "CSS 3D 立体书",
+    "SVG 手绘",
+    "翻页小游戏"
+  ],
+  "coverWait": 2600,
+  "prompts": [
+    {
+      "label": "加一页午饭",
+      "text": "请改造我上传的 index.html：在 SCENES 里会议室和加班之间插入一页「12:30 食堂：排队打饭」，照现有场景写齐 time、min（750）、place、line、mood、todo、doodle、back、side、floor、props，至少放两个能点的物件（比如打饭窗口点了换菜、餐盘点了吃一口回电量），在 ACT 里加对应的函数；ENERGY.drain 也要补成 7 个数，最后一页仍然压到 ENERGY.floor。画法沿用 R、C、P、Ln、HOT 这些画笔函数，侧墙的画按「左边靠后墙、上边是墙顶」来画。不引入新依赖；改完请从第一页一路翻到最后一页再翻回第一页，确认 7 页都能立起来、电量最后见底又满电重来。"
+    },
+    {
+      "label": "房间立得更夸张",
+      "text": "请改造我上传的 index.html：把 .room.up .part 的过渡改成 1.2 秒、回弹更大（cubic-bezier 的第二个数调到 1.8 左右），每个零件的错落间隔从 120ms 改成 160ms，POP_MS 跟着改成 1200；再把 GEO.splay 从 25 改到 32，让侧墙更朝向镜头。保留 .book、.page、.slot、.room、.hinge 上的 transform-style: preserve-3d，不要在这条链上加 overflow、opacity 或 filter；保留 prefers-reduced-motion 时直接立好、不播动画。改完请在 1440 宽和 375 宽各翻两页截图，确认侧墙和地板的折痕仍然对齐、家具没有穿进墙里。"
+    },
+    {
+      "label": "换成夜猫子作息",
+      "text": "请改造我上传的 index.html：把六页的 time 和 min 改成夜猫子作息（11:00 起床、12:30 地铁、14:00 工位、16:00 会议、次日 01:00 加班、03:00 躺下），line 和 mood 的文案跟着改得通顺；ENERGY.full 改成 80（起床就没睡够），coffee 改成 15。setClock 里时钟按 min 累加转圈的写法不要动，确保过了午夜指针仍然顺时针往前走。不引入新依赖；改完请翻完一整天，确认页角时钟每页都往前转、电量从 80% 起步并在最后一页见底。"
+    }
+  ]
+}

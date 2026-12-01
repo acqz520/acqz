@@ -1,0 +1,1264 @@
+<!doctype html>
+<!--
+  改造说明：打工人的一天 · Nine to Nine（手绘立体书）
+  没有外部脚本依赖。字体用 Google Fonts 的 ZCOOL KuaiLe（站酷快乐体），加载不到时退回系统字体。
+  场景画全是本文件里用 SVG 现画的；手抖线条是 #wob 滤镜（feTurbulence + feDisplacementMap），纸面颗粒是 CSS 的 --grain。
+  书是纯 CSS 3D：.book 用 rotateX 平躺在桌上，地板贴在右页，墙和家具是沿折痕（transform-origin）转起 90° 的纸片。
+
+  改哪里（在文件里搜这些名字）：
+  - 地铁吊环的位置：STRAP_X（对准乘客举起的手，别挡脸）
+  - 六页场景：SCENES（time 时间、min 当天第几分钟、place 地点、line 一句话、mood 左页手账的小字、
+    todo 本页能玩的物件、back / side / floor 三面的画、props 立起来的纸片家具）
+  - 每个物件点了以后干什么：ACT（键名就是 HOT 第一个参数，也是 todo 里的 key）
+  - 电量：ENERGY（full 满电、drain 进入每页扣多少、floor 最后一页压到多少、coffee 一杯咖啡回多少、coffeeMax 一天几杯……）
+  - 房间尺寸：GEO（pw / ph 一页多大，fx / fy 地板左上角，bw 后墙宽，L 侧墙长，splay 侧墙外撇角度，wh 墙高）
+  - 立起来的节奏：CSS 的 .part（折回去）和 .room.up .part（立起来，带回弹），JS 里对应 POP_MS、FOLD_MS、FLIP_MS
+  - 书在屏幕上多大、往哪偏：fit（宽屏看整本跨页，窄屏只看右页的房间）
+  - 声音：SFX（Web Audio 现场合成：翻页、纸片立起、闹钟、咖啡；静音存 localStorage 的 MUTE_KEY）
+  - 配色：:root 的 token，暗色在 prefers-color-scheme 和 [data-theme="dark"] 两处各写一遍；画里的颜色写在各场景函数里
+
+  别改坏：
+  - .book、.page、.slot、.room、.hinge 必须保持 transform-style: preserve-3d；这条链上不要加 overflow:hidden、opacity、filter，
+    否则墙和家具会被压平成一张贴图。滤镜只能加在 .face、.prop 这种叶子节点上
+  - 墙的折痕：后墙 transform-origin 在底边、立起是 rotateX(-90deg)；侧墙先在 .hinge 里 rotateZ(-splay) 摆斜，再绕左边 rotateY(-90deg)。
+    侧墙的画在 .rot 里转了 90°，画的时候按「左边是靠后墙那头、上边是墙顶」来画
+  - 翻页时当前房间先折平，再整个搬进翻页纸 .leaf 的正面跟着翻过去（往回翻时反过来），所以 buildRoom 生成的房间必须能在两处之间搬
+  - SVG 里要做 CSS 动画的元素（.strap、.sn、.cur 等）身上不能再有 transform 属性，位置用外层 <g transform> 摆
+  - 页面会被放进 sandbox="allow-scripts" 的 iframe：localStorage 读写都包了 try/catch，别去掉；不要加指向 ../ 的链接
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>打工人的一天</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%23f3ead9%22/%3E%3Cpath d=%22M4 22 L16 26 L28 22 L28 12 L16 16 L4 12Z%22 fill=%22%23fff8ea%22 stroke=%22%233a2a20%22 stroke-width=%222%22 stroke-linejoin=%22round%22/%3E%3Cpath d=%22M16 16 V5 L25 8 V13%22 fill=%22%23ee6f57%22 stroke=%22%233a2a20%22 stroke-width=%222%22 stroke-linejoin=%22round%22/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=ZCOOL+KuaiLe&display=swap" rel="stylesheet">
+<style>
+/* ============ tokens ============ */
+:root{
+  --bg:#f2e8d5; --bg-glow:#fff8ea; --ink:#3a2a20; --muted:#7d6858; --card:#fffaf0; --line:#e2d2b6; --chip:#eadcc3;
+  --accent:#ee6f57; --ok:#6fae73;
+  --paper:#fff8ea; --paper-2:#f4e7cf; --stack-a:#efe2c8; --stack-b:#ddcbaa; --cover:#c0583f; --cover-2:#93402d;
+  --shadow:rgba(90,58,28,.30);
+  --hand:"ZCOOL KuaiLe","Hannotate SC","Wawati SC","Kaiti SC","STKaiti",cursive;
+  --ui:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif;
+  --grain:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .32 0 0 0 0 .22 0 0 0 0 .12 0 0 0 .5 -.05'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  color-scheme:light;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){--bg:#17120e;--bg-glow:#3a2a1a;--ink:#f4e9d6;--muted:#b4a28b;--card:#241c15;--line:#3d3126;--chip:#2e241b;--paper:#f3e6cc;--paper-2:#e4d3b3;--stack-a:#d9c7a5;--stack-b:#b9a47f;--cover:#8a3a2a;--cover-2:#5e271c;--shadow:rgba(0,0,0,.6);color-scheme:dark}
+}
+:root[data-theme="dark"]{--bg:#17120e;--bg-glow:#3a2a1a;--ink:#f4e9d6;--muted:#b4a28b;--card:#241c15;--line:#3d3126;--chip:#2e241b;--paper:#f3e6cc;--paper-2:#e4d3b3;--stack-a:#d9c7a5;--stack-b:#b9a47f;--cover:#8a3a2a;--cover-2:#5e271c;--shadow:rgba(0,0,0,.6);color-scheme:dark}
+
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;overflow:hidden}
+body{background:radial-gradient(1100px 700px at 50% 52%,var(--bg-glow),transparent 72%),var(--bg);color:var(--ink);font-family:var(--ui);-webkit-font-smoothing:antialiased;
+  display:flex;flex-direction:column;overscroll-behavior:none}
+body::before{content:"";position:fixed;inset:0;background:var(--grain);opacity:.35;pointer-events:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+
+/* ============ 顶部 ============ */
+.top{position:relative;z-index:3;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:20px clamp(16px,3vw,36px) 0}
+.brand h1{font:400 clamp(26px,3.2vw,36px)/1.1 var(--hand);letter-spacing:.06em}
+.brand{flex:1;min-width:0}
+.brand p{margin-top:8px;font-size:14px;line-height:1.55;color:var(--muted);max-width:42em;text-wrap:pretty}
+.brand small{font:700 11px/1 var(--ui);letter-spacing:.24em;color:var(--accent);display:block;margin-bottom:8px}
+.iconbtn{flex:none;height:40px;padding:0 14px;border-radius:999px;border:1.5px solid var(--line);background:var(--card);display:inline-flex;align-items:center;gap:8px;font-size:13px;font-weight:600;transition:border-color .2s,transform .2s}
+.iconbtn:hover{border-color:var(--ink)}
+.iconbtn:active{transform:scale(.96)}
+.iconbtn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.iconbtn .off{display:none}
+.iconbtn[aria-pressed="true"] .on{display:none}
+.iconbtn[aria-pressed="true"] .off{display:inline}
+
+/* ============ 页角：时钟 + 电量 ============ */
+.hud{position:relative;z-index:3;width:min(1080px,100% - 32px);margin:12px auto 0;display:flex;justify-content:space-between;align-items:center;gap:16px}
+.tag{display:flex;align-items:center;gap:12px;padding:8px 16px 8px 10px;border-radius:14px;background:var(--card);border:1.5px solid var(--line);box-shadow:0 6px 18px -10px var(--shadow)}
+.tag.clock-tag{transform:rotate(-1.5deg)}
+.tag.batt-tag{transform:rotate(1.2deg);padding:10px 16px}
+.clock{width:46px;height:46px;flex:none}
+.clock .cf{fill:#fffdf5;stroke:#3a2a20;stroke-width:2.6}
+.clock .tk{stroke:#3a2a20;stroke-width:2;stroke-linecap:round}
+.clock .hh,.clock .mh{stroke:#3a2a20;stroke-linecap:round;transform-origin:30px 30px;transition:transform 1.2s cubic-bezier(.5,0,.2,1)}
+.clock .hh{stroke-width:3.4}.clock .mh{stroke-width:2.2;stroke:#e2513f}
+.tag b{font:400 24px/1 var(--hand);letter-spacing:.04em;display:block}
+.tag span{font-size:12px;color:var(--muted);display:block;margin-top:4px}
+.batt-row{display:flex;align-items:center;gap:10px}
+.batt{position:relative;width:96px;height:26px;border:2.4px solid var(--ink);border-radius:7px;padding:2px}
+.batt::after{content:"";position:absolute;right:-7px;top:6px;width:4px;height:9px;border-radius:0 3px 3px 0;background:var(--ink)}
+.batt i{display:block;height:100%;width:100%;border-radius:3px;background:var(--bc,#6fae73);transition:width .9s cubic-bezier(.3,1.3,.5,1),background .5s;
+  background-image:repeating-linear-gradient(-55deg,rgba(255,255,255,.25) 0 4px,transparent 4px 9px)}
+.batt.low i{animation:lowb 1s steps(2) infinite}
+@keyframes lowb{50%{opacity:.35}}
+.batt-num{font:400 22px/1 var(--hand);min-width:3.2em}
+.delta{position:absolute;right:8px;top:-6px;font:400 18px/1 var(--hand);pointer-events:none;animation:up 1.3s ease-out forwards}
+.delta.neg{color:#e2513f}.delta.pos{color:#4c9a57}
+@keyframes up{0%{opacity:0;transform:translateY(6px)}15%{opacity:1}100%{opacity:0;transform:translateY(-26px)}}
+
+/* ============ 舞台 ============ */
+.mid{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:center}
+.stage{position:relative;z-index:4;flex:none;height:320px;overflow-x:clip;overflow-y:visible;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+.fit{position:absolute;left:50%;top:50%;transform-origin:50% 50%}
+.view{position:relative;perspective:1700px;perspective-origin:50% 38%}
+.book{position:absolute;width:1200px;height:470px;transform-style:preserve-3d;transform:rotateX(52deg)}
+.cover{position:absolute;left:-20px;right:-20px;top:-16px;bottom:-22px;border-radius:14px;transform:translateZ(-9px);
+  background:linear-gradient(90deg,transparent 48.6%,rgba(0,0,0,.25) 50%,transparent 51.4%),linear-gradient(170deg,var(--cover),var(--cover-2));
+  box-shadow:0 40px 60px -18px var(--shadow),0 0 0 2px rgba(58,42,32,.5) inset}
+.cover::after{content:"";position:absolute;inset:0;border-radius:inherit;background:var(--grain);opacity:.7}
+.page{position:absolute;top:0;width:600px;height:470px;transform-style:preserve-3d}
+.page.left{left:0}.page.right{left:600px}
+.paper{position:absolute;inset:0;background:var(--paper)}
+.paper::after{content:"";position:absolute;inset:0;background:var(--grain);opacity:.55;border-radius:inherit}
+.left .paper,.leaf .back .paper{border-radius:10px 2px 2px 12px;background:linear-gradient(270deg,rgba(90,60,30,.22),rgba(90,60,30,0) 9%),var(--paper)}
+.right .paper,.leaf .front .paper{border-radius:2px 10px 12px 2px;background:linear-gradient(90deg,rgba(90,60,30,.22),rgba(90,60,30,0) 9%),var(--paper)}
+.slot{position:absolute;inset:0;transform-style:preserve-3d}
+.leaf{position:absolute;left:600px;top:0;width:600px;height:470px;transform-origin:0 50%;transform-style:preserve-3d;transform:translateZ(2px)}
+.leaf .lf{position:absolute;inset:0;backface-visibility:hidden;-webkit-backface-visibility:hidden}
+.leaf .back{transform:rotateY(180deg)}
+.leaf .shade{position:absolute;inset:0;background:#3a2a20;opacity:0;pointer-events:none;border-radius:inherit}
+
+/* ---------- 房间 ---------- */
+.room{position:absolute;inset:0;transform-style:preserve-3d;--n:6}
+.net{position:absolute;inset:0;width:600px;height:470px;pointer-events:none;opacity:.9}
+.face,.prop{position:absolute}
+.room,.room div{pointer-events:none}
+.face::after{content:"";position:absolute;inset:0;background:var(--grain);opacity:.4;pointer-events:none}
+.floor{transform:translateZ(.5px)}
+.floor .ao{position:absolute;inset:0;opacity:0;transition:opacity .7s .25s;pointer-events:none;
+  background:linear-gradient(180deg,rgba(58,30,10,.26),rgba(58,30,10,0) 32%)}
+.room.up .floor .ao{opacity:1}
+.hinge{position:absolute;width:0;height:0;transform-style:preserve-3d}
+.wall.back{transform-origin:50% 100%;transform:translateZ(.3px) rotateX(0deg)}
+.wall.side{left:0;top:0;transform-origin:0 50%;transform:rotateY(0deg)}
+.wall.side .rot{position:absolute;left:0;top:0;transform-origin:0 0}
+.wall.side::before{content:"";position:absolute;inset:0;z-index:2;background:rgba(70,40,10,.12);pointer-events:none}
+.prop{transform-origin:50% 100%;transform:translateZ(var(--z)) rotateX(0deg)}
+.part{transition:transform .42s cubic-bezier(.55,0,.85,.4) calc((var(--n) - var(--d)) * 45ms)}
+.room.up .part{transition:transform .9s cubic-bezier(.3,1.5,.55,1) calc(var(--d) * 120ms + 60ms)}
+.room.up .wall.back{transform:translateZ(.3px) rotateX(-90deg)}
+.room.up .wall.side{transform:rotateY(-90deg)}
+.room.up .prop{transform:translateZ(var(--z)) rotateX(var(--a,-90deg))}
+.room.instant .part,.room.instant .ao{transition:none!important}
+.face,.prop{transition-property:transform,filter}
+.room.off .face,.room.off .prop{filter:brightness(.5) saturate(.75)}
+
+/* ---------- SVG 画 ---------- */
+.art{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.wob{filter:url(#wob)}
+.hand{font-family:var(--hand)}
+.hot{pointer-events:visiblePainted;cursor:pointer;outline:none}
+.hot:hover,.hot:focus-visible{filter:drop-shadow(0 0 4px rgba(255,236,160,.95))}
+.spark{transform-box:fill-box;transform-origin:center;animation:tw 1.9s ease-in-out infinite;pointer-events:none}
+.hot.got .spark{display:none}
+@keyframes tw{0%,100%{transform:scale(.55) rotate(0);opacity:.55}50%{transform:scale(1.2) rotate(45deg);opacity:1}}
+.alarm{transform-box:fill-box;transform-origin:50% 85%}
+.alarm.ring{animation:ring .12s linear infinite}
+.alarm .rings{opacity:0}.alarm.ring .rings{opacity:1}
+@keyframes ring{0%,100%{transform:rotate(-8deg)}50%{transform:rotate(8deg)}}
+.cur{transform-box:fill-box;transition:transform .7s cubic-bezier(.3,1.35,.5,1)}
+.cur-l{transform-origin:0 50%}.cur-r{transform-origin:100% 50%}
+.open .cur{transform:scaleX(.3)}
+.beam{opacity:0;transition:opacity .9s}
+.room.sunny .beam{opacity:.6}
+.wig{transform-box:fill-box;transform-origin:50% 100%}
+.wig.go{animation:wig .6s ease-in-out}
+@keyframes wig{20%{transform:scale(1.04,.94)}40%{transform:scale(.97,1.05)}60%{transform:scale(1.02,.97)}}
+.hop{transform-box:fill-box;transform-origin:50% 100%}
+.hop.go{animation:hop .55s cubic-bezier(.3,1.6,.5,1)}
+@keyframes hop{30%{transform:translateY(-12px) scale(.95,1.08)}60%{transform:translateY(0) scale(1.08,.92)}}
+.pp{transform-box:fill-box;transform-origin:50% 100%}
+.pp.go{animation:squish .5s ease-in-out}
+@keyframes squish{30%{transform:scale(1.12,.88)}60%{transform:scale(.94,1.06)}}
+.lean .pp{animation:lean 1.5s ease-out}
+@keyframes lean{15%{transform:rotate(-9deg)}40%{transform:rotate(5deg)}65%{transform:rotate(-2deg)}}
+.strap{transform-box:fill-box;transform-origin:50% 0}
+.strap.go,.sway .strap{animation:swing 1.5s ease-out}
+@keyframes swing{12%{transform:rotate(22deg)}35%{transform:rotate(-14deg)}58%{transform:rotate(7deg)}80%{transform:rotate(-3deg)}}
+.blink{animation:blink 1s steps(2) infinite}
+@keyframes blink{50%{opacity:.15}}
+.streak{animation:streak 1.1s linear infinite}
+@keyframes streak{from{transform:translateX(-140px)}to{transform:translateX(150px)}}
+.led{transition:opacity .2s}.led.chg{opacity:0}
+.sn{transform-box:fill-box;transform-origin:50% 0}
+.sn.peel{animation:peel .9s cubic-bezier(.4,0,.7,1) forwards}
+.sn.back{animation:back .5s cubic-bezier(.3,1.5,.5,1)}
+@keyframes peel{20%{transform:rotate(-18deg)}100%{transform:translate(20px,120px) rotate(70deg);opacity:0}}
+@keyframes back{from{transform:scale(.2);opacity:0}}
+.lvl{transform-box:fill-box;transform-origin:50% 100%;transition:transform .9s cubic-bezier(.3,1.2,.5,1)}
+.steam{opacity:0;transition:opacity .4s}
+.hotcup .steam{opacity:1}
+.steam path{animation:steam 2.2s ease-in-out infinite}
+.steam path:nth-child(2){animation-delay:-1.1s}
+@keyframes steam{0%{transform:translateY(4px);opacity:0}40%{opacity:1}100%{transform:translateY(-8px);opacity:0}}
+.spin{transform-box:fill-box;transform-origin:50% 50%}
+.spin.go{animation:spin .8s cubic-bezier(.3,1.3,.5,1)}
+@keyframes spin{50%{transform:scaleX(-1)}}
+.flick{animation:flick .4s}
+@keyframes flick{0%{opacity:.1}30%{opacity:1}45%{opacity:.4}100%{opacity:1}}
+.draw{stroke-dasharray:1;stroke-dashoffset:1;animation:draw .9s ease-out forwards}
+.fadein{animation:fadein .6s .5s both}
+@keyframes draw{to{stroke-dashoffset:0}}
+@keyframes fadein{from{opacity:0}}
+.jolt{transform-box:fill-box;transform-origin:50% 100%}
+.jolt.go{animation:jolt .55s cubic-bezier(.3,1.6,.5,1)}
+@keyframes jolt{25%{transform:translateY(-8px)}}
+.doze{transform-box:fill-box;transform-origin:50% 100%;animation:doze 3.2s ease-in-out infinite}
+@keyframes doze{0%,40%,100%{transform:rotate(0)}60%,80%{transform:rotate(16deg) translateY(2px)}}
+.cw{transition:fill .5s}
+.cone{opacity:.55;transition:opacity .4s}
+.bulb{transition:opacity .3s}
+.room.off .cone,.room.off .bulb{opacity:0}
+.nood{transition:opacity .4s}
+.ate .nood{opacity:0}
+.zz text{opacity:0}
+.zz.go text{animation:zz 2.4s ease-out forwards}
+.zz.go text:nth-child(2){animation-delay:.35s}.zz.go text:nth-child(3){animation-delay:.7s}
+@keyframes zz{0%{opacity:0;transform:translate(0,4px)}25%{opacity:1}100%{opacity:0;transform:translate(10px,-22px)}}
+.pglow{animation:pglow 1.8s ease-in-out infinite}
+@keyframes pglow{50%{opacity:.45}}
+.shoot{opacity:0}
+.shoot.go{animation:shoot 1.2s ease-in forwards}
+@keyframes shoot{0%{opacity:0;transform:translate(0,0)}20%{opacity:1}100%{opacity:0;transform:translate(-70px,40px)}}
+.twk{animation:blink 2.4s steps(2) infinite}
+.twk:nth-child(2n){animation-delay:-1.2s}
+.set .atag{opacity:1}.atag{opacity:0;transition:opacity .4s}
+
+/* ---------- 左页手账 ---------- */
+.diary{position:absolute;inset:0;padding:34px 40px;font-family:var(--hand);color:#3a2a20}
+.d-no{font-size:20px;color:#9a8470;letter-spacing:.08em}
+.d-time{font-size:96px;line-height:1;margin-top:10px;letter-spacing:.02em}
+.d-time i{font-style:normal;color:#e2513f}
+.d-place{font-size:46px;line-height:1.1;margin-top:12px}
+.d-line{font-size:30px;color:#7d6858;margin-top:6px}
+.d-doodle{position:absolute;right:40px;top:40px;width:170px;height:150px}
+.d-todo{position:absolute;left:40px;bottom:40px;right:40px}
+.d-todo h4{font-weight:400;font-size:24px;color:#9a8470;margin-bottom:10px}
+.d-todo ul{list-style:none;display:flex;flex-wrap:wrap;gap:12px 26px}
+.d-todo li{font-size:28px;display:flex;align-items:center;gap:10px;transition:color .3s}
+.d-todo li i{width:26px;height:26px;border:3px solid #3a2a20;border-radius:6px 4px 7px 5px;position:relative;flex:none;background:#fffdf5}
+.d-todo li.ok{color:#a3907e;text-decoration:line-through;text-decoration-color:#e2513f;text-decoration-thickness:3px}
+.d-todo li.ok i::after{content:"";position:absolute;left:3px;top:-10px;width:12px;height:22px;border:solid #e2513f;border-width:0 5px 5px 0;transform:rotate(40deg)}
+.d-mood{position:absolute;right:40px;top:212px;width:230px;font-size:24px;line-height:1.35;color:#5d7e57;transform:rotate(-3deg);text-align:right}
+
+/* ============ 气泡 ============ */
+.bubble{position:absolute;z-index:4;pointer-events:none;transform:translate(-50%,-100%);padding:8px 14px;border-radius:16px;background:#fffdf5;color:#3a2a20;
+  border:2px solid #3a2a20;font:400 17px/1.25 var(--hand);white-space:nowrap;box-shadow:3px 4px 0 rgba(58,42,32,.2);animation:bub 2.2s ease-out forwards}
+.bubble::after{content:"";position:absolute;left:50%;bottom:-8px;width:12px;height:12px;background:#fffdf5;border:solid #3a2a20;border-width:0 2px 2px 0;transform:translateX(-50%) rotate(45deg)}
+@keyframes bub{0%{opacity:0;margin-top:8px;scale:.7}12%{opacity:1;margin-top:0;scale:1}80%{opacity:1}100%{opacity:0;margin-top:-10px}}
+
+/* ============ 底部 ============ */
+.foot{position:relative;z-index:3;display:grid;justify-items:center;gap:10px;padding:14px 16px max(20px,env(safe-area-inset-bottom))}
+.scene-title{font:400 clamp(24px,2.6vw,32px)/1.2 var(--hand);letter-spacing:.04em;text-align:center}
+.scene-title em{font-style:normal;color:var(--accent);margin-right:.35em}
+.scene-title .sub{color:var(--ink)}
+.scene-title .sub i{font-style:normal}
+.toast{min-height:3em;max-width:36em;text-align:center;font-size:14.5px;line-height:1.5;color:var(--muted)}
+.toast.pop{animation:tpop .45s cubic-bezier(.3,1.5,.5,1)}
+@keyframes tpop{from{transform:translateY(5px);opacity:.2}}
+.nav{display:flex;align-items:center;gap:14px}
+.arrow{width:46px;height:46px;flex:none;border-radius:50%;border:2px solid var(--ink);background:var(--card);display:grid;place-items:center;transition:transform .2s,opacity .2s}
+.arrow svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}
+.arrow:hover{transform:translateY(-2px)}
+.arrow:disabled{opacity:.3;cursor:default;transform:none}
+.arrow.nudge{animation:nudge 1.1s ease-in-out infinite;background:var(--accent);border-color:var(--accent);color:#fff}
+@keyframes nudge{50%{transform:translateX(4px)}}
+.tl{display:flex;gap:6px}
+.tl button{font:400 15px/1 var(--hand);padding:8px 10px;border-radius:999px;border:1.5px dashed var(--line);color:var(--muted);transition:background .25s,color .25s}
+.tl button:hover{border-color:var(--ink);color:var(--ink)}
+.tl button[aria-current="true"]{background:var(--ink);color:var(--bg);border:1.5px solid var(--ink)}
+.chip{font:400 14px/1 var(--hand);padding:7px 12px;border-radius:999px;background:var(--chip);color:var(--muted);letter-spacing:.04em}
+.chip.all{background:var(--ok);color:#fff}
+.nav-row{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:center}
+
+@media (max-width:719px){
+  .top{padding-top:16px}
+  .brand p{font-size:13px}
+  .hud{margin-top:14px;gap:10px}
+  .tag{padding:6px 10px 6px 8px;gap:8px}
+  .tag.batt-tag{padding:8px 10px}
+  .clock{width:38px;height:38px}
+  .tag b{font-size:20px}
+  .batt{width:64px;height:22px}
+  .batt::after{top:4px;height:8px}
+  .batt-num{font-size:18px}
+  .batt-mood{display:none!important}
+  .tl button{width:12px;height:12px;padding:0;font-size:0;border-style:solid}
+  .tl{gap:9px}
+  .toast{font-size:13.5px}
+  .scene-title .sub{display:block;font-size:18px;color:var(--muted);margin-top:4px}
+  .scene-title .sub i{display:none}
+}
+@media (max-width:360px){.iconbtn span{display:none}.iconbtn{padding:0 11px}}
+@media (prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;transition-delay:0s!important}
+}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <filter id="wob" x="-8%" y="-8%" width="116%" height="116%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.032" numOctaves="2" seed="7" result="n"/>
+      <feDisplacementMap in="SourceGraphic" in2="n" scale="2.8" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
+
+<header class="top">
+  <div class="brand">
+    <small>NINE TO NINE · 立体书</small>
+    <h1>打工人的一天</h1>
+    <p>翻一页，过一个钟头。房间会从纸上立起来，点点里面闪着小星星的东西。</p>
+  </div>
+  <button class="iconbtn" id="mute" aria-pressed="false" aria-label="静音">
+    <svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9H4z"/><g class="on"><path d="M16.5 8.5a5 5 0 0 1 0 7"/><path d="M19 6a8.5 8.5 0 0 1 0 12"/></g><g class="off"><path d="M17 9l5 6M22 9l-5 6"/></g></svg>
+    <span>声音</span>
+  </button>
+</header>
+
+<div class="mid" id="mid">
+<div class="hud" id="hud">
+  <div class="tag clock-tag">
+    <svg class="clock" viewBox="0 0 60 60" aria-hidden="true">
+      <circle class="cf" cx="30" cy="30" r="26"/>
+      <path class="tk" d="M30 8v5M30 47v5M8 30h5M47 30h5"/>
+      <line class="hh" id="hh" x1="30" y1="30" x2="30" y2="17"/>
+      <line class="mh" id="mh" x1="30" y1="30" x2="30" y2="10"/>
+      <circle cx="30" cy="30" r="2.8" fill="#3a2a20"/>
+    </svg>
+    <div><b id="hTime">07:00</b><span id="hDay">第 1 天</span></div>
+  </div>
+  <div class="tag batt-tag" style="position:relative">
+    <div class="batt-row">
+      <div class="batt" id="batt" role="meter" aria-label="电量" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="bFill"></i></div>
+      <b class="batt-num" id="bNum">100%</b>
+    </div>
+    <span class="batt-mood" id="bMood">满电出门</span>
+  </div>
+</div>
+
+<main class="stage" id="stage">
+  <div class="fit" id="fit">
+    <div class="view" id="view">
+      <div class="book" id="book">
+        <div class="cover"></div>
+        <div class="page left" id="pageL"><div class="paper"></div><div class="slot" id="slotL"></div></div>
+        <div class="page right" id="pageR"><div class="paper"></div><div class="slot" id="slotR"></div></div>
+      </div>
+    </div>
+  </div>
+</main>
+
+<footer class="foot" id="foot">
+  <h2 class="scene-title" id="sTitle"><em>07:00</em>卧室<span class="sub"><i> · </i>闹钟在响</span></h2>
+  <p class="toast" id="toast" aria-live="polite">点点房间里闪着小星星的东西。按 ← → 或左右滑动翻页。</p>
+  <div class="nav-row">
+    <nav class="nav" aria-label="翻页">
+      <button class="arrow" id="prev" aria-label="上一页"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
+      <div class="tl" id="tl"></div>
+      <button class="arrow" id="next" aria-label="下一页"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
+    </nav>
+    <span class="chip" id="chip">本页彩蛋 0/3</span>
+  </div>
+</footer>
+</div>
+
+<script>
+"use strict";
+/* ================= 参数 ================= */
+const GEO = { pw:600, ph:470, fx:40, fy:222, bw:290, L:220, splay:25, wh:180 };
+GEO.fd = GEO.L * Math.cos(GEO.splay * Math.PI / 180);   // 地板进深
+GEO.dx = GEO.L * Math.sin(GEO.splay * Math.PI / 180);   // 侧墙往前外撇多少
+GEO.fwF = GEO.bw + GEO.dx;                               // 地板前沿宽
+
+const ENERGY = {
+  full: 100,
+  drain: [0, 14, 16, 18, 22, 30],   // 进入第 i 页扣多少（第 0 页不扣）
+  floor: 3,                          // 最后一页电量压到这个数以下
+  min: 1,
+  coffee: 12, coffeeMax: 3,          // 一杯咖啡回多少、一天最多几杯
+  snooze: 4,                         // 赖床一次回多少
+  food: 8,                           // 吃口外卖
+  offwork: 5,                        // 关灯下班
+  squeeze: -1, meeting: -1, phone: -1
+};
+const POP_MS = 900, FOLD_MS = 420, FLIP_MS = 950;
+const MUTE_KEY = "popup-workday:mute";
+const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+/* ================= 画笔 ================= */
+const INK = "#3a2a20";
+const at = o => Object.entries(o).map(([k, v]) => `${k}="${v}"`).join(" ");
+// 马克笔填色（错开一点）+ 手绘描边
+function M(tag, a, fill, sw = 2.2){
+  const s = at(a);
+  return (fill && fill !== "none" ? `<${tag} ${s} fill="${fill}" transform="translate(1.4 1.1)"/>` : "")
+    + `<${tag} ${s} fill="none" stroke="${INK}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`;
+}
+const R = (x, y, w, h, fill, rx = 3, sw) => M("rect", { x, y, width: w, height: h, rx }, fill, sw);
+const C = (cx, cy, r, fill, sw) => M("circle", { cx, cy, r }, fill, sw);
+const E = (cx, cy, rx, ry, fill, sw) => M("ellipse", { cx, cy, rx, ry }, fill, sw);
+const P = (d, fill, sw) => M("path", { d }, fill, sw);
+const Ln = (d, sw = 2, col = INK, extra = "") => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" ${extra}/>`;
+const F = (tag, a, fill, extra = "") => `<${tag} ${at(a)} fill="${fill}" ${extra}/>`;
+const Tx = (x, y, t, size = 12, fill = INK, anchor = "middle", extra = "") => `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" text-anchor="${anchor}" class="hand" ${extra}>${t}</text>`;
+const limb = (d, col, w = 6) => Ln(d, w + 3.4) + Ln(d, w, col);
+const ART = (w, h, inner) => `<svg class="art" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="false"><g class="wob">${inner}</g></svg>`;
+let uid = 0;
+function rng(seed){ let s = seed; return () => (s = (s * 16807) % 2147483647) / 2147483647; }
+
+// 可点的物件：透明命中框 + 小星星提示
+function HOT(act, label, [x, y, w, h], inner, { data = {}, spark = true } = {}){
+  const d = Object.entries(data).map(([k, v]) => ` data-${k}="${v}"`).join("");
+  return `<g class="hot" data-act="${act}"${d} tabindex="0" role="button" aria-label="${label}">`
+    + `<rect class="hit" x="${x - 6}" y="${y - 6}" width="${w + 12}" height="${h + 12}" rx="6" fill="transparent"/>${inner}`
+    + (spark ? `<g transform="translate(${x + w - 2} ${y + 2})"><path class="spark" d="M0,-7 L1.7,-1.7 7,0 1.7,1.7 0,7 -1.7,1.7 -7,0 -1.7,-1.7Z" fill="#fff1a8" stroke="${INK}" stroke-width="1.2"/></g>` : "")
+    + `</g>`;
+}
+// 人头：正面
+function head(cx, cy, r, hair, mood = "ok", skin = "#f6c9a3"){
+  let s = C(cx, cy, r, skin);
+  s += P(`M${cx - r - 1},${cy + 1} C${cx - r},${cy - r - 6} ${cx + r},${cy - r - 6} ${cx + r + 1},${cy + 1} C${cx + r * .35},${cy - r * .55} ${cx - r * .5},${cy - r * .3} ${cx - r - 1},${cy + 1}Z`, hair, 1.8);
+  const ex = r * .38, ey = cy + r * .12;
+  if (mood === "sleep") s += Ln(`M${cx - ex - 3},${ey} q3,3 6,0 M${cx + ex - 3},${ey} q3,3 6,0`, 1.6);
+  else if (mood === "tired") s += Ln(`M${cx - ex - 3},${ey} h6 M${cx + ex - 3},${ey} h6`, 1.8);
+  else if (mood === "wow") s += F("circle", { cx: cx - ex, cy: ey, r: 2.4 }, INK) + F("circle", { cx: cx + ex, cy: ey, r: 2.4 }, INK);
+  else s += F("circle", { cx: cx - ex, cy: ey, r: 1.7 }, INK) + F("circle", { cx: cx + ex, cy: ey, r: 1.7 }, INK);
+  s += F("circle", { cx: cx - r * .58, cy: cy + r * .45, r: r * .2 }, "#f28d8d", 'opacity=".55"') + F("circle", { cx: cx + r * .58, cy: cy + r * .45, r: r * .2 }, "#f28d8d", 'opacity=".55"');
+  if (mood === "wow") s += C(cx, cy + r * .55, 2.4, "#7a3a2a", 1.4);
+  else if (mood === "tired" || mood === "sleep") s += Ln(`M${cx - 3},${cy + r * .55} h6`, 1.6);
+  else s += Ln(`M${cx - 3.5},${cy + r * .48} q3.5,3 7,0`, 1.6);
+  return s;
+}
+// 人头：背影
+function headBack(cx, cy, r, hair, skin = "#f6c9a3"){
+  return E(cx - r, cy + 2, 3, 4.5, skin, 1.5) + E(cx + r, cy + 2, 3, 4.5, skin, 1.5) + C(cx, cy, r, hair) + Ln(`M${cx - 4},${cy - r + 4} q4,5 8,0`, 1.4, "rgba(255,255,255,.35)");
+}
+function clockFace(cx, cy, r, h, m, fill = "#fffdf5"){
+  const ha = (h % 12 + m / 60) * 30 * Math.PI / 180, ma = m * 6 * Math.PI / 180;
+  return C(cx, cy, r, fill) + Ln(`M${cx},${cy - r + 3} v3 M${cx},${cy + r - 3} v-3 M${cx - r + 3},${cy} h3 M${cx + r - 3},${cy} h-3`, 1.6)
+    + Ln(`M${cx},${cy} L${cx + Math.sin(ha) * r * .5},${cy - Math.cos(ha) * r * .5}`, 2.6)
+    + Ln(`M${cx},${cy} L${cx + Math.sin(ma) * r * .78},${cy - Math.cos(ma) * r * .78}`, 1.8, "#e2513f");
+}
+const floorPoly = fill => P(`M0,0 H${GEO.bw} L${GEO.fwF.toFixed(1)},200 H0Z`, fill, 2.4);
+
+/* ================= 共用家具 ================= */
+function bedFrame(inner){
+  return P("M4,86 V18 Q4,5 18,5 Q32,5 32,18 V86", "#c98a52")
+    + R(28, 50, 152, 22, "#fffdf5", 4) + inner
+    + P("M178,86 V40 Q178,33 187,33 Q196,33 196,40 V86", "#c98a52")
+    + Ln("M34,72 V86 M172,72 V86", 3);
+}
+function nightstand(clockInner){
+  return R(6, 46, 52, 46, "#dfa56a", 3) + Ln("M6,66 H58", 2) + C(32, 57, 2, INK, 1) + C(32, 78, 2, INK, 1) + clockInner;
+}
+function alarmClock(cls = "", extra = ""){
+  return `<g class="alarm ${cls}">`
+    + Ln("M15,4 L49,4", 2.4) + C(19, 11, 6.5, "#ee6f57") + C(45, 11, 6.5, "#ee6f57")
+    + C(32, 25, 15.5, "#e2513f") + C(32, 25, 11, "#fffdf5", 1.6) + Ln("M32,25 V17 M32,25 L37.5,28", 1.9)
+    + Ln("M22,39 l-4,6 M42,39 l4,6", 2.4)
+    + `<g class="rings">${Ln("M5,15 q-5,9 0,18 M59,15 q5,9 0,18", 2.2, "#e2513f")}${Ln("M0,12 q-6,12 0,24 M64,12 q6,12 0,24", 1.6, "#e2513f")}</g>`
+    + extra + `</g>`;
+}
+function calendar(x, y, title, big, small, act, label){
+  return HOT(act, label, [x, y, 74, 88],
+    R(x, y, 74, 88, "#fffdf5", 3) + R(x, y, 74, 22, "#ee6f57", 3) + Tx(x + 37, y + 16, title, 12, "#fff")
+    + Tx(x + 37, y + 58, big, 26) + `<ellipse cx="${x + 37}" cy="${y + 49}" rx="27" ry="18" fill="none" stroke="#e2513f" stroke-width="2.4"/>`
+    + Tx(x + 37, y + 80, small, 10, "#8a7565") + Ln(`M${x + 14},${y - 4} V${y + 5} M${x + 60},${y - 4} V${y + 5}`, 3));
+}
+function bagHook(){
+  return Ln("M150,40 v7 q0,6 6,6", 3) + P("M134,58 H178 L183,114 H129Z", "#f4b844") + Ln("M145,58 Q156,30 167,58", 2.6)
+    + Ln("M196,42 L188,86 M196,42 L206,86", 1.6, "#4fa79b") + R(184, 86, 26, 32, "#fffdf5", 2) + Tx(197, 106, "工牌", 9);
+}
+
+/* ================= 六页场景 ================= */
+// 地铁吊环在吊环卡片里的横坐标：对准乘客举起的手，空档里再补几个，别挡住脸
+const STRAP_X = [22, 74, 104, 159, 214, 244, 292];
+const SCENES = [
+{
+  key: "bedroom", time: "07:00", min: 420, place: "卧室", line: "闹钟在响",
+  mood: "再五分钟。<br>就五分钟。",
+  todo: [["alarm", "按掉闹钟"], ["curtain", "拉开窗帘"], ["cat", "摸摸猫"]],
+  doodle: () => C(85, 70, 34, "#ffd95a") + Ln("M85,20 v-12 M85,120 v12 M35,70 h-12 M135,70 h12 M50,35 l-9,-9 M120,35 l9,-9 M50,105 l-9,9 M120,105 l9,9", 3) + Ln("M72,64 q4,4 8,0 M90,64 q4,4 8,0", 2.4) + Ln("M76,82 q9,8 18,0", 2.4),
+  back(){
+    let s = R(0, 0, 290, 180, "#fbd6b8", 0);
+    for (let x = 16; x < 290; x += 24) s += F("rect", { x, y: 0, width: 8, height: 164 }, "#f5c29d", 'opacity=".6"');
+    s += R(0, 164, 290, 16, "#e4a77e", 0);
+    s += R(28, 22, 122, 100, "#fff3d6", 4) + F("rect", { x: 36, y: 30, width: 106, height: 84, rx: 2 }, "#bfe3f2")
+      + C(114, 54, 13, "#ffd95a") + P("M46,84 q6,-12 18,-6 q8,-10 18,0 q10,0 8,9 h-44z", "#fffdf5", 1.6)
+      + Ln("M89,30 V114 M36,72 H142", 2.6);
+    s += `<polygon class="beam" points="36,118 142,118 196,180 -6,180" fill="#fff1a0"/>`;
+    s += R(22, 118, 134, 8, "#e9c9a0", 2);
+    s += HOT("curtain", "拉开窗帘", [24, 16, 130, 108], `<g class="curt">${Ln("M18,18 H160", 3.2)}`
+      + `<g class="cur cur-l">${P("M24,18 H92 V122 Q80,127 70,120 Q58,127 46,120 Q34,127 24,122Z", "#f29bb0")}${Ln("M46,24 V118 M68,24 V118", 1.5, "#c96f86")}</g>`
+      + `<g class="cur cur-r">${P("M88,18 H156 V122 Q146,127 134,120 Q122,127 110,120 Q98,127 88,122Z", "#f29bb0")}${Ln("M110,24 V118 M134,24 V118", 1.5, "#c96f86")}</g></g>`);
+    s += R(190, 28, 74, 98, "#fffdf5", 2) + F("rect", { x: 214, y: 22, width: 26, height: 10 }, "#f4e3a1", 'opacity=".85"')
+      + Tx(227, 64, "早睡", 22) + Ln("M201,56 C211,47 222,66 236,51 C244,45 249,60 254,53", 2.8, "#e2513f")
+      + Tx(227, 98, "早起", 22) + Tx(227, 117, "（做不到）", 9, "#8a7565");
+    return s;
+  },
+  side(){
+    let s = R(0, 0, 220, 180, "#cfe6bd", 0);
+    for (let x = 12; x < 220; x += 22) for (let y = 14; y < 160; y += 22) s += F("circle", { cx: x + (y % 44 ? 11 : 0), cy: y, r: 3 }, "#b3d49c");
+    s += R(0, 164, 220, 16, "#9ec486", 0);
+    s += calendar(34, 36, "11 月", "周一", "离周五还有 4 天", "cal", "看看日历");
+    return s + bagHook();
+  },
+  floor(){
+    let s = floorPoly("#e8b884");
+    for (let y = 26; y < 200; y += 26) s += Ln(`M3,${y} H${(GEO.bw + GEO.dx * y / 200 - 3).toFixed(1)}`, 1.3, "#c98f5c");
+    s += E(150, 150, 104, 36, "#a9cf94") + `<ellipse cx="150" cy="150" rx="78" ry="24" fill="none" stroke="#6f9e5e" stroke-width="2.2" stroke-dasharray="7 6"/>`;
+    s += E(270, 182, 11, 5.5, "#f29bb0", 1.8) + E(290, 188, 11, 5.5, "#f29bb0", 1.8);
+    return s;
+  },
+  props: [
+    { x: 14, y: 112, w: 200, h: 88, art: () => bedFrame(
+        E(48, 46, 17, 8, "#fffdf5", 1.8) + head(50, 36, 11, "#4b3428", "sleep")
+        + HOT("blanket", "钻回被窝", [42, 24, 142, 48], `<g class="wig">${P("M42,60 C54,30 92,26 122,34 C150,40 168,40 184,47 L184,74 L42,74Z", "#f4b844")}`
+          + F("circle", { cx: 80, cy: 52, r: 3.5 }, "#ee6f57") + F("circle", { cx: 110, cy: 46, r: 3.5 }, "#ee6f57") + F("circle", { cx: 140, cy: 56, r: 3.5 }, "#ee6f57") + F("circle", { cx: 166, cy: 52, r: 3.5 }, "#ee6f57") + `</g>`, { spark: false })) },
+    { x: 226, y: 120, w: 64, h: 94, art: () => nightstand(HOT("alarm", "按掉闹钟", [6, 2, 52, 44], alarmClock("ring")))  },
+    { x: 118, y: 186, w: 62, h: 52, art: () => HOT("cat", "摸摸猫", [6, 2, 52, 50], `<g class="hop">`
+        + Ln("M44,46 Q62,42 56,24", 6, INK) + Ln("M44,46 Q62,42 56,24", 3.4, "#f2a55a")
+        + P("M14,50 Q10,25 30,23 Q50,25 46,50Z", "#f2a55a") + Ln("M22,34 q8,-3 16,0 M20,42 q10,-3 20,0", 1.6, "#c97a32")
+        + P("M19,12 L21,0 L28,8Z", "#f2a55a", 1.8) + P("M41,12 L39,0 L32,8Z", "#f2a55a", 1.8) + C(30, 17, 12.5, "#f2a55a")
+        + Ln("M24,16 q2,2 4,0 M32,16 q2,2 4,0", 1.5) + F("path", { d: "M28.5,20 h3 l-1.5,2z" }, "#e2513f") + Ln("M15,20 h-8 M15,23 l-7,2 M45,20 h8 M45,23 l7,2", 1) + `</g>`) }
+  ]
+},
+{
+  key: "subway", time: "08:15", min: 495, place: "地铁车厢", line: "挤成一排的吊环和人",
+  mood: "人贴人，<br>心贴心。",
+  todo: [["strap", "抓个吊环"], ["person", "往里挤挤"], ["board", "看看到哪站"]],
+  doodle: () => R(35, 20, 100, 100, "#a9e0cc", 18) + R(50, 34, 70, 36, "#3c4066", 6) + C(58, 92, 8, "#ffd95a") + C(112, 92, 8, "#ffd95a") + Ln("M50,120 l-12,14 M120,120 l12,14", 3) + Tx(85, 58, "通勤", 16, "#fff"),
+  back(){
+    const id = "sw" + (++uid);
+    let s = R(0, 0, 290, 180, "#c3e6d8", 0) + R(0, 0, 290, 8, "#e9efe9", 0);
+    s += `<defs><clipPath id="${id}a"><rect x="16" y="46" width="122" height="64" rx="8"/></clipPath><clipPath id="${id}b"><rect x="152" y="46" width="122" height="64" rx="8"/></clipPath></defs>`;
+    [[16, "a"], [152, "b"]].forEach(([x, k], j) => {
+      s += F("rect", { x, y: 46, width: 122, height: 64, rx: 8 }, "#3c4066");
+      s += `<g clip-path="url(#${id}${k})">`;
+      for (let i = 0; i < 4; i++) s += `<g style="animation-delay:${-(i * .37 + j * .2).toFixed(2)}s" class="streak">${Ln(`M${x + 8},${58 + i * 14} h${26 + i * 6}`, 2.4, i % 2 ? "#ffd86b" : "#9fb3ff")}</g>`;
+      s += `</g>` + R(x, 46, 122, 64, "none", 8, 2.6);
+    });
+    s += R(8, 112, 274, 16, "#e9a93a", 5) + R(8, 126, 274, 16, "#f4b844", 5) + Ln("M30,142 V164 M260,142 V164", 3);
+    s += R(0, 164, 290, 16, "#9fcfbd", 0);
+    s += HOT("board", "看看到哪站", [54, 12, 182, 26], R(54, 12, 182, 26, "#2b2d3a", 5) + `<text class="hand led" x="145" y="30" font-size="13.5" fill="#ffb347" text-anchor="middle">下一站：公司站</text>`);
+    return s;
+  },
+  side(){
+    let s = R(0, 0, 220, 180, "#b4ddcc", 0);
+    s += R(14, 10, 192, 18, "#fffdf5", 4) + Ln("M26,19 H194", 2.6, "#4fa79b");
+    for (let k = 0; k < 6; k++) s += k === 4 ? `<g class="blink">${C(26 + k * 33.6, 19, 5, "#ee6f57", 1.6)}</g>` : C(26 + k * 33.6, 19, 4, "#fffdf5", 1.6);
+    s += R(50, 36, 120, 128, "#e5ebe7", 4) + Ln("M110,36 V164", 2.6)
+      + R(60, 54, 42, 58, "#3c4066", 6) + R(118, 54, 42, 58, "#3c4066", 6)
+      + Ln("M66,64 l10,-6 M124,64 l10,-6", 2, "rgba(255,255,255,.5)")
+      + Tx(110, 140, "请勿倚靠", 11, "#8a7565");
+    s += R(0, 164, 220, 16, "#9fcfbd", 0);
+    return s;
+  },
+  floor(){
+    let s = floorPoly("#d6d1c7"); const r = rng(42);
+    for (let i = 0; i < 70; i++){ const y = r() * 196 + 2, x = r() * (GEO.bw + GEO.dx * y / 200 - 6) + 3; s += F("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 1.3 }, "#b3ab9e"); }
+    s += Ln(`M6,178 H${GEO.bw + GEO.dx * .89 - 8}`, 4.5, "#f4c542", 'stroke-dasharray="16 9"');
+    return s;
+  },
+  props: [
+    { x: 18, y: 148, w: 292, h: 136, art(){
+      const P4 = [[44, "#ee6f57", "#4b3428", "tired", 1], [114, "#4fa79b", "#2f2a2a", "ok", -1], [184, "#f4b844", "#7a4a2e", "sleep", 1], [254, "#b39ddb", "#3a2a20", "wow", -1]];  // 第 5 个数是举手的方向，吊环的位置 STRAP_X 跟着它
+      return P4.map(([cx, coat, hair, mood, sd], i) => HOT("person", "挤一挤", [cx - 26, 0, 52, 136], `<g class="pp">`
+        + R(cx - 11, 102, 9, 30, "#4b4a5e", 2) + R(cx + 2, 102, 9, 30, "#4b4a5e", 2) + E(cx - 7, 133, 7, 3, INK, 1) + E(cx + 7, 133, 7, 3, INK, 1)
+        + limb(`M${cx + 13 * sd},66 L${cx + 20 * sd},14`, coat) + C(cx + 20 * sd, 11, 4.2, "#f6c9a3", 1.5)
+        + P(`M${cx - 17},62 Q${cx},55 ${cx + 17},62 L${cx + 22},104 L${cx - 22},104Z`, coat)
+        + limb(`M${cx - 14 * sd},68 L${cx - 19 * sd},98`, coat)
+        + (i % 2 ? R(cx - 19 * sd - 7, 94, 14, 16, "#8a6a4c", 3, 1.8) : R(cx - 19 * sd - 4, 88, 9, 14, "#3c3f52", 2, 1.6))
+        + head(cx, 46, 13, hair, mood) + `</g>`, { data: { i }, spark: i === 1 })).join("");
+    } },
+    { x: 8, y: 180, w: 334, h: 182, art(){
+      let s = R(4, 6, 8, 176, "#f4c542", 3) + R(322, 6, 8, 176, "#f4c542", 3) + R(4, 6, 326, 7, "#cfd6d8", 3);
+      STRAP_X.forEach((sx, k) => {
+        s += HOT("strap", "抓个吊环", [sx - 12, 12, 24, 42], `<g class="strap">${Ln(`M${sx},13 V34`, 5.5)}${Ln(`M${sx},13 V34`, 3, "#4fa79b")}${Ln(`M${sx},34 L${sx + 10},50 H${sx - 10}Z`, 5.5)}${Ln(`M${sx},34 L${sx + 10},50 H${sx - 10}Z`, 2.6, "#fffdf5")}</g>`, { data: { k }, spark: k === 3 });
+      });
+      return s;
+    } }
+  ]
+},
+{
+  key: "desk", time: "09:30", min: 570, place: "工位", line: "电脑、便利贴、咖啡杯",
+  mood: "咖啡续命中，<br>勿扰。",
+  todo: [["coffee", "续一杯咖啡"], ["note", "撕张便利贴"], ["pc", "看看电脑"]],
+  doodle: () => P("M50,50 H118 L112,128 H56Z", "#fffdf5") + F("rect", { x: 54, y: 62, width: 60, height: 20 }, "#7a4a2e") + Ln("M118,66 q22,0 22,20 q0,20 -24,20", 4) + Ln("M70,40 q-8,-12 0,-22 q8,-10 0,-20 M96,40 q-8,-12 0,-22 q8,-10 0,-20", 3, "#b9a98f"),
+  back(){
+    let s = R(0, 0, 290, 180, "#ddd6ec", 0);
+    for (let y = 18; y < 160; y += 12) for (let x = 6 + (y % 24 ? 6 : 0); x < 290; x += 12) s += F("rect", { x, y, width: 2, height: 2 }, "#cbc2e0");
+    s += R(0, 0, 290, 11, "#b8aed4", 0) + R(0, 164, 290, 16, "#b8aed4", 0);
+    s += R(24, 34, 64, 50, "#fffdf5", 2) + C(46, 58, 8, "#f6c9a3", 1.5) + C(66, 58, 8, "#f6c9a3", 1.5) + P("M56,72 c-6,-6 -1,-11 0,-6 c1,-5 6,0 0,6z", "#e2513f", 1.2) + F("rect", { x: 44, y: 29, width: 24, height: 9 }, "#f4e3a1", 'opacity=".9"');
+    s += R(28, 98, 56, 38, "#a9cf94", 2) + Tx(56, 123, "冲！", 15);
+    const notes = [[136, 28, "#ffe27a", "改需求", -6], [180, 22, "#f4a2b6", "周报", 4], [226, 30, "#a9cf94", "回邮件", -3], [146, 76, "#9ccbe8", "开会", 5], [194, 78, "#ffe27a", "喝水", -4], [238, 78, "#f4a2b6", "早下班", 3]];
+    s += HOT("note", "撕张便利贴", [134, 20, 144, 104], notes.map(([x, y, c, t, r], i) =>
+      `<g transform="rotate(${r} ${x + 19} ${y + 19})"><g class="sn" data-n="${i}">${R(x, y, 38, 38, c, 1.5, 1.7)}${Tx(x + 19, y + 25, t, 10)}${C(x + 19, y + 5, 2.6, "#ee6f57", 1)}</g></g>`).join(""));
+    return s;
+  },
+  side(){
+    let s = R(0, 0, 220, 180, "#e9e2f2", 0) + R(0, 164, 220, 16, "#c9bfe0", 0);
+    s += R(14, 26, 144, 104, "#fffdf5", 4) + F("rect", { x: 21, y: 33, width: 130, height: 90 }, "#bfe3f2") + C(122, 54, 10, "#ffd95a", 1.8);
+    [[24, 26, 54, "#f4b844"], [52, 22, 70, "#ee6f57"], [76, 30, 44, "#9ccbe8"], [108, 22, 62, "#a9cf94"], [130, 20, 38, "#f4a2b6"]].forEach(([x, w, h, c]) => {
+      s += R(x, 123 - h, w, h, c, 1, 1.6);
+      for (let yy = 123 - h + 7; yy < 118; yy += 10) s += F("rect", { x: x + 5, y: yy, width: 4, height: 4 }, "#fffdf5", 'opacity=".8"') + F("rect", { x: x + w - 9, y: yy, width: 4, height: 4 }, "#fffdf5", 'opacity=".8"');
+    });
+    s += Ln("M86,33 V123", 2.6) + R(14, 26, 144, 104, "none", 4, 2.6);
+    s += clockFace(190, 56, 19, 9, 30);
+    return s;
+  },
+  floor(){
+    let s = floorPoly("#cbc4b8");
+    for (let y = 33; y < 200; y += 33) s += Ln(`M3,${y} H${(GEO.bw + GEO.dx * y / 200 - 3).toFixed(1)}`, 1.2, "#b2aa9c");
+    for (let x = 40; x < 380; x += 40) s += Ln(`M${x},2 V198`, 1.2, "#b2aa9c", 'opacity=".7"');
+    return s;
+  },
+  props: [
+    { x: 102, y: 98, w: 150, h: 172, art: () => R(66, 76, 18, 22, "#6b6e80", 2)
+        + HOT("pc", "看看电脑", [6, 2, 138, 82], R(6, 2, 138, 80, "#3c3f52", 7) + F("rect", { x: 14, y: 9, width: 122, height: 64, rx: 3 }, "#eef6ff") + `<g class="scr">${pcScreen(0)}</g>`) },
+    { x: 34, y: 134, w: 284, h: 118, art: () => R(0, 38, 284, 12, "#dfa56a", 3) + R(10, 50, 10, 68, "#a8714c", 2)
+        + R(208, 50, 64, 68, "#dfa56a", 3) + Ln("M208,72 H272 M208,94 H272", 2) + C(240, 61, 2, INK, 1) + C(240, 83, 2, INK, 1) + C(240, 106, 2, INK, 1)
+        + R(74, 28, 94, 10, "#ebe6dd", 2) + Ln("M82,33 h78", 1.4, "#b9b2a6", 'stroke-dasharray="3 3"') + E(184, 34, 7, 4, "#ebe6dd", 1.6)
+        + HOT("coffee", "续一杯咖啡", [214, 2, 44, 36], `<g class="mug hotcup">`
+          + `<g class="steam">${Ln("M226,2 q-4,-6 0,-12 q4,-6 0,-12", 2.2, "#b9a98f")}${Ln("M238,2 q-4,-6 0,-12 q4,-6 0,-12", 2.2, "#b9a98f")}</g>`
+          + `<rect class="lvl" x="219" y="12" width="26" height="25" rx="2" fill="#7a4a2e"/>`
+          + R(217, 6, 30, 32, "rgba(255,255,255,.35)", 5) + Ln("M247,14 q11,0 11,9 q0,9 -11,9", 3) + R(217, 22, 30, 5, "#ee6f57", 1, 1.2) + `</g>`) },
+    { x: 150, y: 192, w: 84, h: 98, art: () => HOT("chair", "转转椅子", [6, 2, 72, 94], `<g class="spin">`
+        + R(12, 4, 60, 52, "#4fa79b", 14) + Ln("M24,20 H60 M24,32 H60", 1.6, "#3d8a7f") + R(8, 54, 68, 10, "#3c3f52", 4) + R(38, 64, 8, 18, "#6b6e80", 1)
+        + Ln("M42,82 L14,90 M42,82 L70,90 M42,82 V92", 3) + C(14, 92, 4, INK, 1) + C(70, 92, 4, INK, 1) + C(42, 94, 4, INK, 1) + `</g>`) },
+    { x: 282, y: 120, w: 46, h: 80, art: () => P("M10,52 H36 L33,78 H13Z", "#ee6f57") + P("M23,52 Q16,24 22,2 Q28,24 23,52", "#6fae73") + P("M20,52 Q4,34 6,12 Q16,30 22,50", "#7fbf7a") + P("M26,52 Q40,34 40,16 Q30,30 25,50", "#7fbf7a") }
+  ]
+},
+{
+  key: "meeting", time: "11:00", min: 660, place: "会议室", line: "投影屏和白板",
+  mood: "这个会<br>本可以是一封邮件。",
+  todo: [["ppt", "翻一页 PPT"], ["wb", "白板上画画"], ["mate", "戳醒同事"]],
+  doodle: () => P("M20,30 H104 Q114,30 114,40 V78 Q114,88 104,88 H56 L38,104 L42,88 H30 Q20,88 20,78Z", "#fffdf5") + Tx(67, 66, "……", 26) + P("M86,92 H150 Q158,92 158,100 V126 Q158,134 150,134 H138 L140,146 L126,134 H86 Q78,134 78,126 V100 Q78,92 86,92Z", "#ffe27a") + Tx(118, 120, "+1", 18),
+  back(){
+    let s = R(0, 0, 290, 180, "#f5e3b3", 0) + R(0, 138, 290, 42, "#e6c487", 0);
+    for (let x = 30; x < 290; x += 52) s += R(x, 146, 40, 26, "none", 2, 1.6);
+    s += P("M14,138 H40 L37,116 H17Z", "#ee6f57") + P("M27,116 Q16,92 22,74 Q30,92 28,116", "#6fae73") + P("M27,116 Q40,96 40,80 Q32,96 28,114", "#7fbf7a");
+    s += clockFace(264, 40, 15, 11, 0);
+    s += R(48, 8, 194, 10, "#6b6e80", 4);
+    s += HOT("ppt", "翻一页 PPT", [54, 12, 182, 112], R(54, 16, 182, 104, "#fffdf5", 2) + `<g class="slide">${slideSVG(0)}</g>`);
+    s += Ln("M145,120 V132", 1.6) + C(145, 134, 2.5, "#fffdf5", 1.4);
+    return s;
+  },
+  side(){
+    let s = R(0, 0, 220, 180, "#efd9a6", 0) + R(0, 138, 220, 42, "#dfba7c", 0);
+    s += HOT("wb", "在白板上画画", [18, 30, 184, 100], R(18, 30, 184, 96, "#fffdf5", 3, 2.8) + `<g class="wbd">${wbDoodle(0)}</g>`
+      + R(46, 126, 128, 6, "#9c958c", 1, 1.6) + R(66, 120, 18, 6, "#ee6f57", 2, 1.4) + R(90, 120, 18, 6, "#4fa79b", 2, 1.4));
+    return s;
+  },
+  floor(){
+    const id = "mf" + (++uid);
+    let lines = "";
+    for (let x = -200; x < 400; x += 30) lines += Ln(`M${x},0 L${x + 200},200`, 1.1, "#c4a682") + Ln(`M${x + 200},0 L${x},200`, 1.1, "#c4a682", 'opacity=".6"');
+    return `<defs><clipPath id="${id}"><path d="M0,0 H${GEO.bw} L${GEO.fwF},200 H0Z"/></clipPath></defs>` + floorPoly("#d6bc9c") + `<g clip-path="url(#${id})">${lines}</g>`;
+  },
+
+  props: [
+    { x: 24, y: 118, w: 294, h: 74, art: () => R(0, 26, 294, 12, "#b9875a", 3) + R(14, 38, 8, 36, "#8f6440", 1) + R(272, 38, 8, 36, "#8f6440", 1)
+        + R(28, 0, 58, 28, "#cfd2d6", 4) + C(57, 13, 5, "#f4a2b6", 1.3) + R(206, 0, 58, 28, "#cfd2d6", 4) + P("M235,8 l2,5 5,0 -4,3 2,5 -5,-3 -5,3 2,-5 -4,-3 5,0z", "#ffd95a", 1.1)
+        + R(126, 12, 44, 16, "#fffdf5", 4) + C(160, 20, 5, "#9ccbe8", 1.5) + `<circle class="pglow" cx="160" cy="20" r="9" fill="#fff6b0" opacity=".8"/>`
+        + R(100, 12, 12, 16, "#e6f3fb", 2, 1.6) + R(184, 10, 12, 18, "#e6f3fb", 2, 1.6) },
+    { x: 26, y: 180, w: 286, h: 100, art(){
+      const M3 = [[52, "#ee6f57", "#4b3428", "#9ccbe8"], [143, "#4fa79b", "#2f2a2a", "#f4b844"], [234, "#f4b844", "#7a4a2e", "#b39ddb"]];
+      return M3.map(([cx, chair, hair, coat], i) => HOT("mate", "戳一下同事", [cx - 32, 4, 64, 94], `<g class="jolt"><g class="${i === 1 ? "doze" : ""}">`
+        + P(`M${cx - 26},50 Q${cx},34 ${cx + 26},50`, coat) + headBack(cx, 24, 15, hair) + `</g></g>`
+        + R(cx - 32, 40, 64, 52, chair, 14) + Ln(`M${cx - 20},56 H${cx + 20} M${cx - 20},68 H${cx + 20}`, 1.5, "rgba(58,42,32,.35)") + Ln(`M${cx - 22},92 l-6,8 M${cx + 22},92 l6,8`, 3),
+        { data: { i }, spark: i === 1 })).join("");
+    } }
+  ]
+},
+{
+  key: "overtime", time: "20:00", min: 1200, place: "加班", line: "窗外天黑，只剩一盏灯",
+  mood: "灯还亮着，<br>人还没走。",
+  todo: [["lamp", "关灯下班"], ["food", "吃口外卖"], ["city", "看看对面楼"]],
+  doodle: () => C(70, 70, 40, "#fff1b8") + F("circle", { cx: 92, cy: 56, r: 36 }, "#fff8ea") + Ln("M120,40 l4,8 8,2 -8,3 -4,8 -3,-8 -8,-3 8,-2z", 2) + Ln("M132,100 l3,6 6,1 -6,3 -3,6 -2,-6 -6,-3 6,-1z", 2),
+  back(){
+    let s = R(0, 0, 290, 180, "#2f3456", 0) + R(0, 164, 290, 16, "#262a48", 0);
+    s += R(16, 14, 258, 124, "#4a4f78", 4) + F("rect", { x: 22, y: 20, width: 246, height: 112 }, "#1b1f3a");
+    const r = rng(7);
+    for (let i = 0; i < 18; i++) s += F("circle", { cx: (24 + r() * 240).toFixed(1), cy: (24 + r() * 40).toFixed(1), r: (r() * 1.2 + .6).toFixed(1) }, "#fff6c8", `class="twk"`);
+    s += C(238, 42, 11, "#fff1b8", 1.6);
+    const B = [[26, 40, 64, "#2a2e4f"], [70, 36, 90, "#262a48"], [110, 48, 58, "#2c3052"], [162, 30, 80, "#262a48"], [196, 40, 52, "#2a2e4f"], [238, 28, 74, "#282c4c"]];
+    let city = "";
+    B.forEach(([x, w, h, c]) => {
+      city += R(x, 132 - h, w, h, c, 1, 1.6);
+      for (let yy = 132 - h + 6; yy < 126; yy += 11) for (let xx = x + 5; xx < x + w - 6; xx += 9){
+        const lit = r() < .22;
+        city += `<rect class="cw${lit ? " lit" : ""}" x="${xx}" y="${yy}" width="5" height="6" fill="${lit ? "#ffd86b" : "#3b4068"}"/>`;
+      }
+    });
+    s += HOT("city", "看看对面楼", [22, 40, 246, 92], city);
+    s += Ln("M145,20 V132", 3, "#4a4f78") + R(16, 14, 258, 124, "none", 4, 2.6);
+    return s;
+  },
+  side(){
+    let s = R(0, 0, 220, 180, "#3a3e63", 0) + R(0, 164, 220, 16, "#2a2e50", 0);
+    s += R(148, 14, 60, 22, "#3f9e6a", 3) + Tx(178, 30, "出口 →", 11, "#eaffea");
+    s += clockFace(56, 52, 19, 8, 0, "#e9e4d8");
+    s += R(22, 90, 76, 58, "#ee6f57", 2) + Tx(60, 115, "今日事", 13, "#fff") + Tx(60, 134, "今日毕", 13, "#fff");
+    s += P("M140,152 H168 L165,132 H143Z", "#a8714c") + P("M154,132 Q140,118 128,124", "#6fae73", 1.8) + P("M154,132 Q166,112 180,120", "#6fae73", 1.8);
+    return s;
+  },
+  floor(){
+    let s = floorPoly("#4b4566");
+    const r = rng(3);
+    for (let i = 0; i < 60; i++){ const y = r() * 196 + 2, x = r() * (GEO.bw + GEO.dx * y / 200 - 6) + 3; s += F("circle", { cx: x.toFixed(1), cy: y.toFixed(1), r: 1.5 }, "#5b5480"); }
+    s += `<ellipse cx="110" cy="70" rx="80" ry="40" fill="#ffe7a0" opacity=".18" class="cone"/>`;
+    return s;
+  },
+  props: [
+    { x: 44, y: 122, w: 240, h: 152, art: () => R(0, 82, 240, 12, "#9b7354", 3) + R(10, 94, 10, 58, "#6e5140", 2) + R(170, 94, 62, 58, "#9b7354", 3) + Ln("M170,116 H232 M170,136 H232", 2)
+        + R(116, 70, 14, 14, "#4a4d60", 1) + R(72, 6, 104, 66, "#22253a", 6) + F("rect", { x: 79, y: 12, width: 90, height: 52, rx: 2 }, "#cfe8ff", 'class="pglow"')
+        + Tx(124, 34, "方案_v8", 11) + Tx(124, 50, "最终版（真）", 8, "#5a6a80") + F("rect", { x: 150, y: 43, width: 2, height: 9 }, INK, 'class="blink"')
+        + HOT("lamp", "关灯下班", [2, 4, 62, 80], `<polygon class="cone" points="20,36 50,36 76,82 -4,82" fill="#ffe7a0"/>`
+          + E(26, 81, 15, 4, "#f4b844", 1.8) + Ln("M26,79 L16,50 L32,30", 4.4) + Ln("M26,79 L16,50 L32,30", 2.2, "#f4b844")
+          + P("M22,22 L48,30 L42,44 L16,36Z", "#f4b844") + `<circle class="bulb" cx="34" cy="42" r="5" fill="#fff6c8"/>`)
+        + HOT("food", "吃口外卖", [184, 42, 44, 40], `<g class="foodg"><g class="nood">${Ln("M192,63 q6,-9 12,0 q6,-9 12,0 q4,-7 8,0", 2.6, "#f4c542")}${`<g class="steam" style="opacity:1">${Ln("M198,54 q-4,-5 0,-10 q4,-5 0,-10", 1.8, "#cfc6d8")}${Ln("M212,54 q-4,-5 0,-10 q4,-5 0,-10", 1.8, "#cfc6d8")}</g>`}</g>`
+          + P("M186,63 H228 L223,84 H191Z", "#fffdf5") + R(189, 69, 36, 5, "#ee6f57", 1, 1.2) + Ln("M200,60 L224,44 M204,62 L228,47", 2.4, "#a8714c") + `</g>`) },
+    { x: 124, y: 190, w: 96, h: 104, art: () => HOT("worker", "拍拍肩", [8, 4, 80, 98], `<g class="jolt">`
+        + P("M20,58 Q48,38 76,58", "#7d8bb0") + headBack(48, 30, 15, "#2f2a2a") + Ln("M44,14 q-2,-8 4,-10 M52,14 q4,-8 -1,-11", 1.8) + `</g>`
+        + R(14, 46, 68, 50, "#4a4f78", 14) + R(10, 92, 76, 8, "#2a2e48", 3) + Ln("M48,100 v4", 3), { spark: false }) }
+  ]
+},
+{
+  key: "night", time: "23:30", min: 1410, place: "卧室", line: "瘫回床上",
+  mood: "明天，<br>又是新的一天。",
+  todo: [["phone", "再刷五分钟"], ["setalarm", "定好闹钟"], ["star", "许个愿"]],
+  doodle: () => C(80, 70, 40, "#fff1b8") + F("circle", { cx: 100, cy: 56, r: 36 }, "#fff8ea") + Tx(130, 50, "Z", 30) + Tx(148, 30, "z", 22) + Tx(160, 14, "z", 16),
+  back(){
+    let s = R(0, 0, 290, 180, "#353a62", 0);
+    for (let x = 16; x < 290; x += 24) s += F("rect", { x, y: 0, width: 8, height: 164 }, "#3d4372", 'opacity=".8"');
+    s += R(0, 164, 290, 16, "#2a2e50", 0);
+    s += R(28, 22, 122, 100, "#e6dcc6", 4) + F("rect", { x: 36, y: 30, width: 106, height: 84, rx: 2 }, "#1d2244");
+    const r = rng(11);
+    let sky = "";
+    for (let i = 0; i < 10; i++) sky += F("circle", { cx: (42 + r() * 96).toFixed(1), cy: (36 + r() * 70).toFixed(1), r: (r() + .7).toFixed(1) }, "#fff6c8", 'class="twk"');
+    sky += F("circle", { cx: 116, cy: 52, r: 12 }, "#fff1b8") + F("circle", { cx: 122, cy: 47, r: 11 }, "#1d2244");
+    sky += `<g class="shoot">${Ln("M110,40 l-22,12", 2.4, "#fff6c8")}</g>`;
+    s += HOT("star", "许个愿", [36, 30, 106, 84], sky + Ln("M89,30 V114 M36,72 H142", 2.6, "#e6dcc6"));
+    s += P("M22,18 H40 V124 H22Z", "#8f7cc0") + P("M138,18 H156 V124 H138Z", "#8f7cc0") + Ln("M18,18 H160", 3.2) + R(22, 118, 134, 8, "#b9a98f", 2);
+    s += R(190, 28, 74, 98, "#d9d3e8", 2) + Tx(227, 64, "早睡", 22) + Ln("M201,56 C211,47 222,66 236,51 C244,45 249,60 254,53", 2.8, "#e2513f") + Tx(227, 98, "早起", 22) + Tx(227, 117, "（明天一定）", 9, "#6a6080");
+    return s;
+  },
+  side(){
+    let s = R(0, 0, 220, 180, "#4c5d57", 0);
+    for (let x = 12; x < 220; x += 22) for (let y = 14; y < 160; y += 22) s += F("circle", { cx: x + (y % 44 ? 11 : 0), cy: y, r: 3 }, "#56695f");
+    s += R(0, 164, 220, 16, "#3c4a45", 0);
+    s += calendar(34, 36, "11 月", "周二", "明天：周一的复刻", "cal2", "看看明天");
+    return s + bagHook();
+  },
+  floor(){
+    let s = floorPoly("#8c7369");
+    for (let y = 26; y < 200; y += 26) s += Ln(`M3,${y} H${(GEO.bw + GEO.dx * y / 200 - 3).toFixed(1)}`, 1.3, "#735c55");
+    s += P("M206,140 l20,-8 14,6 14,-6 20,8 -8,14 -8,-3 0,26 -36,0 0,-26 -8,3z", "#fffdf5", 1.8) + Ln("M240,138 l-3,22 3,8 3,-8z", 2, "#e2513f");
+    s += E(120, 190, 12, 5, "#b39ddb", 1.6) + E(64, 182, 16, 6, "#4b4a5e", 1.6);
+    return s;
+  },
+  props: [
+    { x: 14, y: 112, w: 200, h: 88, art: () => bedFrame(
+        P("M150,72 Q166,66 182,72 L182,76 L150,76Z", "#8f7cc0", 1.8)
+        + E(48, 46, 17, 8, "#fffdf5", 1.8)
+        + HOT("sleeper", "躺平", [40, 22, 140, 30], `<g class="wig">`
+          + P("M58,32 H150 Q160,32 160,42 V52 H58Z", "#a9cdee") + Ln("M70,34 l4,12 4,-12", 2.4, "#e2513f")
+          + P("M160,38 H186 V50 H160Z", "#4b4a5e") + E(190, 44, 4, 6, "#fffdf5", 1.6) + limb("M118,50 Q124,62 120,78", "#a9cdee", 5) + C(120, 80, 3.4, "#f6c9a3", 1.4)
+          + `</g><g class="zz">${Tx(70, 14, "Z", 15)}${Tx(82, 4, "z", 12)}${Tx(92, -4, "z", 10)}</g>`, { spark: false })
+        + head(50, 36, 11, "#4b3428", "tired") + limb("M58,40 L46,22", "#a9cdee", 5)
+        + HOT("phone", "再刷五分钟", [34, 2, 22, 26], `<circle class="pglow" cx="44" cy="14" r="16" fill="#cfe8ff" opacity=".45"/>` + R(37, 4, 15, 21, "#22253a", 3, 1.8) + F("rect", { x: 39.5, y: 6.5, width: 10, height: 15, rx: 1 }, "#cfe8ff", 'class="pscr"'))) },
+    { x: 226, y: 120, w: 64, h: 94, art: () => nightstand(HOT("setalarm", "定好闹钟", [6, 2, 52, 44], alarmClock("", `<g class="atag">${R(14, -24, 36, 18, "#a9cf94", 5, 1.6)}${Tx(32, -10, "7:00", 11)}</g>`))) }
+  ]
+}
+];
+
+/* ---------- 会变的小画面 ---------- */
+const PC_SCREENS = [
+  () => Tx(75, 26, "收件箱", 12) + R(104, 15, 26, 14, "#e2513f", 7, 1.2) + Tx(117, 26, "99+", 9, "#fff") + Ln("M24,40 H118 M24,50 H102 M24,60 H112", 2.4, "#b9c6d6"),
+  () => Tx(75, 28, "需求_v7_最终版", 11) + Ln("M24,42 H120 M24,54 H100", 2.4, "#b9c6d6") + Ln("M22,48 L124,40", 2.2, "#e2513f") + Tx(98, 68, "（又改了）", 8, "#e2513f"),
+  () => Ln("M22,22 H60", 3, "#c792ea") + Ln("M30,32 H90", 3, "#4fa79b") + Ln("M30,42 H70", 3, "#f4b844") + Ln("M38,52 H104", 3, "#ee6f57") + Ln("M22,62 H40", 3, "#c792ea") + F("rect", { x: 44, y: 58, width: 3, height: 8 }, INK, 'class="blink"'),
+  () => P("M44,44 Q60,30 80,44 Q60,58 44,44Z", "#f4b844", 1.8) + P("M80,44 L92,34 L92,54Z", "#f4b844", 1.8) + C(52, 42, 1.5, INK, 1) + Tx(75, 68, "摸鱼中……", 10) + C(102, 30, 3, "none", 1.2) + C(108, 22, 2, "none", 1.2)
+];
+function pcScreen(i){ return PC_SCREENS[i % PC_SCREENS.length](); }
+const SLIDES = [
+  ["Q4 规划", () => Ln("M92,104 H200", 2) + R(104, 80, 18, 24, "#ee6f57", 1, 1.6) + R(134, 68, 18, 36, "#4fa79b", 1, 1.6) + R(164, 54, 18, 50, "#f4b844", 1, 1.6)],
+  ["抓手 · 赋能 · 闭环", () => C(100, 78, 13, "#a9cf94", 1.6) + C(145, 78, 13, "#ffe27a", 1.6) + C(190, 78, 13, "#f4a2b6", 1.6) + Ln("M115,78 h14 M160,78 h14 M190,93 Q145,116 100,93", 1.8)],
+  ["增长曲线", () => Ln("M88,104 V56 M88,104 H206", 1.8) + Ln("M94,98 Q130,96 150,80 T200,56", 2.6, "#e2513f") + Tx(176, 100, "（预测）", 9, "#8a7565")],
+  ["下一步：再约个会", () => { let s = ""; for (let r = 0; r < 3; r++) for (let c = 0; c < 5; c++) s += R(98 + c * 20, 56 + r * 16, 16, 12, (r * 5 + c) % 3 ? "#f4a2b6" : "#fffdf5", 1, 1.2); return s; }],
+  ["谢谢！有问题吗？", () => C(145, 80, 20, "#ffe27a", 1.8) + F("circle", { cx: 138, cy: 76, r: 2.2 }, INK) + F("circle", { cx: 152, cy: 76, r: 2.2 }, INK) + Ln("M136,86 q9,8 18,0", 1.8) + Tx(145, 114, "（没有问题，散会）", 9, "#8a7565")]
+];
+function slideSVG(i){ const [t, g] = SLIDES[i % SLIDES.length]; return Tx(145, 40, t, 15) + g() + Tx(228, 114, `${i % SLIDES.length + 1}/${SLIDES.length}`, 8, "#9a8470", "end"); }
+const WB = [
+  a => [R(28, 54, 44, 24, "#ffe27a", 3, 1.8), Tx(50, 70, "需求", 11), R(88, 54, 44, 24, "#a9cf94", 3, 1.8), Tx(110, 70, "开发", 11), R(148, 54, 44, 24, "#f4a2b6", 3, 1.8), Tx(170, 70, "上线", 11), Ln("M73,66 h12 l-4,-3 M85,66 l-4,3 M133,66 h12 l-4,-3 M145,66 l-4,3", 1.8), Tx(110, 104, "（理想情况）", 10, "#8a7565")].join(""),
+  a => `<path class="${a}" pathLength="1" d="M88,58 Q88,40 108,40 Q128,40 128,56 Q128,70 110,76 V88" fill="none" stroke="#e2513f" stroke-width="5" stroke-linecap="round"/><circle class="${a ? "fadein" : ""}" cx="110" cy="102" r="3.5" fill="#e2513f"/>` + `<g class="${a ? "fadein" : ""}">${Tx(162, 66, "上线时间？", 12)}</g>`,
+  a => `<path class="${a}" pathLength="1" d="M110,44 m-30,0 a30,30 0 1,0 60,0 a30,30 0 1,0 -60,0" transform="translate(0 34)" fill="none" stroke="#4fa79b" stroke-width="3.5"/><path class="${a}" pathLength="1" d="M96,72 q4,-6 8,0 q-4,6 -8,0 M116,72 q4,-6 8,0 q-4,6 -8,0 M100,92 q10,-6 20,0" fill="none" stroke="#3a2a20" stroke-width="2.4" stroke-linecap="round"/><g class="${a ? "fadein" : ""}">${Tx(172, 60, "开完", 12)}${Tx(172, 76, "了吗", 12)}</g>`,
+  a => `<g class="${a ? "fadein" : ""}">${Tx(110, 62, "会议纪要：", 14)}</g><path class="${a}" pathLength="1" d="M60,84 q10,-10 20,0 t20,0 t20,0 t20,0 t20,0" fill="none" stroke="#3a2a20" stroke-width="2.6" stroke-linecap="round"/><g class="${a ? "fadein" : ""}">${Tx(110, 112, "（无）", 11, "#e2513f")}</g>`
+];
+function wbDoodle(i, anim){ return WB[i % WB.length](anim ? "draw" : ""); }
+
+/* ================= 状态 ================= */
+const $ = s => document.querySelector(s);
+const stage = $("#stage"), fitEl = $("#fit"), view = $("#view"), book = $("#book");
+const slotL = $("#slotL"), slotR = $("#slotR"), pageL = $("#pageL"), pageR = $("#pageR");
+let cur = 0, day = 1, energy = ENERGY.full, busy = false, narrow = false;
+let DAY = freshDay();
+let room = null, ctx = null;
+function freshDay(){ return { snoozed: 0, coffee: 0, ate: 0, off: 0, found: SCENES.map(() => new Set()), phone: 0 }; }
+
+/* ================= 声音 ================= */
+let muted = false;
+try { muted = localStorage.getItem(MUTE_KEY) === "1"; } catch (e) {}
+const SFX = (() => {
+  let ac = null, noise = null, unlocked = false;
+  function ok(){
+    if (muted || !unlocked) return null;
+    if (!ac){ try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return null; } }
+    if (ac.state === "suspended") ac.resume();
+    if (!noise){ noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
+    return ac;
+  }
+  function burst(t, dur, f0, f1, q, vol, type = "bandpass"){
+    const a = ac, src = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
+    src.buffer = noise; bp.type = type; bp.Q.value = q; bp.frequency.setValueAtTime(f0, t); bp.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + dur * .2); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    src.connect(bp).connect(g).connect(a.destination); src.start(t, Math.random() * .5); src.stop(t + dur + .05);
+  }
+  function tone(t, dur, f0, f1, vol, type = "triangle"){
+    const a = ac, o = a.createOscillator(), g = a.createGain();
+    o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + .012); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + .05);
+  }
+  return {
+    unlock(){ unlocked = true; ok(); },
+    flip(){ const a = ok(); if (!a) return; const t = a.currentTime; burst(t, .32, 3200, 900, .8, .22); burst(t + .2, .4, 1400, 500, .7, .14); },
+    pop(n = 4){ const a = ok(); if (!a) return; const t = a.currentTime; for (let i = 0; i < n; i++){ const tt = t + .06 + i * .12; burst(tt, .09, 4000, 2000, 1.2, .1, "highpass"); tone(tt, .12, 260 + i * 40, 520 + i * 60, .06); } },
+    fold(){ const a = ok(); if (!a) return; burst(a.currentTime, .25, 1800, 600, .6, .1); },
+    beep(){ const a = ok(); if (!a) return; const t = a.currentTime; for (let i = 0; i < 4; i++) tone(t + i * .13, .08, 1320, 1320, .045, "square"); },
+    good(){ const a = ok(); if (!a) return; const t = a.currentTime; tone(t, .12, 660, 880, .08); tone(t + .1, .16, 880, 1320, .07); },
+    bad(){ const a = ok(); if (!a) return; tone(a.currentTime, .2, 420, 220, .07); },
+    tap(){ const a = ok(); if (!a) return; tone(a.currentTime, .07, 900, 600, .05, "sine"); },
+    pour(){ const a = ok(); if (!a) return; burst(a.currentTime, .7, 500, 1600, 1.5, .12, "lowpass"); },
+    chime(){ const a = ok(); if (!a) return; const t = a.currentTime; [784, 988, 1175, 1568].forEach((f, i) => tone(t + i * .09, .3, f, f, .05, "sine")); }
+  };
+})();
+const muteBtn = $("#mute");
+function syncMute(){ muteBtn.setAttribute("aria-pressed", muted ? "true" : "false"); muteBtn.setAttribute("aria-label", muted ? "打开声音" : "静音"); }
+muteBtn.addEventListener("click", () => { muted = !muted; try { localStorage.setItem(MUTE_KEY, muted ? "1" : "0"); } catch (e) {} syncMute(); if (!muted) SFX.tap(); });
+syncMute();
+addEventListener("pointerdown", () => SFX.unlock(), { once: true });
+addEventListener("keydown", () => SFX.unlock(), { once: true });
+
+/* ================= 搭房间 ================= */
+function netSVG(){
+  const { fx, fy, bw, wh, fd, dx, splay } = GEO, a = splay * Math.PI / 180;
+  const nx = Math.cos(a) * wh, ny = -Math.sin(a) * wh;
+  const p0 = [fx + bw, fy], p1 = [fx + bw + dx, fy + fd], p2 = [p1[0] + nx, p1[1] + ny], p3 = [p0[0] + nx, p0[1] + ny];
+  const pt = p => p.map(v => v.toFixed(1)).join(",");
+  const pen = 'fill="rgba(120,90,60,.06)" stroke="#bfae92" stroke-width="1.6" stroke-dasharray="2 5" stroke-linecap="round"';
+  return `<svg class="net" viewBox="0 0 600 470">`
+    + `<rect x="${fx}" y="${fy - wh}" width="${bw}" height="${wh}" ${pen}/>`
+    + `<polygon points="${pt(p0)} ${pt(p1)} ${pt(p2)} ${pt(p3)}" ${pen}/>`
+    + `<path d="M${fx},${fy} H${fx + bw} L${pt(p1)}" fill="none" stroke="#a8977b" stroke-width="2" stroke-dasharray="9 6"/>`
+    + `<text x="${fx + bw / 2}" y="${fy - wh / 2}" font-size="22" fill="#c9b99c" text-anchor="middle" class="hand">沿虚线折起 ↑</text>`
+    + `<text x="${(p0[0] + p2[0]) / 2}" y="${(p0[1] + p2[1]) / 2}" font-size="18" fill="#c9b99c" text-anchor="middle" class="hand" transform="rotate(${(90 - splay).toFixed(0)} ${(p0[0] + p2[0]) / 2} ${(p0[1] + p2[1]) / 2})">折 · 粘</text>`
+    + `</svg>`;
+}
+function buildRoom(i){
+  const sc = SCENES[i], { fx, fy, bw, wh, L, fd, fwF, splay } = GEO;
+  const el = document.createElement("div");
+  el.className = "room"; el.dataset.scene = sc.key;
+  el.style.setProperty("--n", sc.props.length + 2);
+  let h = netSVG();
+  h += `<div class="face floor" style="left:${fx}px;top:${fy}px;width:${fwF}px;height:${fd}px;clip-path:polygon(0 0,${bw}px 0,100% 100%,0 100%)">${ART(fwF.toFixed(1), 200, sc.floor())}<div class="ao"></div></div>`;
+  h += `<div class="face wall back part" style="left:${fx}px;top:${fy - wh}px;width:${bw}px;height:${wh}px;--d:0">${ART(bw, wh, sc.back())}</div>`;
+  h += `<div class="hinge" style="left:${fx + bw}px;top:${fy}px;transform:rotateZ(${-splay}deg)"><div class="face wall side part" style="width:${wh}px;height:${L}px;--d:1"><div class="rot" style="width:${L}px;height:${wh}px;transform:translateX(${wh}px) rotate(90deg)">${ART(L, wh, sc.side())}</div></div></div>`;
+  sc.props.forEach((p, k) => {
+    const yy = p.y * fd / 200;
+    h += `<div class="prop part" style="left:${fx + p.x}px;top:${(fy + yy - p.h).toFixed(1)}px;width:${p.w}px;height:${p.h}px;--d:${k + 2};--z:${(1 + k * .4).toFixed(1)}px${p.a ? `;--a:${p.a}deg` : ""}">${ART(p.w, p.h, p.art())}</div>`;
+  });
+  el.innerHTML = h;
+  // 本页已经找到的物件不再闪星星
+  DAY.found[i].forEach(k => el.querySelectorAll(`.hot[data-act="${k}"]`).forEach(g => g.classList.add("got")));
+  return el;
+}
+function diaryHTML(i){
+  const sc = SCENES[i];
+  const [hh, mm] = sc.time.split(":");
+  return `<div class="diary">
+    <div class="d-no">第 ${i + 1} 页 / 共 ${SCENES.length} 页</div>
+    <div class="d-time">${hh}<i>:</i>${mm}</div>
+    <div class="d-place">${sc.place}</div>
+    <div class="d-line">${sc.line}</div>
+    <svg class="d-doodle" viewBox="0 0 170 150"><g class="wob">${sc.doodle()}</g></svg>
+    <p class="d-mood">${sc.mood}</p>
+    <div class="d-todo"><h4>这一页能玩：</h4><ul>${sc.todo.map(([k, t]) => `<li data-k="${k}" class="${DAY.found[i].has(k) ? "ok" : ""}"><i></i>${t}</li>`).join("")}</ul></div>
+  </div>`;
+}
+function stackShadow(n, side){
+  let s = [];
+  for (let k = 1; k <= n; k++) s.push(`${(side * k * .9).toFixed(1)}px ${(k * 2.1).toFixed(1)}px 0 ${k % 2 ? "var(--stack-a)" : "var(--stack-b)"}`);
+  s.push(`${side * (n + 1)}px ${(n + 1) * 2.1 + 1}px 0 rgba(58,42,32,.35)`);
+  return s.join(",");
+}
+function setStacks(i){
+  pageL.querySelector(".paper").style.boxShadow = stackShadow(2 + i * 2, -1);
+  pageR.querySelector(".paper").style.boxShadow = stackShadow(2 + (SCENES.length - 1 - i) * 2, 1);
+}
+
+/* ================= 每页的状态与交互 ================= */
+function makeCtx(i, el){
+  const timers = [];
+  const c = {
+    i, el, st: {},
+    later(fn, ms){ timers.push(setTimeout(fn, ms)); },
+    every(fn, ms){ const t = setInterval(fn, ms); timers.push(t); return t; },
+    clear(){ timers.forEach(t => { clearTimeout(t); clearInterval(t); }); timers.length = 0; }
+  };
+  return c;
+}
+function anim(node, cls = "go"){ if (!node) return; node.classList.remove(cls); void node.getBoundingClientRect(); node.classList.add(cls); }
+function q(sel){ return room && room.querySelector(sel); }
+function qa(sel){ return room ? [...room.querySelectorAll(sel)] : []; }
+
+function startRing(){
+  const a = q(".alarm"); if (!a) return;
+  a.classList.add("ring"); ctx.st.ringing = true; SFX.beep();
+  ctx.st.ringT = ctx.every(() => SFX.beep(), 1500);
+}
+function stopRing(){ const a = q(".alarm"); a && a.classList.remove("ring"); ctx.st.ringing = false; clearInterval(ctx.st.ringT); }
+
+const ACT = {
+  // 07:00
+  alarm(g){
+    if (!ctx.st.ringing){ say(g, "已经关啦"); note("闹钟安静了。该起床了，真的。"); return; }
+    stopRing(); SFX.tap();
+    if (!DAY.snoozed){
+      DAY.snoozed = 1; say(g, "再睡五分钟……");
+      const got = addEnergy(ENERGY.snooze);
+      note(got ? `按掉了。赖床一次，电量 +${got}。` : "按掉了。电量本来就是满的，赖床纯属享受。");
+      ctx.later(() => { startRing(); say(g, "又响了！！"); note("五分钟过得比五秒还快。再按一次吧。"); }, 3200);
+    } else { say(g, "好好好，起了起了"); note("闹钟按掉了。掀开被子，新的一天开始了。"); SFX.good(); }
+    found("alarm");
+  },
+  curtain(g){
+    const open = g.classList.toggle("open"); room.classList.toggle("sunny", open); SFX.fold();
+    say(g, open ? "哇，好晒" : "拉上！再暗一会儿");
+    note(open ? "阳光照进来了。今天也要……努力一下吧。" : "窗帘又拉上了，房间里只剩闹钟的声音。");
+    found("curtain");
+  },
+  cat(g){ anim(g.querySelector(".hop")); SFX.tap(); say(g, ["喵～", "喵（你也不想上班吧）", "呼噜呼噜", "喵！（饭呢）"][(ctx.st.cat = (ctx.st.cat || 0) + 1) % 4]); note("猫不用上班。猫是赢家。"); found("cat"); },
+  blanket(g){ anim(g.querySelector(".wig")); SFX.tap(); say(g, "再躺一分钟……"); note("被窝的引力，比地球还大。"); },
+  cal(g){ SFX.tap(); say(g, "离周五还有 4 天"); note("日历上的周一被画了个圈，像在提醒你别想逃。"); },
+  // 08:15
+  strap(g){
+    anim(g.querySelector(".strap")); const card = g.closest(".prop"); anim(card.querySelector("svg"), "sway");
+    const pp = qa('.hot[data-act="person"]')[0]; pp && anim(pp.closest("svg"), "lean");
+    SFX.fold(); say(g, "抓稳了！"); note("列车一个急刹，全车人一起往前倒，又一起站直。"); found("strap");
+  },
+  person(g){
+    anim(g.querySelector(".pp")); SFX.tap();
+    const lines = ["请往里走一走", "我包里有鸡蛋！", "别挤别挤", "下一站下，让一让", "（假装在看手机）"];
+    say(g, lines[(+g.dataset.i + (ctx.st.pc = (ctx.st.pc || 0) + 1)) % lines.length]);
+    addEnergy(ENERGY.squeeze); note("挤了一下，电量 " + ENERGY.squeeze + "。车厢里的空气是大家共享的。"); found("person");
+  },
+  board(g){
+    const t = g.querySelector(".led"); const B = ["下一站：公司站", "还有 6 站", "前方信号故障，临时停车", "下一站：公司站（真的）"];
+    ctx.st.b = ((ctx.st.b || 0) + 1) % B.length; t.classList.add("chg"); SFX.tap();
+    setTimeout(() => { t.textContent = B[ctx.st.b]; t.classList.remove("chg"); }, 200);
+    say(g, ctx.st.b === 2 ? "啊？？" : "到哪了"); note("报站屏：" + B[ctx.st.b] + "。"); found("board");
+  },
+  // 09:30
+  coffee(g){
+    const mug = g.querySelector(".mug"), lvl = g.querySelector(".lvl");
+    if (DAY.coffee >= ENERGY.coffeeMax){ anim(mug.closest("g.hot"), "flick"); SFX.bad(); say(g, "手在抖……"); note("今天已经 " + ENERGY.coffeeMax + " 杯了，再喝就要心慌了。"); found("coffee"); return; }
+    DAY.coffee++; SFX.pour();
+    lvl.style.transform = "scaleY(.1)"; mug.classList.remove("hotcup");
+    setTimeout(() => { lvl.style.transform = "scaleY(1)"; mug.classList.add("hotcup"); }, 420);
+    addEnergy(ENERGY.coffee); say(g, "续上了！");
+    note(`咖啡因到账，电量 +${ENERGY.coffee}（今天第 ${DAY.coffee} 杯，最多 ${ENERGY.coffeeMax} 杯）。`); found("coffee");
+  },
+  note(g){
+    const left = [...g.querySelectorAll(".sn:not(.peel)")];
+    if (!left.length) return;
+    const n = left[left.length - 1]; n.classList.add("peel"); SFX.fold();
+    if (left.length === 1){
+      say(g, "清空了！"); note("待办全撕完了……一眨眼，又长出来了。");
+      setTimeout(() => g.querySelectorAll(".sn").forEach(s => { s.classList.remove("peel"); anim(s, "back"); }), 1400);
+    } else { say(g, "待办 -1"); note(`撕掉一张「${n.textContent}」，还剩 ${left.length - 1} 张。`); }
+    found("note");
+  },
+  pc(g){
+    ctx.st.pc = ((ctx.st.pc || 0) + 1) % PC_SCREENS.length;
+    const s = g.querySelector(".scr"); s.innerHTML = pcScreen(ctx.st.pc); anim(s, "flick"); SFX.tap();
+    say(g, ["99+ 未读", "需求又改了", "噼里啪啦", "嘘——"][ctx.st.pc]);
+    note(["收件箱：99+ 封未读，其中 98 封是周报提醒。", "需求文档第 7 版，标题写着「最终版」。", "开始写代码，键盘噼里啪啦。", "屏幕上游过一条鱼。不是我，是屏保。"][ctx.st.pc]);
+    found("pc");
+  },
+  chair(g){ anim(g.querySelector(".spin")); SFX.tap(); say(g, "转一圈"); note("转椅转一圈 = 合法摸鱼 3 秒。"); },
+  // 11:00
+  ppt(g){
+    ctx.st.s = ((ctx.st.s || 0) + 1) % SLIDES.length;
+    const s = g.querySelector(".slide"); s.innerHTML = slideSVG(ctx.st.s); anim(s, "flick"); SFX.tap();
+    addEnergy(ENERGY.meeting); say(g, ctx.st.s === 0 ? "从头再讲一遍" : "下一页");
+    note(`第 ${ctx.st.s + 1}/${SLIDES.length} 页：「${SLIDES[ctx.st.s][0]}」。开会掉电 ${ENERGY.meeting}。`); found("ppt");
+  },
+  wb(g){
+    ctx.st.w = ((ctx.st.w || 0) + 1) % WB.length;
+    g.querySelector(".wbd").innerHTML = wbDoodle(ctx.st.w, true); SFX.fold();
+    say(g, ["画个流程", "上线时间？", "开完了吗", "纪要：无"][ctx.st.w]); note("白板上又多了一幅大作，没人看懂，但大家都点了头。"); found("wb");
+  },
+  mate(g){
+    anim(g.querySelector(".jolt")); SFX.tap();
+    const L3 = [["+1", "我同意", "这个我会后跟进"], ["啊？我在听！", "嗯嗯，对齐一下", "我刚刚掉线了"], ["拉个群说", "我们下来再聊", "先这样"]];
+    const k = (ctx.st["m" + g.dataset.i] = ((ctx.st["m" + g.dataset.i] ?? -1) + 1) % 3);
+    say(g, L3[g.dataset.i][k]); note(g.dataset.i === "1" ? "戳醒了正在打盹的同事。他立刻进入了状态。" : "同事认真地点了点头。"); found("mate");
+  },
+  // 20:00
+  lamp(g){
+    const off = room.classList.toggle("off"); SFX[off ? "fold" : "tap"]();
+    if (off){
+      say(g, "下班！"); found("lamp");
+      if (!DAY.off){ DAY.off = 1; addEnergy(ENERGY.offwork); note(`关灯，走人。明天的事明天再说（下班的快乐 +${ENERGY.offwork}）。`); }
+      else note("关灯，走人。这次是真的。");
+    } else { say(g, "……再改一版"); note("灯又亮了。屏幕上的方案还在等你。"); }
+  },
+  food(g){
+    if (DAY.ate){ say(g, "吃光了"); note("外卖盒空了，汤都喝完了。"); return; }
+    DAY.ate = 1; g.querySelector(".foodg").classList.add("ate"); SFX.good();
+    addEnergy(ENERGY.food); say(g, "吸溜——"); note(`凉了一半的外卖，也是热量。电量 +${ENERGY.food}。`); found("food");
+  },
+  city(g){
+    const dark = [...g.querySelectorAll(".cw:not(.lit)")];
+    if (dark.length){ const w = dark[Math.floor(Math.random() * dark.length)]; w.classList.add("lit"); w.setAttribute("fill", "#ffd86b"); }
+    const n = g.querySelectorAll(".cw.lit").length; SFX.tap();
+    say(g, "对面也亮了"); note(`对面楼又亮了一盏灯。现在一共 ${n} 盏，大家都在加班。`); found("city");
+  },
+  worker(g){ anim(g.querySelector(".jolt")); SFX.tap(); say(g, ["我没事", "再改……最后一版", "几点了？"][(ctx.st.wk = ((ctx.st.wk ?? -1) + 1) % 3)]); note("拍了拍自己的肩。辛苦了。"); },
+  // 23:30
+  phone(g){
+    SFX.tap(); DAY.phone++;
+    if (energy > ENERGY.min) addEnergy(ENERGY.phone);
+    say(g, DAY.phone > 2 ? "手机 1%，我 0%" : "再刷五分钟");
+    note(DAY.phone > 2 ? "手机还剩 1% 的电，你也差不多。" : "短视频一条接一条，五分钟过去了半小时。"); found("phone");
+  },
+  setalarm(g){
+    g.querySelector(".alarm").classList.add("set"); SFX.good(); say(g, "7:00，定好了");
+    note("闹钟定好了。翻到下一页，就是新的一天。"); $("#next").classList.add("nudge"); found("setalarm");
+  },
+  star(g){ anim(g.querySelector(".shoot")); SFX.chime(); say(g, "许愿：明天不上班"); note("一颗流星划过窗外。愿望大概不会实现，但许了也不亏。"); found("star"); },
+  sleeper(g){ anim(g.querySelector(".zz")); anim(g.querySelector(".wig")); say(g, "躺平"); note("鞋都没脱，就这样睡吧。"); },
+  cal2(g){ SFX.tap(); say(g, "明天周二"); note("日历翻到了周二：又是周一的复刻。"); }
+};
+
+/* ================= 反馈：气泡、底部文案、电量 ================= */
+const toastEl = $("#toast");
+function note(t){ toastEl.textContent = t; toastEl.classList.remove("pop"); void toastEl.offsetWidth; toastEl.classList.add("pop"); }
+function say(g, text){
+  const r = g.getBoundingClientRect(), sr = stage.getBoundingClientRect();
+  const b = document.createElement("div"); b.className = "bubble"; b.textContent = text;
+  stage.appendChild(b);
+  const w = b.offsetWidth;
+  const x = Math.min(Math.max(r.left + r.width / 2 - sr.left, w / 2 + 8), sr.width - w / 2 - 8);
+  b.style.left = x + "px"; b.style.top = Math.max(r.top - sr.top - 8, b.offsetHeight + 12 - sr.top) + "px";
+  setTimeout(() => b.remove(), 2300);
+}
+function found(k){
+  const s = DAY.found[cur]; if (s.has(k)) return;
+  s.add(k);
+  qa(`.hot[data-act="${k}"]`).forEach(g => g.classList.add("got"));
+  slotL.querySelectorAll(`li[data-k="${k}"]`).forEach(li => li.classList.add("ok"));
+  syncChip();
+  if (s.size === SCENES[cur].todo.filter(([kk]) => kk).length){ setTimeout(() => SFX.chime(), 300); }
+}
+function syncChip(){
+  const n = SCENES[cur].todo.length, got = SCENES[cur].todo.filter(([k]) => DAY.found[cur].has(k)).length;
+  const chip = $("#chip"); chip.textContent = got === n ? "本页全找到了" : `本页彩蛋 ${got}/${n}`; chip.classList.toggle("all", got === n);
+}
+function addEnergy(d){ const old = energy; setEnergy(energy + d, d); return energy - old; }
+function setEnergy(v, delta){
+  const max = cur === SCENES.length - 1 ? ENERGY.floor : ENERGY.full;
+  v = Math.round(Math.max(ENERGY.min, Math.min(max, v)));
+  const real = v - energy; energy = v;
+  $("#bFill").style.width = v + "%";
+  const col = v > 60 ? "#6fae73" : v > 30 ? "#f4b844" : v > 10 ? "#ee8a4f" : "#e2513f";
+  $("#bFill").style.setProperty("--bc", col);
+  $("#bNum").textContent = v + "%";
+  $("#batt").setAttribute("aria-valuenow", v); $("#batt").classList.toggle("low", v <= 10);
+  $("#bMood").textContent = v >= 90 ? (cur === 0 ? "满电出门" : "精神满满") : v >= 60 ? "还行" : v >= 35 ? "有点累" : v >= 10 ? "快没电了" : "见底了";
+  if (delta && real){
+    const t = document.createElement("span"); t.className = "delta " + (real > 0 ? "pos" : "neg"); t.textContent = (real > 0 ? "+" : "") + real;
+    $(".batt-tag").appendChild(t); setTimeout(() => t.remove(), 1400);
+  }
+}
+let clockMin = SCENES[0].min;
+function setClock(i){
+  const target = (day - 1) * 1440 + SCENES[i].min;
+  clockMin = target;
+  $("#hh").style.transform = `rotate(${clockMin / 720 * 360}deg)`;
+  $("#mh").style.transform = `rotate(${clockMin / 60 * 360}deg)`;
+  $("#hTime").textContent = SCENES[i].time;
+  $("#hDay").textContent = `第 ${day} 天` + (i === 0 && day > 1 ? " · 满电重来" : "");
+}
+
+/* ================= 翻页 ================= */
+const tl = $("#tl");
+tl.innerHTML = SCENES.map((s, i) => `<button data-i="${i}" aria-label="翻到 ${s.time} ${s.place}">${s.time}</button>`).join("");
+function syncNav(){
+  tl.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-current", i === cur ? "true" : "false"));
+  $("#prev").disabled = cur === 0;
+  $("#next").setAttribute("aria-label", cur === SCENES.length - 1 ? "新的一天" : "下一页");
+  const sc = SCENES[cur];
+  $("#sTitle").innerHTML = `<em>${sc.time}</em>${sc.place}<span class="sub"><i> · </i>${sc.line}</span>`;
+  syncChip();
+}
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const frame = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+function popTime(){ return still ? 0 : 60 + (SCENES[cur].props.length + 1) * 120 + POP_MS; }
+
+function enter(i){
+  ctx = makeCtx(i, room);
+  if (SCENES[i].key === "bedroom"){
+    if (!DAY.found[i].has("alarm")) startRing();
+  }
+  if (SCENES[i].key === "desk" && DAY.coffee >= ENERGY.coffeeMax){ const l = q(".lvl"); l && (l.style.transform = "scaleY(.15)"); q(".mug")?.classList.remove("hotcup"); }
+  if (SCENES[i].key === "overtime" && DAY.ate){ q(".foodg")?.classList.add("ate"); }
+}
+function leave(){ if (ctx){ ctx.clear(); } $("#next").classList.remove("nudge"); }
+
+async function popUp(el){
+  if (still){ el.classList.add("instant", "up"); return; }
+  await frame(); el.classList.add("up"); SFX.pop(Math.min(6, SCENES[cur].props.length + 2));
+  await wait(popTime());
+}
+async function foldDown(el){
+  if (still) return;
+  el.classList.remove("up", "sunny", "off"); SFX.fold();
+  await wait(FOLD_MS + (+getComputedStyle(el).getPropertyValue("--n") || 5) * 45);
+}
+
+async function go(t){
+  if (busy || t === cur) return;
+  const n = SCENES.length;
+  let newDay = false;
+  if (t >= n){ t = 0; newDay = true; }
+  if (t < 0) return;
+  busy = true; leave();
+  if (newDay) DAY = freshDay();              // 新的一天：先清空当天记录，再搭第一页
+  const fwd = newDay || t > cur, from = cur;
+  await foldDown(room);
+  const next = buildRoom(t);
+  const diaryNew = diaryHTML(t);
+  if (still){
+    fitEl.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: "forwards" });
+    await wait(170);
+    slotR.innerHTML = ""; slotR.appendChild(next); slotL.innerHTML = diaryNew;
+  } else {
+    const leaf = document.createElement("div"); leaf.className = "leaf";
+    leaf.innerHTML = `<div class="lf front"><div class="paper"></div><div class="slotF" style="position:absolute;inset:0"></div><div class="shade"></div></div><div class="lf back"><div class="paper"></div><div class="slotB" style="position:absolute;inset:0"></div><div class="shade"></div></div>`;
+    const front = leaf.querySelector(".slotF"), back = leaf.querySelector(".slotB");
+    if (fwd){
+      front.appendChild(room);                 // 旧房间（已折平）跟着纸翻走
+      back.innerHTML = diaryNew;
+      slotR.appendChild(next);
+    } else {
+      front.appendChild(next);                 // 新房间在纸的正面，从左边翻过来
+      back.innerHTML = slotL.innerHTML;
+      slotL.innerHTML = diaryNew;
+    }
+    book.appendChild(leaf);
+    SFX.flip();
+    const from0 = fwd ? 0 : -180, to0 = fwd ? -180 : 0;
+    const kf = [{ transform: `translateZ(2px) rotateY(${from0}deg)` }, { transform: `translateZ(24px) rotateY(${(from0 + to0) / 2}deg)`, offset: .5 }, { transform: `translateZ(2px) rotateY(${to0}deg)` }];
+    const a = leaf.animate(kf, { duration: FLIP_MS, easing: "cubic-bezier(.45,.05,.35,1)", fill: "forwards" });
+    leaf.querySelector(".front .shade").animate([{ opacity: 0 }, { opacity: fwd ? .28 : 0, offset: .5 }, { opacity: fwd ? 0 : .28, offset: .5 }, { opacity: 0 }], { duration: FLIP_MS, fill: "forwards" });
+    leaf.querySelector(".back .shade").animate([{ opacity: 0 }, { opacity: .22, offset: .5 }, { opacity: 0 }], { duration: FLIP_MS, fill: "forwards" });
+    // 翻到一半时更新页角和电量
+    setTimeout(() => applyTurn(from, t, newDay), FLIP_MS * .45);
+    await a.finished;
+    if (fwd){ slotL.innerHTML = diaryNew; }
+    else { slotR.innerHTML = ""; slotR.appendChild(next); }
+    leaf.remove();
+  }
+  if (still) applyTurn(from, t, newDay);
+  room = next; cur = t; syncNav(); setStacks(t);
+  if (still) fitEl.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, fill: "forwards" });
+  await popUp(room);
+  enter(t);
+  busy = false;
+}
+function applyTurn(from, t, newDay){
+  if (newDay){
+    day++; cur = t; setEnergy(ENERGY.full); setClock(t);
+    note("新的一天，满电重来！（彩蛋清单也重置了）"); syncNav(); return;
+  }
+  let e = energy;
+  if (t > from) for (let k = from + 1; k <= t; k++) e -= ENERGY.drain[k];
+  else for (let k = t + 1; k <= from; k++) e += ENERGY.drain[k];
+  const old = energy; cur = t;
+  setEnergy(e); const d = energy - old;
+  if (d){ const s = document.createElement("span"); s.className = "delta " + (d > 0 ? "pos" : "neg"); s.textContent = (d > 0 ? "+" : "") + d; $(".batt-tag").appendChild(s); setTimeout(() => s.remove(), 1400); }
+  setClock(t); syncNav();
+  note(t === SCENES.length - 1 ? "电量见底。再多咖啡也救不回来了，躺下吧。" : t > from ? `${SCENES[t].time}，${SCENES[t].line}。电量 -${old - energy}。` : `倒回 ${SCENES[t].time}。时光倒流，电量也回来一点。`);
+}
+
+/* ================= 输入 ================= */
+$("#next").addEventListener("click", () => go(cur + 1));
+$("#prev").addEventListener("click", () => go(cur - 1));
+tl.addEventListener("click", e => { const b = e.target.closest("button"); b && go(+b.dataset.i); });
+addEventListener("keydown", e => {
+  if (e.key === "ArrowRight" || e.key === "PageDown"){ e.preventDefault(); go(cur + 1); }
+  else if (e.key === "ArrowLeft" || e.key === "PageUp"){ e.preventDefault(); go(cur - 1); }
+  else if ((e.key === "Enter" || e.key === " ") && e.target.classList?.contains("hot")){ e.preventDefault(); hit(e.target); }
+});
+function hit(g){ if (busy || !room || !room.contains(g)) return; const f = ACT[g.dataset.act]; f && f(g); }
+stage.addEventListener("click", e => { if (swiped) return; const g = e.target.closest && e.target.closest(".hot"); g && hit(g); });
+let sx = 0, sy = 0, swiped = false, down = false;
+stage.addEventListener("pointerdown", e => { sx = e.clientX; sy = e.clientY; swiped = false; down = true; });
+stage.addEventListener("pointerup", e => {
+  if (!down) return; down = false;
+  const dx = e.clientX - sx, dy = e.clientY - sy;
+  if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.4){ swiped = true; go(cur + (dx < 0 ? 1 : -1)); setTimeout(() => swiped = false, 50); }
+});
+
+/* ================= 适配屏幕 ================= */
+function fit(){
+  const W = stage.clientWidth;
+  narrow = W < 720;
+  // 宽屏看整本跨页；窄屏只看右页上的房间。DH 是「墙顶到书前沿」的实际高度加一点边
+  const DW = narrow ? 450 : 1490, DH = 400, top = -62;
+  const mid = $("#mid"), cs = getComputedStyle($("#hud"));
+  const avail = mid.clientHeight - $("#hud").offsetHeight - parseFloat(cs.marginTop) - $("#foot").offsetHeight;
+  const s = Math.max(.3, Math.min(W / DW, avail / DH, narrow ? 1.3 : 1.15));
+  stage.style.height = Math.floor(DH * s) + "px";
+  view.style.width = DW + "px"; view.style.height = DH + "px";
+  fitEl.style.width = DW + "px"; fitEl.style.height = DH + "px";
+  fitEl.style.transform = `translate(-50%,-50%) scale(${s.toFixed(4)})`;
+  const roomCx = 600 + GEO.fx + (GEO.fwF + 40) / 2;
+  book.style.left = (narrow ? DW / 2 - roomCx + 12 : (DW - 1200) / 2) + "px";   // 窄屏往右挪一点：侧墙透视后占得更宽
+  book.style.top = top + "px";
+  view.style.perspectiveOrigin = `${DW / 2}px ${top + 100}px`;
+}
+addEventListener("resize", fit);
+
+/* ================= 开场 ================= */
+(async function init(){
+  fit();
+  slotL.innerHTML = diaryHTML(0);
+  room = buildRoom(0); slotR.appendChild(room);
+  setStacks(0); setEnergy(ENERGY.full); setClock(0); syncNav();
+  busy = true;
+  await wait(still ? 0 : 500);
+  await popUp(room);
+  enter(0);
+  busy = false;
+})();
+</script>
+</body>
+</html>
