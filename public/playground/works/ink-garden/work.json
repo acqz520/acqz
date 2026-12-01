@@ -1,0 +1,26 @@
+{
+  "slug": "ink-garden",
+  "title": "水墨花园",
+  "titleEn": "INK GARDEN",
+  "summary": "一卷宣纸上的园子：点一下，一株水墨植物就一笔笔长出来，兰叶撇出飞白，竹子一节节往上拔，荷叶破墨晕开，梅枝枯笔折出棱角，胭脂点花。鼠标划过起风，枝叶跟着摆，花瓣被吹落。花开过会谢，落下的籽过一会儿又冒出新苗，园子自己慢慢变。画卷往右拖一直有地方种，满意了点「落款」，题上干支年份、盖一方「墨戏」小印，存成图片。",
+  "tags": [
+    "Canvas 毛笔笔触",
+    "生长与花落",
+    "无限手卷"
+  ],
+  "coverWait": 6500,
+  "prompts": [
+    {
+      "label": "加一种菊花",
+      "text": "请改造我上传的 index.html：照 genWild 的写法新增一个 genMum 生成函数，画一丛菊：几片锯齿叶用 stroke 画、浓淡交替，三四枝花茎顶上各一朵细长花瓣层层叠的菊花，花瓣用 petal 画、颜色用 COLORS.藤黄 和 COLORS.赭石，花作为 bloom 层元素并带 particle，这样凋谢和被风吹落都能用。然后在 SPECIES 和 ORDER 里注册它（name 写「菊」），键盘 6 选中它。随机数只在生成时用 G.r() 取，draw 函数里不要再取随机数。不引入新依赖；改完请种几株，等它谢掉，确认花瓣会落、籽会发出新的菊苗。"
+    },
+    {
+      "label": "园子长得更快",
+      "text": "请改造我上传的 index.html：把 LIFE.wilt 改成 8、LIFE.fade 改成 10，SPECIES 里每种的 life 都缩短到原来的一半，LIFE.sprout 改成 [1.5, 3]，LIFE.seeds 改成 [2, 3]，让园子更快地开花、凋谢、长新苗。MAX_PLANTS 保持不变，sprout 里的拥挤判断（LIFE.localMax）也保留，免得越长越密。不引入新依赖；改完请种五六株，看两分钟，确认园子在变、但不会挤满整卷。"
+    },
+    {
+      "label": "换成夜景月光",
+      "text": "请改造我上传的 index.html：做一个「夜」开关放在 .acts 里，打开后纸色 PAPER.base 换成深青灰，INK 换成接近月白的颜色，远山 RIDGES 的透明度提高一点，并在画卷上方加一轮用 wash 晕开的月亮。makePaper 和 chunks 的缓存要在切换时清掉重画（paperTile = null、chunks.clear()，所有植物 releaseLayers）。落款的印章 seal 颜色不变。不引入新依赖；改完请切换几次，确认已经长好的植物也换成了新墨色。"
+    }
+  ]
+}

@@ -1,0 +1,997 @@
+<!doctype html>
+<!--
+  改造说明：水墨花园 · Ink Garden
+  单文件，不依赖脚本库，只用 Canvas 2D。题字用的毛笔字体从 Google Fonts 按字加载，加载不到时退回系统楷体。
+
+  改哪里（在文件里搜这些名字）：
+  - 植物：SPECIES（名字、提示、生成函数、硬度 stiff、开花时长 life）、ORDER（工具条顺序）；
+    生成函数 genOrchid、genBamboo、genLotus、genPlum、genWild，地面苔点和水纹在 ground
+  - 颜色：INK（墨色）、COLORS（胭脂、藤黄、花青等淡彩）、PAPER（纸色）
+  - 笔触：drawStroke（飞白 dry、洇湿 wet、墨边 edge、粗细曲线 prof），花瓣 petal，晕染 blob、wash
+  - 生命周期：LIFE（凋谢、淡去、结籽、发芽的时长和数量）、MAX_PLANTS
+  - 风：WIND（摆动强度、吹落花瓣的门槛）、gust、windAt，「起风」按钮 blowAcross
+  - 远山：ridge、chunk；纸纹：makePaper
+  - 落款：inscribe、seal、GANZHI，开场演示：intro
+  - 声音：SND（brush 落笔、wind 风声、stamp 盖章）
+
+  别改坏：
+  - 生成函数里的随机数都要在生成时用 G.r() 取好，draw 函数会被反复调用（图层重画、离屏回来重画），里面不能再取随机数
+  - 植物的坐标是局部坐标：根在 (0, 0)，往上是负 y；摆动是绕根的水平错切，掉落的花瓣位置也按这个换算（dropItem）
+  - 所有尺寸都是逻辑单位：画卷高 1000，和屏幕像素无关；RK 是逻辑单位到设备像素的比例
+  - 试玩窗口里不能下载文件，存图要右键另存或在新窗口单独打开；localStorage 读写都包了 try/catch
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>水墨花园</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&text=%E6%B0%B4%E5%A2%A8%E8%8A%B1%E5%9B%AD%E5%85%B0%E7%AB%B9%E8%8D%B7%E6%A2%85%E9%87%8E%E6%88%8F%E7%94%B2%E4%B9%99%E4%B8%99%E4%B8%81%E6%88%8A%E5%B7%B1%E5%BA%9A%E8%BE%9B%E5%A3%AC%E7%99%B8%E5%AD%90%E4%B8%91%E5%AF%85%E5%8D%AF%E8%BE%B0%E5%B7%B3%E5%8D%88%E6%9C%AA%E7%94%B3%E9%85%89%E6%88%8C%E4%BA%A5%E6%98%A5%E5%A4%8F%E7%A7%8B%E5%86%AC%E6%97%A5%E5%86%99%E4%B8%AD%E6%9C%A8&display=swap" rel="stylesheet">
+<style>
+:root{--desk:#e7e0d2;--desk2:#cfc5b2;--ink:#26221e;--muted:#776b5e;--chip:#fbf7ee;--chip-line:rgba(38,34,30,.12);--line:rgba(38,34,30,.18);--accent:#a8262e;
+  --ui:system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;--brush:"Ma Shan Zheng","Kaiti SC","STKaiti","KaiTi",serif;color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--desk:#24211d;--desk2:#141210;--ink:#efe7da;--muted:#a69a8a;--chip:#302b25;--chip-line:rgba(239,231,218,.12);--line:rgba(239,231,218,.18);color-scheme:dark}}
+:root[data-theme="dark"]{--desk:#24211d;--desk2:#141210;--ink:#efe7da;--muted:#a69a8a;--chip:#302b25;--chip-line:rgba(239,231,218,.12);--line:rgba(239,231,218,.18);color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden}
+body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh;color:var(--ink);font-family:var(--ui);-webkit-font-smoothing:antialiased;
+  background:radial-gradient(1400px 900px at 50% 45%,var(--desk),var(--desk2));user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit}
+header{display:flex;align-items:center;gap:16px;padding:14px 20px 8px}
+.brand{flex:1;min-width:0}
+.brand h1{font:400 36px/1 var(--brush);letter-spacing:.06em}
+.brand p{font-size:13px;color:var(--muted);margin-top:6px;line-height:1.45}
+.icon-btn{flex:none;width:38px;height:38px;border-radius:50%;border:1px solid var(--chip-line);background:var(--chip);display:grid;place-items:center;cursor:pointer}
+.icon-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn .off{display:none}.icon-btn[aria-pressed=false] .on{display:none}.icon-btn[aria-pressed=false] .off{display:block}
+
+main{position:relative;min-height:0;display:flex;align-items:center;padding:4px 0}
+/* 手卷：上下两条绫边，纸往右一直延伸 */
+.scroll{position:relative;width:100%;height:100%;max-height:820px;
+  border-top:11px solid #45525a;border-bottom:11px solid #45525a;
+  border-image:repeating-linear-gradient(90deg,#3f4b53 0 6px,#4a5861 6px 12px) 11;
+  box-shadow:0 18px 40px -16px rgba(30,20,10,.55),0 -1px 0 rgba(0,0,0,.15)}
+.scroll::before,.scroll::after{content:"";position:absolute;left:0;right:0;height:3px;background:#c9b98f;z-index:2;pointer-events:none}
+.scroll::before{top:0}.scroll::after{bottom:0}
+#cv{display:block;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.shade{position:absolute;inset:0;pointer-events:none;box-shadow:inset 0 10px 14px -10px rgba(60,40,20,.35),inset 0 -10px 14px -10px rgba(60,40,20,.3)}
+.toast{position:absolute;left:50%;top:18px;translate:-50% -8px;z-index:3;max-width:calc(100% - 32px);padding:8px 15px;border-radius:99px;font-size:13px;line-height:1.4;
+  color:#2a2420;background:rgba(253,249,240,.9);box-shadow:0 4px 14px rgba(0,0,0,.14);opacity:0;transition:opacity .3s,translate .3s;pointer-events:none;text-align:center}
+.toast.on{opacity:1;translate:-50% 0}
+.hint-r{position:absolute;right:14px;bottom:14px;font-size:12px;color:rgba(60,50,40,.55);pointer-events:none;transition:opacity .6s}
+
+footer{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:10px 16px;padding:10px 16px calc(14px + env(safe-area-inset-bottom))}
+.species{display:flex;gap:4px;padding:4px;border-radius:99px;background:var(--chip);border:1px solid var(--chip-line)}
+.species button{border:0;background:none;border-radius:99px;min-width:46px;height:40px;padding:0 12px;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:5px}
+.species b{font:400 24px/1 var(--brush)}
+.species small{font-size:11.5px;color:var(--muted)}
+.species button[aria-checked=true]{background:var(--ink);color:var(--chip)}
+.species button[aria-checked=true] small{color:inherit;opacity:.75}
+.acts{display:flex;gap:8px}
+.acts button{border:1.5px solid var(--line);background:transparent;border-radius:99px;padding:8px 15px;font-weight:650;font-size:13px;cursor:pointer;white-space:nowrap}
+.acts button:hover{border-color:var(--ink)}
+.acts .primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.acts .primary:hover{filter:brightness(1.08);border-color:var(--accent)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.modal{position:fixed;inset:0;z-index:10;display:grid;place-items:center;padding:20px;background:rgba(20,15,10,.6)}
+.modal[hidden]{display:none}
+.modal .sheet{max-width:min(94vw,1200px);display:flex;flex-direction:column;gap:12px;animation:pop .35s cubic-bezier(.3,1.3,.5,1)}
+@keyframes pop{from{transform:scale(.94);opacity:0}}
+.modal img{display:block;max-width:100%;max-height:calc(100dvh - 170px);margin:auto;box-shadow:0 24px 60px rgba(0,0,0,.45);border-top:8px solid #45525a;border-bottom:8px solid #45525a}
+.modal .row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;color:#f3eadb}
+.modal .row span{font-size:14px}
+.modal .row div{display:flex;gap:8px}
+.modal button{border:1.5px solid rgba(243,234,219,.5);background:transparent;color:#f3eadb;border-radius:99px;padding:8px 16px;font-weight:650;font-size:13px;cursor:pointer}
+.modal button.primary{background:#f3eadb;color:#2a2420;border-color:#f3eadb}
+.modal p{font-size:12.5px;color:#d9ccb8;line-height:1.5;min-height:1em}
+
+@media (max-width:720px){
+  header{padding:10px 14px 6px}
+  .brand h1{font-size:30px}
+  .brand p{font-size:12px}
+  .scroll{border-top-width:8px;border-bottom-width:8px;border-image-width:8px}
+  footer{gap:8px;padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
+  .species button{min-width:0;padding:0 9px;height:38px}
+  .species small{display:none}
+  .species b{font-size:23px}
+  .acts{gap:6px}
+  .acts button{padding:8px 13px;font-size:12.5px}
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <h1>水墨花园</h1>
+    <p>点一下种一株，划过起风。花开花落，落下的籽会再长出来；画卷往右拖，一直有地方种。</p>
+  </div>
+  <button class="icon-btn" id="snd" aria-pressed="true" aria-label="音效">
+    <svg class="on" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+    <svg class="off" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>
+  </button>
+</header>
+
+<main id="stage">
+  <div class="scroll" id="scroll">
+    <canvas id="cv" aria-label="水墨手卷：点一下种一株植物，左右拖动画卷，划过起风"></canvas>
+    <div class="shade"></div>
+    <div class="toast" id="toast" role="status"></div>
+    <div class="hint-r" id="hintR">往右拖，画卷还长 →</div>
+  </div>
+</main>
+
+<footer>
+  <div class="species" id="species" role="radiogroup" aria-label="种什么"></div>
+  <div class="acts">
+    <button id="wind">起风</button>
+    <button id="fresh">新卷</button>
+    <button id="sign" class="primary">落款</button>
+  </div>
+</footer>
+
+<div class="modal" id="modal" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-label="落了款的画">
+    <img id="big" alt="落了款的水墨花园">
+    <div class="row"><span id="cap"></span><div><button id="save">存成图片</button><button id="close" class="primary">接着画</button></div></div>
+    <p id="msg"></p>
+  </div>
+</div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const inFrame = (() => { try { return window.self !== window.top; } catch (e) { return true; } })();
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+const easeOut = t => 1 - Math.pow(1 - t, 3);
+const rnd = (a, b) => a + Math.random() * (b - a);
+function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const hash1 = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const noise1 = x => { const i = Math.floor(x), f = x - i; return lerp(hash1(i), hash1(i + 1), f * f * (3 - 2 * f)); };
+
+/* ============ 颜色 ============ */
+const INK = [30, 27, 25];
+const COLORS = {
+  胭脂: [182, 40, 58], 曙红: [214, 86, 104], 粉: [228, 142, 156], 藤黄: [222, 166, 40],
+  花青: [58, 96, 140], 赭石: [172, 100, 52], 汁绿: [104, 138, 72], 兰绿: [150, 166, 92], 淡紫: [146, 104, 150],
+};
+const PAPER = { base: [239, 229, 207], fiber: [128, 104, 70] };
+const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${clamp(a, 0, 1).toFixed(3)})`;
+
+/* ============ 画布与比例 ============ */
+const cv = $("#cv"), ctx = cv.getContext("2d");
+let RK = 1, VW = 1000, cssK = 1, dpr = 1;     // RK：逻辑单位 → 设备像素；VW：可见宽度（逻辑单位）；cssK：逻辑单位 → CSS 像素
+let SZ = 1, PORT = false, Y_MIN = 360;          // SZ：植物整体缩放；PORT：竖屏窄屏；Y_MIN：最高能种到哪（越小越靠上）
+let camX = 0;
+function layout() {
+  const r = cv.getBoundingClientRect();
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(r.width * dpr); cv.height = Math.round(r.height * dpr);
+  RK = cv.height / 1000; cssK = r.height / 1000; VW = cv.width / RK;
+  // 竖屏时纸面比宽高，植物按纸面高度放大、种植范围往上扩、远山抬高，上半张纸也有东西
+  PORT = VW < 1000;
+  SZ = PORT ? .92 : clamp(VW / 1700, .62, 1);
+  Y_MIN = PORT ? 230 : 360;
+  RIDGES = PORT ? RIDGES_PORT : RIDGES_LAND;
+  for (const p of plants) releaseLayers(p);
+  chunks.clear(); paperTile = null;
+}
+addEventListener("resize", () => { layout(); });
+
+/* ============ 笔触 ============ */
+function catmull(ctrl, step = 3) {
+  const xs = [], ys = [];
+  for (let i = 0; i < ctrl.length - 1; i++) {
+    const p0 = ctrl[Math.max(0, i - 1)], p1 = ctrl[i], p2 = ctrl[i + 1], p3 = ctrl[Math.min(ctrl.length - 1, i + 2)];
+    const n = Math.max(2, Math.ceil(Math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let j = 0; j < n; j++) {
+      const t = j / n, t2 = t * t, t3 = t2 * t;
+      for (const [arr, k] of [[xs, 0], [ys, 1]])
+        arr.push(.5 * (2 * p1[k] + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3));
+    }
+  }
+  const last = ctrl[ctrl.length - 1]; xs.push(last[0]); ys.push(last[1]);
+  const ts = [0]; let len = 0;
+  for (let i = 1; i < xs.length; i++) { len += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]); ts.push(len); }
+  for (let i = 0; i < ts.length; i++) ts[i] /= len || 1;
+  return { x: xs, y: ys, t: ts, len };
+}
+function pointAt(P, t) {
+  let i = 1; while (i < P.t.length - 1 && P.t[i] < t) i++;
+  const a = P.t[i - 1], b = P.t[i], u = b > a ? (t - a) / (b - a) : 0;
+  return { x: lerp(P.x[i - 1], P.x[i], u), y: lerp(P.y[i - 1], P.y[i], u), ang: Math.atan2(P.y[i] - P.y[i - 1], P.x[i] - P.x[i - 1]) };
+}
+let scratch = document.createElement("canvas"), sg = scratch.getContext("2d");
+// 一笔：先在草稿画布上铺墨、洇边、描墨边，再用 destination-out 擦出飞白，最后贴到目标上
+function drawStroke(g, st, p) {
+  const P = st.path, n = P.x.length;
+  let m = n;
+  if (p < 1) { m = 0; while (m < n && P.t[m] <= p) m++; }
+  if (m < 2) return;
+  const L = [], R = [], NX = [], NY = [], WS = [];
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (let i = 0; i < m; i++) {
+    const a = Math.max(0, i - 1), b = Math.min(n - 1, i + 1);
+    const dx = P.x[b] - P.x[a], dy = P.y[b] - P.y[a], dl = Math.hypot(dx, dy) || 1, nx = -dy / dl, ny = dx / dl;
+    const t = P.t[i], rough = 1 + (noise1(t * P.len / 9 + st.seed) - .5) * .22;
+    const w = Math.max(.25, st.w * st.prof(t) * rough) / 2;
+    NX.push(nx); NY.push(ny); WS.push(w);
+    L.push([P.x[i] + nx * w, P.y[i] + ny * w]); R.push([P.x[i] - nx * w, P.y[i] - ny * w]);
+    x0 = Math.min(x0, P.x[i] - w); x1 = Math.max(x1, P.x[i] + w); y0 = Math.min(y0, P.y[i] - w); y1 = Math.max(y1, P.y[i] + w);
+  }
+  const mg = st.w * 1.3 + 4; x0 -= mg; y0 -= mg; x1 += mg; y1 += mg;
+  const bw = Math.ceil((x1 - x0) * RK), bh = Math.ceil((y1 - y0) * RK);
+  if (bw < 1 || bh < 1) return;
+  if (scratch.width < bw || scratch.height < bh) {
+    scratch.width = Math.max(scratch.width, bw, 256); scratch.height = Math.max(scratch.height, bh, 256); sg = scratch.getContext("2d");
+  }
+  const s = sg;
+  s.setTransform(1, 0, 0, 1, 0, 0); s.clearRect(0, 0, bw + 2, bh + 2);
+  s.setTransform(RK, 0, 0, RK, -x0 * RK, -y0 * RK);
+  const col = st.col || INK;
+  const path = () => { s.beginPath(); s.moveTo(L[0][0], L[0][1]); for (let i = 1; i < m; i++) s.lineTo(L[i][0], L[i][1]); for (let i = m - 1; i >= 0; i--) s.lineTo(R[i][0], R[i][1]); s.closePath(); };
+  if (st.wet) { s.save(); s.shadowColor = rgba(col, st.ink * .6 * st.wet); s.shadowBlur = Math.max(2, st.w * .8 * RK); path(); s.fillStyle = rgba(col, st.ink * .25); s.fill(); s.restore(); }
+  path(); s.fillStyle = rgba(col, st.ink); s.fill();
+  if (st.edge) { s.lineWidth = .7; s.strokeStyle = rgba(col, st.ink * st.edge); s.stroke(); }
+  if (st.dry) {
+    s.globalCompositeOperation = "destination-out"; s.strokeStyle = "rgba(0,0,0,.92)"; s.lineCap = "round";
+    const nb = 7;
+    for (let j = 0; j < nb; j++) {
+      const f = ((j + .5) / nb * 2 - 1) * .9;
+      s.beginPath(); let on = false, wsum = 0, cnt = 0;
+      for (let i = 0; i < m; i++) {
+        const t = P.t[i], thr = st.dry * (.15 + .85 * smooth(.1, 1, t));
+        const v = noise1(t * P.len / (7 + j * 1.3) + j * 31.7 + st.seed * 3);
+        const x = P.x[i] + NX[i] * f * WS[i], y = P.y[i] + NY[i] * f * WS[i];
+        if (v < thr * .9) { if (!on) { s.moveTo(x, y); on = true; } else s.lineTo(x, y); wsum += WS[i]; cnt++; } else on = false;
+      }
+      if (cnt) { s.lineWidth = Math.max(.35, wsum / cnt * 2 / nb * .8); s.stroke(); }
+    }
+    s.globalCompositeOperation = "source-over";
+  }
+  g.drawImage(scratch, 0, 0, bw, bh, x0, y0, bw / RK, bh / RK);
+}
+// 淡彩晕染的一团：不规则椭圆，边缘因为水往外推，颜色更深
+function blob(g, x, y, rx, ry, rot, col, a, seed = 0, rim = 1) {
+  g.save(); g.translate(x, y); g.rotate(rot);
+  g.beginPath();
+  for (let i = 0; i <= 24; i++) {
+    const th = i / 24 * TAU, k = 1 + (noise1(th * 1.7 + seed) - .5) * .22;
+    const px = Math.cos(th) * rx * k, py = Math.sin(th) * ry * k;
+    i ? g.lineTo(px, py) : g.moveTo(px, py);
+  }
+  g.closePath();
+  g.save(); g.shadowColor = rgba(col, a * .55); g.shadowBlur = Math.max(1, Math.min(rx, ry) * RK * .45);
+  g.fillStyle = rgba(col, a * .62); g.fill(); g.restore();
+  if (rim) { g.lineWidth = Math.max(.4, Math.min(rx, ry) * .12); g.strokeStyle = rgba(col, a * .75 * rim); g.stroke(); }
+  g.restore();
+}
+function wash(g, x, y, rx, ry, col, a) {
+  g.save(); g.translate(x, y); g.scale(1, ry / rx);
+  const gr = g.createRadialGradient(0, 0, 0, 0, 0, rx);
+  gr.addColorStop(0, rgba(col, a)); gr.addColorStop(.55, rgba(col, a * .55)); gr.addColorStop(1, rgba(col, 0));
+  g.fillStyle = gr; g.beginPath(); g.arc(0, 0, rx, 0, TAU); g.fill(); g.restore();
+}
+// 花瓣：从根到尖由浅到深，勾一道细边
+function petal(g, x, y, ang, len, wid, col, a, rim = .85) {
+  const ca = Math.cos(ang), sa = Math.sin(ang), tx = x + ca * len, ty = y + sa * len, nx = -sa, ny = ca;
+  g.beginPath(); g.moveTo(x, y);
+  g.bezierCurveTo(x + ca * len * .3 + nx * wid, y + sa * len * .3 + ny * wid, tx + nx * wid * .7 - ca * len * .12, ty + ny * wid * .7 - sa * len * .12, tx, ty);
+  g.bezierCurveTo(tx - nx * wid * .7 - ca * len * .12, ty - ny * wid * .7 - sa * len * .12, x + ca * len * .3 - nx * wid, y + sa * len * .3 - ny * wid, x, y);
+  const gr = g.createLinearGradient(x, y, tx, ty);
+  gr.addColorStop(0, rgba(col, a * .3)); gr.addColorStop(.7, rgba(col, a * .8)); gr.addColorStop(1, rgba(col, a));
+  g.save(); g.shadowColor = rgba(col, a * .45); g.shadowBlur = Math.max(1, wid * RK * .5); g.fillStyle = gr; g.fill(); g.restore();
+  if (rim) { g.lineWidth = Math.max(.4, wid * .07); g.strokeStyle = rgba(col, a * rim); g.stroke(); }
+}
+const dot = (g, x, y, r, col, a) => { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fillStyle = rgba(col, a); g.fill(); };
+
+/* ============ 植物生成 ============ */
+// 生成函数往 G.E 里放「元素」：stem 层画完就不动，bloom 层是花和会掉的叶子，凋谢时一个个摘掉
+function makeGen(seed) {
+  const r = rng(seed), E = [], bb = [1e9, 1e9, -1e9, -1e9];
+  const ext = (x, y, m = 0) => { bb[0] = Math.min(bb[0], x - m); bb[1] = Math.min(bb[1], y - m); bb[2] = Math.max(bb[2], x + m); bb[3] = Math.max(bb[3], y + m); };
+  const stroke = (ctrl, o) => {
+    const path = catmull(ctrl), st = { ink: .8, w: 4, dry: 0, wet: 0, edge: 0, col: INK, prof: () => 1, ...o, path, seed: r() * 100 };
+    for (let i = 0; i < path.x.length; i += 3) ext(path.x[i], path.y[i], st.w * 1.4 + 8);
+    return st;
+  };
+  const add = (layer, t0, dur, draw, extra = {}) => { const el = { layer, t0, dur, draw, ...extra }; E.push(el); return el; };
+  const addStroke = (layer, t0, dur, st, extra) => add(layer, t0, dur, (g, p) => drawStroke(g, st, p), extra);
+  return { r, E, bb, ext, stroke, add, addStroke, pick: a => a[(r() * a.length) | 0], rr: (a, b) => a + r() * (b - a) };
+}
+function ground(G, s, water) {
+  const { r, rr, add, ext } = G;
+  const rx = rr(60, 95) * s, dots = [], ticks = [];
+  for (let i = 0; i < 7 + r() * 6; i++) dots.push([rr(-1, 1) * rx * .9, rr(-6, 8) * s, rr(1.3, 3.4) * s, rr(.6, .95), r() * 9]);
+  if (!water) for (let i = 0; i < 4 + r() * 4; i++) { const x = rr(-1, 1) * rx; ticks.push(G.stroke([[x, rr(0, 6) * s], [x + rr(-4, 4) * s, -rr(6, 16) * s]], { w: 1.6 * s, ink: rr(.45, .8), dry: .2, prof: t => 1 - .8 * t })); }
+  const lines = [];
+  if (water) for (let i = 0; i < 4; i++) { const y = rr(2, 22) * s, x = rr(-1, .4) * rx, L = rr(50, 130) * s; lines.push(G.stroke([[x, y], [x + L * .5, y - 1.5 * s], [x + L, y]], { w: 1.4 * s, ink: rr(.18, .32), dry: .35, prof: t => Math.sin(t * Math.PI) })); }
+  ext(-rx - 20, -20, 10); ext(rx + 20, 30, 10);
+  add("stem", 0, .6, (g, p) => {
+    g.save(); g.globalAlpha *= p;
+    wash(g, 0, 6 * s, rx, 9 * s, INK, water ? .07 : .12);
+    if (!water) for (const [x, y, rad, a, sd] of dots) blob(g, x, y, rad, rad * .8, sd, INK, a, sd, 0);
+    g.restore();
+  });
+  for (const t of ticks) G.addStroke("stem", .2 + r() * .4, .3, t);
+  for (const l of lines) G.addStroke("stem", .1 + r() * .3, .6, l);
+}
+
+function genOrchid(G, s) {
+  const { r, rr, stroke, addStroke, add, ext } = G;
+  ground(G, s);
+  const n = 5 + (r() * 3 | 0);
+  for (let i = 0; i < n; i++) {
+    const side = i % 2 ? 1 : -1, a0 = side * rr(.12, 1.05), L = rr(190, 380) * s * (i < 2 ? 1.1 : 1), bend = side * rr(.5, 1.3);
+    const ctrl = []; let x = rr(-7, 7) * s, y = 0, ang = a0; ctrl.push([x, y]);
+    for (let k = 1; k <= 6; k++) { ang = a0 + bend * Math.pow(k / 6, 1.6); x += Math.sin(ang) * L / 6; y -= Math.cos(ang) * L / 6; ctrl.push([x, y]); }
+    const tw = rr(.3, .7);
+    addStroke("stem", .15 + i * .26, rr(.9, 1.3), stroke(ctrl, { w: rr(7, 10) * s, ink: rr(.62, .92), dry: .32, wet: .3,
+      prof: t => (.16 + .84 * Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.04)), .7)) * (1 - .72 * Math.exp(-Math.pow((t - tw) / .045, 2))) * (1 - Math.pow(t, 6)) }));
+  }
+  const col = G.pick([COLORS.兰绿, COLORS.淡紫, COLORS.藤黄]);
+  const ns = 1 + (r() < .55 ? 1 : 0);
+  for (let k = 0; k < ns; k++) {
+    const h = rr(170, 290) * s, lean = rr(-.5, .5), side = k ? 1 : -1;
+    const st = stroke([[rr(-5, 5) * s, 0], [lean * h * .25, -h * .5], [lean * h * .6 + side * 10 * s, -h]], { w: 2.4 * s, ink: .45, dry: .2, prof: t => .95 - .4 * t });
+    addStroke("stem", 1.3 + k * .3, 1, st);
+    const nf = 3 + (r() * 3 | 0);
+    for (let j = 0; j < nf; j++) {
+      const pt = pointAt(st.path, .42 + .58 * j / Math.max(1, nf - 1)), sd = j % 2 ? 1 : -1;
+      const fl = { x: pt.x, y: pt.y, ang: -Math.PI / 2 + sd * rr(.4, .9), len: rr(15, 23) * s, rot: r() * 9 };
+      ext(fl.x, fl.y, fl.len * 1.6);
+      add("bloom", 2.3 + k * .3 + j * .22, .7, (g, p) => drawOrchidFlower(g, fl, easeOut(p), col),
+        { x: fl.x, y: fl.y, particle: { col, size: fl.len * .55, shape: "long", n: 2 } });
+    }
+  }
+}
+function drawOrchidFlower(g, f, p, col) {
+  const offs = [-1.15, -.45, .25, .95, 1.55], lens = [1, .9, 1.05, .8, .6];
+  for (let i = 0; i < 5; i++) petal(g, f.x, f.y, f.ang + offs[i] * .85, f.len * lens[i] * p, f.len * .2 * p, col, .7);
+  if (p > .6) { const a = (p - .6) / .4; dot(g, f.x + 1, f.y - 1, 1.5, INK, .85 * a); dot(g, f.x - 2.5, f.y + 1.5, 1.2, INK, .8 * a); dot(g, f.x + 3, f.y + 2, 1.1, INK, .75 * a); }
+}
+
+function genBamboo(G, s) {
+  const { r, rr, stroke, addStroke } = G;
+  ground(G, s);
+  const nc = 1 + (r() * 2.3 | 0);
+  let tt = .15;
+  for (let c = 0; c < nc; c++) {
+    const bx = (c - (nc - 1) / 2) * rr(26, 44) * s, H = rr(380, 560) * s * (1 - c * .14), lean = rr(-.08, .08), ink = c === 0 ? .62 : .38;
+    const segN = Math.max(4, Math.round(H / (62 * s))), segH = H / segN, nodes = [];
+    let t = tt;
+    for (let k = 0; k < segN; k++) {
+      const ya = -k * segH, yb = -(k + 1) * segH + 3 * s, xa = bx + lean * -ya, xb = bx + lean * -yb, w = (12.5 - k * .3) * s;
+      addStroke("stem", t, .2, stroke([[xa, ya - 1.5 * s], [(xa + xb) / 2, (ya + yb) / 2], [xb, yb]], { w, ink: ink * rr(.9, 1.1), dry: .45, wet: .15, edge: 1.5, prof: tt2 => .93 + .07 * Math.sin(tt2 * 3.14) }));
+      t += .14;
+      addStroke("stem", t - .04, .12, stroke([[xb - w * .55, yb + 1.5 * s], [xb - w * .15, yb - 1.2 * s], [xb + w * .2, yb + 1.2 * s], [xb + w * .58, yb - 1 * s]], { w: 2.6 * s, ink: Math.min(1, ink + .38), prof: q => .5 + .5 * Math.sin(q * 3.14) }));
+      nodes.push([xb, yb - 1 * s]);
+    }
+    const tb = t;
+    for (let k = Math.max(1, segN - 4); k < segN; k++) {
+      if (r() < .25) continue;
+      const [nx, ny] = nodes[k], side = r() < .5 ? -1 : 1, L = rr(70, 140) * s, ang = side * rr(.55, 1.05);
+      const ex = nx + Math.sin(ang) * L, ey = ny - Math.cos(ang) * L;
+      const t0 = tb + (k - segN + 4) * .12;
+      addStroke("stem", t0, .3, stroke([[nx, ny], [(nx + ex) / 2 + side * 5 * s, (ny + ey) / 2], [ex, ey]], { w: 2.6 * s, ink: Math.min(1, ink + .32), dry: .3, prof: q => 1 - .55 * q }));
+      for (const [lx, ly, nl] of [[ex, ey, 3 + (r() * 3 | 0)], [(nx + ex * 1.4) / 2.4, (ny + ey * 1.4) / 2.4, 1 + (r() * 2 | 0)]])
+        for (let i = 0; i < nl; i++) {
+          const phi = side * rr(.25, 1.35) + rr(-.25, .25), len = rr(55, 100) * s, bend = rr(-.25, .25);
+          const dx = Math.sin(phi) * len, dy = Math.cos(phi) * len * rr(.55, 1);
+          const st = stroke([[lx, ly], [lx + dx * .5 + bend * dy * .4, ly + dy * .5 - bend * dx * .4], [lx + dx, ly + dy]], { w: rr(9, 12) * s, ink: c === 0 ? rr(.75, .95) : rr(.42, .58), dry: .22, wet: .2,
+            prof: q => q < .12 ? .45 + .55 * q / .12 : Math.pow(1 - (q - .12) / .88, .75) });
+          const removable = r() < .45;
+          addStroke(removable ? "bloom" : "stem", t0 + .25 + i * .08, .28, st,
+            removable ? { x: lx + dx * .5, y: ly + dy * .5, particle: { col: INK, size: len * .45, shape: "leaf", n: 1, a: st.ink } } : undefined);
+        }
+    }
+    tt += .35;
+  }
+}
+
+function genLotus(G, s) {
+  const { r, rr, stroke, addStroke, add, ext } = G;
+  ground(G, s, true);
+  const stems = [];
+  const nl = 1 + (r() < .65 ? 1 : 0);
+  for (let k = 0; k < nl; k++) {
+    const h = rr(170, 320) * s, lx = (k ? 1 : -1) * rr(50, 110) * s, top = [lx + rr(-30, 30) * s, -h];
+    const st = stroke([[0, 0], [lx * .45, -h * .5], top], { w: 4 * s, ink: .5, dry: .25, prof: t => 1 - .25 * t });
+    addStroke("stem", .1 + k * .25, .9, st); stems.push(st);
+    const leaf = { x: top[0], y: top[1], rx: rr(105, 150) * s, ry: rr(32, 50) * s, rot: rr(-.3, .3) + (k ? .12 : -.12), sd: r() * 50, cx: rr(-.25, .25) };
+    ext(leaf.x, leaf.y, leaf.rx * 1.15);
+    add("stem", 1 + k * .25, 1.6, (g, p) => drawLotusLeaf(g, leaf, easeOut(p)));
+  }
+  const h = rr(270, 400) * s, fx = rr(-50, 50) * s;
+  const fst = stroke([[0, 0], [fx * .3, -h * .5], [fx, -h]], { w: 3.4 * s, ink: .5, dry: .25, prof: t => 1 - .2 * t });
+  addStroke("stem", .3, 1.2, fst); stems.push(fst);
+  const spines = [];
+  for (const st of stems) for (let i = 0; i < 9; i++) { const pt = pointAt(st.path, rr(.1, .92)); spines.push([pt.x + rr(-1.5, 1.5) * s, pt.y, rr(.8, 1.5) * s]); }
+  add("stem", 1.4, .4, (g, p) => { for (const [x, y, rad] of spines) dot(g, x, y, rad, INK, .8 * p); });
+  const col = r() < .7 ? COLORS.曙红 : COLORS.粉;
+  const fl = { x: fx, y: -h, size: rr(54, 72) * s, sd: r() * 20, tilt: rr(-.2, .2) };
+  ext(fl.x, fl.y - fl.size, fl.size * 1.3);
+  add("bloom", 1.9, 3, (g, p) => drawLotusFlower(g, fl, easeOut(p), col),
+    { x: fl.x, y: fl.y - fl.size * .45, particle: { col, size: fl.size * .42, shape: "wide", n: 5 } });
+  add("stem", .6, 1.4, (g, p) => drawLotusPod(g, fl, easeOut(p)), { phase: "wilt" });
+}
+function drawLotusLeaf(g, L, p) {
+  g.save(); g.translate(L.x, L.y); g.rotate(L.rot); g.scale(p, .3 + .7 * p);
+  const pts = [];
+  for (let i = 0; i <= 40; i++) { const th = i / 40 * TAU, k = 1 + (noise1(th * 2.6 + L.sd) - .5) * .16 + Math.sin(th * 9 + L.sd) * .015; pts.push([Math.cos(th) * L.rx * k, Math.sin(th) * L.ry * k]); }
+  const shape = () => { g.beginPath(); pts.forEach(([x, y], i) => i ? g.lineTo(x, y) : g.moveTo(x, y)); g.closePath(); };
+  g.save(); g.shadowColor = rgba(INK, .25); g.shadowBlur = L.ry * RK * .35; shape(); g.fillStyle = rgba(INK, .2); g.fill(); g.restore();
+  g.save(); shape(); g.clip();                     // 破墨：几团深浅不一的墨叠在叶面上
+  for (let i = 0; i < 5; i++) { const t = noise1(L.sd + i * 3.1); wash(g, lerp(-L.rx, L.rx, t) * .7, (noise1(L.sd * 2 + i) - .55) * L.ry, L.rx * (.35 + .3 * noise1(i + L.sd)), L.ry * .8, INK, .26 + .2 * noise1(i * 7 + L.sd)); }
+  g.restore();
+  const cx = L.cx * L.rx, cy = L.ry * .15;
+  g.strokeStyle = rgba(INK, .55); g.lineWidth = 1.1;
+  for (let i = 0; i < 11; i++) { const th = i / 11 * TAU + .2; const [ex, ey] = pts[Math.round(th / TAU * 40) % 40]; g.beginPath(); g.moveTo(cx, cy); g.quadraticCurveTo((cx + ex) / 2 + 4, (cy + ey) / 2, ex * .9, ey * .9); g.stroke(); }
+  shape(); g.lineWidth = 1.3; g.strokeStyle = rgba(INK, .42); g.stroke();
+  g.restore();
+}
+function drawLotusFlower(g, f, p, col) {
+  const open = .25 + .75 * p, N = 9;
+  g.save(); g.translate(f.x, f.y); g.rotate(f.tilt);
+  const order = [0, 8, 1, 7, 2, 6, 3, 5, 4];
+  for (const pass of [0, 1]) for (const i of order) {
+    if ((i % 2) !== pass) continue;
+    const u = i / (N - 1) * 2 - 1, ang = -Math.PI / 2 + u * 1.25 * open, len = f.size * (1 - Math.abs(u) * .18) * (.5 + .5 * p), wid = f.size * .3;
+    petal(g, u * f.size * .12 * open, 0, ang, len, wid, col, pass ? .78 : .55, .9);
+  }
+  if (p > .55) { const a = (p - .55) / .45; for (let i = 0; i < 9; i++) { const u = i / 8 - .5; dot(g, u * f.size * .4, -f.size * .22 - Math.abs(u) * 4, 1.6, COLORS.藤黄, .9 * a); } }
+  g.restore();
+}
+function drawLotusPod(g, f, p) {
+  g.save(); g.translate(f.x, f.y); g.rotate(f.tilt);
+  const w = f.size * .5 * p, h = f.size * .4 * p;
+  g.beginPath(); g.moveTo(-w, -h); g.quadraticCurveTo(0, -h * 1.2, w, -h); g.lineTo(w * .35, 0); g.quadraticCurveTo(0, h * .2, -w * .35, 0); g.closePath();
+  g.save(); g.shadowColor = rgba(COLORS.汁绿, .4); g.shadowBlur = 4; g.fillStyle = rgba(COLORS.汁绿, .55); g.fill(); g.restore();
+  g.lineWidth = 1; g.strokeStyle = rgba(INK, .55); g.stroke();
+  for (let i = 0; i < 6; i++) dot(g, (i / 5 - .5) * w * 1.4, -h * .95, 1.6, INK, .8 * p);
+  g.restore();
+}
+
+function genPlum(G, s) {
+  const { r, rr, stroke, addStroke, add, ext } = G;
+  ground(G, s);
+  const flowerSpots = [], lean = (r() < .5 ? -1 : 1) * rr(.25, .6);
+  // 一段段折着长：每段方向绕着这根枝的总方向左右折，不累加，所以枝不会绕回来缠成一团
+  const branch = (x, y, dir, len, w, depth, t0) => {
+    let t = t0, ang = dir;
+    const segs = depth === 0 ? 4 : 2 + (r() * 2 | 0);
+    for (let k = 0; k < segs; k++) {
+      ang = dir + (k % 2 ? 1 : -1) * rr(.12, .38);
+      const L = len / segs * rr(.8, 1.2), ex = x + Math.sin(ang) * L, ey = y - Math.cos(ang) * L;
+      const ww = w * (1 - k / segs * .5);
+      addStroke("stem", t, .26, stroke([[x, y], [(x + ex) / 2 + rr(-2, 2) * s, (y + ey) / 2], [ex, ey]], { w: ww, ink: depth ? .8 : .7, dry: depth ? .5 : .72, wet: .1, edge: 1.3, prof: q => .8 + .2 * noise1(q * 4 + k) }));
+      if (depth === 0 && k > 0) add("stem", t + .2, .2, (g, p) => { dot(g, x + 2 * s, y, 2.6 * s, INK, .9 * p); dot(g, x - 3 * s, y + 3 * s, 1.8 * s, INK, .85 * p); });
+      if (depth > 0 || k > 1) for (let q = 0; q < (depth ? 3 : 1); q++) if (r() < .85) flowerSpots.push({ x: lerp(x, ex, r()), y: lerp(y, ey, r()), t: t + .3 });
+      if (depth < 2 && k > 0) {
+        const nb = depth ? (r() < .5 ? 1 : 0) : 1 + (r() < .6 ? 1 : 0);
+        for (let q = 0; q < nb; q++) {
+          const side = (k + q + depth) % 2 ? 1 : -1;
+          branch(x, y, clamp(dir + side * rr(.6, 1.05), -1.45, 1.45), len * rr(.45, .7) * (depth ? .7 : 1), ww * .55, depth + 1, t + .2);
+        }
+      }
+      x = ex; y = ey; t += .22;
+    }
+    const n2 = depth ? 1 : 2;                          // 枝梢抽出直直的新条，梢头一个花苞
+    for (let q = 0; q < n2; q++) {
+      const L = rr(28, 70) * s, a2 = ang + (q ? -1 : 1) * rr(.05, .45), ex = x + Math.sin(a2) * L, ey = y - Math.cos(a2) * L;
+      addStroke("stem", t, .2, stroke([[x, y], [ex, ey]], { w: 1.9 * s, ink: .9, prof: v => 1 - .6 * v }));
+      flowerSpots.push({ x: lerp(x, ex, .5), y: lerp(y, ey, .5), t: t + .2 });
+      flowerSpots.push({ x: ex, y: ey, t: t + .25, bud: true });
+    }
+  };
+  branch(0, 0, lean, rr(250, 340) * s, 18 * s, 0, .15);
+  const col = r() < .75 ? COLORS.胭脂 : COLORS.曙红;
+  for (const f of flowerSpots) {
+    const fl = { x: f.x + rr(-4, 4) * s, y: f.y + rr(-4, 4) * s, r: (f.bud ? rr(2.4, 3.6) : rr(7, 10.5)) * s, rot: r() * TAU, sq: rr(.7, 1), sd: r() * 50, bud: f.bud };
+    ext(fl.x, fl.y, fl.r * 2.5);
+    add("bloom", f.t + rr(0, .8), .5, (g, p) => drawPlumFlower(g, fl, p, col),
+      { x: fl.x, y: fl.y, particle: { col, size: fl.r * .55, shape: "round", n: fl.bud ? 1 : 2 } });
+  }
+}
+function drawPlumFlower(g, f, p, col) {
+  const k = p < .7 ? easeOut(p / .7) * 1.12 : lerp(1.12, 1, (p - .7) / .3), rr = f.r * k;
+  if (f.bud) { blob(g, f.x, f.y, rr, rr * .85, f.rot, col, .95, f.sd, .6); return; }
+  for (let i = 0; i < 5; i++) {
+    const a = f.rot + i * TAU / 5, px = f.x + Math.cos(a) * rr * .55, py = f.y + Math.sin(a) * rr * .55 * f.sq;
+    blob(g, px, py, rr * .55, rr * .5, a, col, .6, f.sd + i, .9);
+  }
+  if (p > .5) {
+    const a = (p - .5) / .5;
+    g.lineWidth = .5; g.strokeStyle = rgba(INK, .65 * a);
+    for (let i = 0; i < 7; i++) { const t = f.rot + i * TAU / 7 + .3, ex = f.x + Math.cos(t) * rr * .75, ey = f.y + Math.sin(t) * rr * .75 * f.sq; g.beginPath(); g.moveTo(f.x, f.y); g.lineTo(ex, ey); g.stroke(); dot(g, ex, ey, .9, INK, .8 * a); }
+    dot(g, f.x, f.y, rr * .16, COLORS.藤黄, .9 * a);
+  }
+}
+
+function genWild(G, s) {
+  const { r, rr, stroke, addStroke, add, ext } = G;
+  ground(G, s);
+  for (let i = 0; i < 6 + (r() * 5 | 0); i++) {
+    const side = i % 2 ? 1 : -1, a0 = side * rr(.05, .8), L = rr(60, 160) * s, bend = side * rr(.2, .9);
+    const ctrl = [[rr(-10, 10) * s, 0]]; let x = ctrl[0][0], y = 0;
+    for (let k = 1; k <= 4; k++) { const ang = a0 + bend * Math.pow(k / 4, 1.5); x += Math.sin(ang) * L / 4; y -= Math.cos(ang) * L / 4; ctrl.push([x, y]); }
+    addStroke("stem", .1 + i * .12, .6, stroke(ctrl, { w: rr(3.5, 5.5) * s, ink: rr(.4, .72), dry: .3, wet: .2, prof: t => Math.pow(Math.sin(Math.PI * Math.min(1, t * 1.05)), .6) * (1 - t * t) }));
+  }
+  const kind = G.pick(["daisy", "yellow", "blue", "pink"]);
+  const col = { daisy: [250, 247, 238], yellow: COLORS.藤黄, blue: COLORS.花青, pink: COLORS.曙红 }[kind];
+  const ns = 3 + (r() * 3 | 0);
+  for (let k = 0; k < ns; k++) {
+    const h = rr(110, 250) * s, lean = rr(-.45, .45), bx = rr(-14, 14) * s;
+    const st = stroke([[bx, 0], [bx + lean * h * .3, -h * .5], [bx + lean * h * .75, -h]], { w: 1.6 * s, ink: .55, dry: .15, prof: t => 1 - .3 * t });
+    addStroke("stem", .7 + k * .2, .8, st);
+    const lp = pointAt(st.path, rr(.3, .55)), ld = r() < .5 ? -1 : 1;
+    addStroke("stem", 1.2 + k * .2, .35, stroke([[lp.x, lp.y], [lp.x + ld * 14 * s, lp.y - 10 * s], [lp.x + ld * 24 * s, lp.y - 6 * s]], { w: 4 * s, ink: .55, prof: t => Math.sin(Math.PI * t) }));
+    const top = pointAt(st.path, 1);
+    const fl = { x: top.x, y: top.y, size: rr(10, 16) * s, rot: r() * TAU, kind, sd: r() * 30, face: rr(.55, 1) };
+    ext(fl.x, fl.y, fl.size * 2);
+    add("bloom", 1.6 + k * .2, .6, (g, p) => drawWildFlower(g, fl, easeOut(p), col),
+      { x: fl.x, y: fl.y, particle: { col: kind === "daisy" ? [236, 230, 214] : col, size: fl.size * .4, shape: kind === "blue" ? "round" : "long", n: 3 } });
+  }
+}
+function drawWildFlower(g, f, p, col) {
+  const R = f.size * p;
+  if (f.kind === "blue") { for (let i = 0; i < 9; i++) { const a = f.rot + i * 2.4, d = Math.sqrt(i / 9) * R; blob(g, f.x + Math.cos(a) * d, f.y + Math.sin(a) * d * .8, R * .32, R * .28, a, col, .7, f.sd + i, .8); } return; }
+  if (f.kind === "pink") { for (let i = 0; i < 5; i++) petal(g, f.x, f.y, -Math.PI / 2 + (i - 2) * .45, R * 1.2, R * .38, col, .62); dot(g, f.x, f.y, R * .14, COLORS.藤黄, .9 * p); return; }
+  const n = f.kind === "daisy" ? 11 : 8;
+  for (let i = 0; i < n; i++) {
+    const a = f.rot + i * TAU / n, ex = Math.cos(a), ey = Math.sin(a) * f.face;
+    if (f.kind === "daisy") {
+      g.save(); g.translate(f.x + ex * R * .55, f.y + ey * R * .55); g.rotate(Math.atan2(ey, ex)); g.beginPath(); g.ellipse(0, 0, R * .5, R * .15, 0, 0, TAU);
+      g.fillStyle = rgba(col, .92); g.fill(); g.lineWidth = .6; g.strokeStyle = rgba(INK, .6); g.stroke(); g.restore();
+    } else petal(g, f.x, f.y, Math.atan2(ey, ex), R, R * .28, col, .75);
+  }
+  dot(g, f.x, f.y, R * .2, f.kind === "daisy" ? COLORS.藤黄 : COLORS.赭石, .95 * p);
+}
+
+const SPECIES = {
+  orchid: { name: "兰", label: "兰", tip: "兰：几笔长叶撇出去，再抽出一枝小花", gen: genOrchid, stiff: 1, life: [32, 48] },
+  bamboo: { name: "竹", label: "竹", tip: "竹：一节节往上长，枝梢挂几片叶", gen: genBamboo, stiff: .55, life: [55, 80] },
+  lotus: { name: "荷", label: "荷", tip: "荷：先撑开荷叶，花苞慢慢张开，谢了留下莲蓬", gen: genLotus, stiff: .75, life: [32, 46] },
+  plum: { name: "梅", label: "梅", tip: "梅：枯笔折枝，胭脂点花", gen: genPlum, stiff: .45, life: [30, 44] },
+  wild: { name: "野花", label: "花", tip: "野花：一丛草，几朵小花，风一吹就晃", gen: genWild, stiff: 1.5, life: [26, 40] },
+};
+const ORDER = ["orchid", "bamboo", "lotus", "plum", "wild"];
+const LIFE = { wilt: 14, fade: 18, seeds: [1, 2], sprout: [2.5, 6], spread: [50, 170], localMax: 3 };
+const MAX_PLANTS = 34;
+const WIND = { sway: .00009, max: .32, blowOff: 1500, blowRate: 1 / 20000 };
+
+/* ============ 园子 ============ */
+let plants = [], parts = [], gusts = [], notes = [];
+let now = performance.now() / 1000;
+const scaleAt = y => SZ * lerp(.72, 1.28, clamp((y - Y_MIN) / (975 - Y_MIN), 0, 1));
+function addPlant(sp, x, y, o = {}) {
+  const seed = (Math.random() * 1e9) | 0, s = o.s || scaleAt(y) * rnd(.9, 1.1);
+  const G = makeGen(seed); SPECIES[sp].gen(G, s);
+  const p = { sp, x, y, s, born: now, E: G.E, bb: G.bb.map((v, i) => v + (i < 2 ? -12 : 12)), k: 0, kv: 0, alpha: 1, stemC: null, bloomC: null, seeded: false, lit: o.intro };
+  p.tGrow = Math.max(...p.E.filter(e => e.phase !== "wilt").map(e => e.t0 + e.dur));
+  const life = SPECIES[sp].life;
+  p.bloomEnd = now + p.tGrow + (o.bloom || rnd(life[0], life[1]));
+  p.wiltEnd = p.bloomEnd + LIFE.wilt; p.fadeEnd = p.wiltEnd + LIFE.fade;
+  for (const e of p.E) { e.baked = false; if (e.layer === "bloom") e.dropAt = p.bloomEnd + Math.random() * LIFE.wilt * .85; }
+  let i = 0; while (i < plants.length && plants[i].y <= y) i++;
+  plants.splice(i, 0, p);
+  const alive = plants.filter(q => q.fadeEnd > now + LIFE.fade * .5);
+  if (alive.length > MAX_PLANTS) { const old = alive.reduce((a, b) => a.born < b.born ? a : b); hurry(old); }
+  return p;
+}
+function hurry(p) {                                     // 太挤了：让最老的一株提前谢掉
+  if (p.bloomEnd < now) return;
+  const w = 5; p.bloomEnd = now; p.wiltEnd = now + w; p.fadeEnd = p.wiltEnd + 8;
+  for (const e of p.E) if (e.layer === "bloom") e.dropAt = now + Math.random() * w;
+}
+const startAt = (p, e) => (e.phase === "wilt" ? p.bloomEnd : p.born) + e.t0;
+function releaseLayers(p) { p.stemC = p.bloomC = null; for (const e of p.E) e.baked = false; }
+function layerCanvas(p) {
+  const c = document.createElement("canvas"), w = p.bb[2] - p.bb[0], h = p.bb[3] - p.bb[1];
+  c.width = Math.max(1, Math.ceil(w * RK)); c.height = Math.max(1, Math.ceil(h * RK));
+  const g = c.getContext("2d"); g.setTransform(RK, 0, 0, RK, -p.bb[0] * RK, -p.bb[1] * RK);
+  return { c, g };
+}
+function ensureLayers(p) {
+  if (!p.stemC) { p.stemC = layerCanvas(p); for (const e of p.E) e.baked = false; p.bloomDirty = true; }
+  if (!p.bloomC && p.E.some(e => e.layer === "bloom")) p.bloomC = layerCanvas(p);
+  if (p.bloomDirty && p.bloomC) {
+    const g = p.bloomC.g; g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, p.bloomC.c.width, p.bloomC.c.height); g.restore();
+    for (const e of p.E) if (e.layer === "bloom") e.baked = false;
+    p.bloomDirty = false;
+  }
+  for (const e of p.E) {
+    if (e.baked || e.removed) continue;
+    if (now >= startAt(p, e) + e.dur) { e.draw(e.layer === "bloom" ? p.bloomC.g : p.stemC.g, 1); e.baked = true; }
+  }
+}
+function dropItem(p, e, blown) {
+  e.removed = true; p.bloomDirty = true;
+  const pt = e.particle; if (!pt) return;
+  const wx = p.x + e.x - p.k * e.y, wy = p.y + e.y;
+  for (let i = 0; i < pt.n; i++) {
+    const wind = windAt(wx, wy);
+    parts.push({ x: wx + rnd(-4, 4), y: wy + rnd(-4, 4), vx: wind * .25 + rnd(-15, 15), vy: rnd(-10, 10), rot: rnd(0, TAU), vr: rnd(-3, 3), size: pt.size * rnd(.8, 1.15),
+      shape: pt.shape, col: pt.col, a: pt.a || .7, landY: p.y + rnd(-12, 30) * p.s, ph: rnd(0, TAU), born: now, landed: false });
+  }
+  if (blown) SND.petal();
+}
+function seedOut(p) {
+  p.seeded = true;
+  const n = LIFE.seeds[0] + ((Math.random() * (LIFE.seeds[1] - LIFE.seeds[0] + 1)) | 0);
+  for (let i = 0; i < n; i++) {
+    const top = p.E.find(e => e.layer === "bloom") || { x: 0, y: (p.bb[1]) * .6 };
+    const dir = Math.random() < .5 ? -1 : 1, dist = rnd(LIFE.spread[0], LIFE.spread[1]) * p.s;
+    parts.push({ x: p.x + top.x, y: p.y + top.y, vx: dir * dist / 2.2, vy: -20, rot: 0, vr: 0, size: 2.2, shape: "seed", col: INK, a: .85,
+      landY: clamp(p.y + rnd(-50, 50), Y_MIN + 20, 975), ph: rnd(0, TAU), born: now, landed: false, seed: p.sp, tx: p.x + dir * dist });
+  }
+}
+function sprout(q) {
+  const alive = plants.filter(p => p.fadeEnd > now + 6);
+  if (alive.length >= MAX_PLANTS - 4) return;
+  if (plants.filter(p => Math.abs(p.x - q.x) < 110 && Math.abs(p.y - q.y) < 140 && p.fadeEnd > now + 4).length >= LIFE.localMax) return;
+  addPlant(q.seed, q.x, q.y, { s: scaleAt(q.y) * rnd(.78, .95) });
+}
+
+/* ============ 风 ============ */
+function gust(x, y, vx) { gusts.push({ x, y, vx: clamp(vx, -3200, 3200), t: now }); if (gusts.length > 60) gusts.shift(); }
+function windAt(x, y) {
+  let f = 70 * Math.sin(now * .7 + x * .002) + 45 * Math.sin(now * 1.3 + x * .005 + 1.3);
+  for (const g of gusts) {
+    const age = now - g.t; if (age > 1.4) continue;
+    const d = x - g.x, dy = y - g.y;
+    f += g.vx * Math.exp(-d * d / (2 * 230 * 230)) * Math.exp(-age * 2.6) * Math.exp(-dy * dy / (2 * 420 * 420));
+  }
+  return f;
+}
+let sweep = null;
+function blowAcross() { sweep = { t0: now, dir: 1 }; SND.whoosh(); }
+
+/* ============ 纸与远山 ============ */
+let paperTile = null;
+function makePaper() {
+  const N = 768, c = document.createElement("canvas"); c.width = c.height = N;
+  const g = c.getContext("2d"), r = rng(7);
+  g.fillStyle = rgba(PAPER.base, 1); g.fillRect(0, 0, N, N);
+  const id = g.getImageData(0, 0, N, N), d = id.data;
+  for (let i = 0; i < d.length; i += 4) { const n = (r() - .5) * 9; d[i] += n; d[i + 1] += n; d[i + 2] += n * .8; }
+  g.putImageData(id, 0, 0);
+  const wrap = f => { for (const ox of [-N, 0, N]) for (const oy of [-N, 0, N]) { g.save(); g.translate(ox, oy); f(); g.restore(); } };
+  for (let i = 0; i < 14; i++) { const x = r() * N, y = r() * N, rad = 60 + r() * 160, a = .025 + r() * .03; wrap(() => { const gr = g.createRadialGradient(x, y, 0, x, y, rad); gr.addColorStop(0, rgba([170, 140, 95], a)); gr.addColorStop(1, rgba([170, 140, 95], 0)); g.fillStyle = gr; g.fillRect(x - rad, y - rad, rad * 2, rad * 2); }); }
+  for (let i = 0; i < 1100; i++) {
+    const x = r() * N, y = r() * N, L = 4 + r() * 26, a = r() * TAU, cu = (r() - .5) * 8, light = r() < .3;
+    wrap(() => { g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * L / 2 + cu, y + Math.sin(a) * L / 2 - cu, x + Math.cos(a) * L, y + Math.sin(a) * L);
+      g.strokeStyle = light ? "rgba(255,252,242,.35)" : rgba(PAPER.fiber, .05 + r() * .07); g.lineWidth = .5 + r() * .7; g.stroke(); });
+  }
+  g.fillStyle = "rgba(90,70,40,.018)";                  // 绢的经纬
+  for (let x = 0; x < N; x += 3) g.fillRect(x, 0, 1, N);
+  for (let y = 0; y < N; y += 3) g.fillRect(0, y, N, 1);
+  return c;
+}
+const chunks = new Map(), CH = 2400;
+const RIDGES_LAND = [{ base: 300, amp: 150, a: .065, f: 1 / 560, off: 11 }, { base: 410, amp: 120, a: .095, f: 1 / 330, off: 37 }];
+const RIDGES_PORT = [{ base: 230, amp: 170, a: .075, f: 1 / 380, off: 11 }, { base: 360, amp: 140, a: .1, f: 1 / 240, off: 37 }];
+let RIDGES = RIDGES_LAND;
+const ridge = (L, wx) => L.base - L.amp * (noise1(wx * L.f + L.off) * .75 + noise1(wx * L.f * 3.3 + L.off * 2) * .25);
+function chunk(i) {
+  if (chunks.has(i)) return chunks.get(i);
+  const cw = Math.round(CH * RK * .5), sc = cw / CH, c = document.createElement("canvas"); c.width = cw; c.height = Math.ceil(1000 * sc);
+  const g = c.getContext("2d"), tmp = document.createElement("canvas"); tmp.width = c.width; tmp.height = c.height;
+  const t = tmp.getContext("2d");
+  for (const L of RIDGES) {
+    t.setTransform(1, 0, 0, 1, 0, 0); t.clearRect(0, 0, tmp.width, tmp.height); t.globalCompositeOperation = "source-over";
+    t.setTransform(sc, 0, 0, sc, 0, 0);
+    let top = 1e9; for (let x = -20; x <= CH + 20; x += 8) top = Math.min(top, ridge(L, i * CH + x));
+    t.beginPath(); t.moveTo(-20, 1000);
+    for (let x = -20; x <= CH + 20; x += 8) t.lineTo(x, ridge(L, i * CH + x));
+    t.lineTo(CH + 20, 1000); t.closePath();
+    // 每一列按离山脊的距离淡下去：用竖直渐变近似，山脊高低差不大
+    const gr = t.createLinearGradient(0, top, 0, L.base + 280);
+    gr.addColorStop(0, rgba(INK, L.a)); gr.addColorStop(.35, rgba(INK, L.a * .55)); gr.addColorStop(1, rgba(INK, 0));
+    t.fillStyle = gr; t.fill();
+    t.globalCompositeOperation = "destination-in";
+    const mask = t.createLinearGradient(0, 0, CH, 0);
+    for (let k = 0; k <= 50; k++) mask.addColorStop(k / 50, `rgba(0,0,0,${smooth(.32, .7, noise1((i * CH + k / 50 * CH) / 1900 + L.off)).toFixed(3)})`);
+    t.fillStyle = mask; t.fillRect(-20, 0, CH + 40, 1000);
+    g.drawImage(tmp, 0, 0);
+  }
+  chunks.set(i, c);
+  if (chunks.size > 4) for (const k of chunks.keys()) if (Math.abs(k - i) > 1) { chunks.delete(k); break; }
+  return c;
+}
+
+/* ============ 落款 ============ */
+const GANZHI = y => "甲乙丙丁戊己庚辛壬癸"[((y - 4) % 10 + 10) % 10] + "子丑寅卯辰巳午未申酉戌亥"[((y - 4) % 12 + 12) % 12];
+const season = m => ["冬", "冬", "春", "春", "春", "夏", "夏", "夏", "秋", "秋", "秋", "冬"][m];
+const BRUSH = '"Ma Shan Zheng","Kaiti SC","STKaiti","KaiTi",serif';
+let sealImg = null;
+function seal() {                                       // 朱文小印「墨戏」，印泥不匀处留白
+  if (sealImg) return sealImg;
+  const S = 120, c = document.createElement("canvas"); c.width = c.height = S;
+  const g = c.getContext("2d"), r = rng(3);
+  g.fillStyle = "rgb(176,32,40)"; g.beginPath(); if (g.roundRect) g.roundRect(4, 4, S - 8, S - 8, 10); else g.rect(4, 4, S - 8, S - 8); g.fill();
+  g.globalCompositeOperation = "destination-out";
+  g.font = `${S * .4}px ${BRUSH}`; g.textAlign = "center"; g.textBaseline = "middle"; g.fillStyle = "#000";
+  g.fillText("墨", S / 2, S * .3); g.fillText("戏", S / 2, S * .7);
+  for (let i = 0; i < 90; i++) { g.globalAlpha = .3 + r() * .6; g.beginPath(); g.arc(r() * S, r() * S, r() * 2.4, 0, TAU); g.fill(); }
+  g.globalAlpha = 1; g.globalCompositeOperation = "source-over";
+  sealImg = c; return c;
+}
+const viewNames = () => {
+  const seen = new Set();
+  for (const p of plants) if (p.x > camX - 50 && p.x < camX + VW + 50 && p.fadeEnd > now) seen.add(p.sp);
+  return ORDER.filter(k => seen.has(k)).map(k => SPECIES[k].name).join("");
+};
+let signing = false;
+async function inscribe() {
+  if (signing) return;
+  signing = true;
+  try { if (document.fonts && document.fonts.load) await Promise.race([document.fonts.load(`40px "Ma Shan Zheng"`, "丙午冬日写兰竹荷梅野花墨戏"), new Promise(r => setTimeout(r, 1500))]); } catch (e) {}
+  const d = new Date(), names = viewNames();
+  const cols = [GANZHI(d.getFullYear()) + season(d.getMonth()) + "日", names ? "写" + names : "写园中花木"];
+  const fs = 34, x = camX + VW - Math.max(70, VW * .045), y = 70;
+  notes.push({ kind: "text", x, y, cols, fs, t0: now });
+  const sy = y + Math.max(...cols.map(c => c.length)) * fs * 1.05 + 18;
+  notes.push({ kind: "seal", x: x - fs * .55, y: sy, size: 46, t0: now + .3 + cols.join("").length * .14 + .3 });
+  if (notes.length > 16) notes.splice(0, 2);
+  SND.brush(.5);
+  const waitStamp = (notes[notes.length - 1].t0 - now) * 1000;
+  setTimeout(() => SND.stamp(), waitStamp);
+  setTimeout(() => {
+    let url = null;
+    try { url = cv.toDataURL("image/jpeg", .92); } catch (e) {}
+    signing = false;
+    if (!url) { toast("这台设备没法把画面转成图片，可以直接截屏保存"); return; }
+    $("#big").src = url; $("#cap").textContent = cols.join(" · ");
+    $("#msg").textContent = ""; modal.hidden = false; $("#close").focus();
+    shown = url;
+  }, waitStamp + 600);
+}
+function drawNote(n) {
+  const t = now - n.t0; if (t < 0) return;
+  if (n.kind === "seal") {
+    const k = t < .18 ? lerp(1.5, 1, t / .18) : 1, a = Math.min(.88, t / .12);
+    const sz = n.size * k; ctx.globalAlpha = a; ctx.drawImage(seal(), n.x - sz / 2, n.y - sz / 2, sz, sz); ctx.globalAlpha = 1; return;
+  }
+  ctx.font = `${n.fs}px ${BRUSH}`; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  let i = 0;
+  n.cols.forEach((col, ci) => {
+    const cx = n.x - ci * n.fs * 1.25;
+    for (let j = 0; j < col.length; j++, i++) {
+      const a = clamp((t - i * .14) / .25, 0, 1); if (!a) continue;
+      ctx.fillStyle = rgba(INK, .86 * a); ctx.fillText(col[j], cx, n.y + j * n.fs * 1.05 + (ci ? n.fs * .5 : 0));
+    }
+  });
+}
+
+/* ============ 声音 ============ */
+const SND = {
+  ctx: null, on: lsGet("garden-sound") !== "0", lvl: 0,
+  init() {
+    if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
+    try {
+      const C = window.AudioContext || window.webkitAudioContext, c = this.ctx = new C();
+      this.out = c.createGain(); this.out.gain.value = .8; this.out.connect(c.destination);
+      const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+      let last = 0; for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; last = (last + .02 * w) / 1.02; d[i] = last * 3.5 + w * .15; }
+      this.noise = buf;
+      const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+      this.lp = c.createBiquadFilter(); this.lp.type = "lowpass"; this.lp.frequency.value = 500;
+      this.wg = c.createGain(); this.wg.gain.value = 0;
+      src.connect(this.lp).connect(this.wg).connect(this.out); src.start();
+    } catch (e) { this.ctx = null; }
+  },
+  burst(dur, f, q, gain, type = "bandpass") {
+    const c = this.ctx; if (!this.on || !c) return;
+    const t = c.currentTime, s = c.createBufferSource(), bp = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noise; bp.type = type; bp.frequency.value = f; bp.Q.value = q;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(gain, t + dur * .25); g.gain.exponentialRampToValueAtTime(.0008, t + dur);
+    s.connect(bp).connect(g).connect(this.out); s.start(t, Math.random()); s.stop(t + dur + .05);
+  },
+  brush(k = 1) { this.burst(.35 * k + .1, 2600, .6, .12); },          // 落笔：纸面上「沙」的一下
+  petal() { this.burst(.12, 4200, 2, .02); },
+  whoosh() { this.burst(1.6, 600, .5, .3, "lowpass"); },
+  stamp() {
+    const c = this.ctx; if (!this.on || !c) return;
+    const t = c.currentTime, o = c.createOscillator(), g = c.createGain();
+    o.frequency.setValueAtTime(150, t); o.frequency.exponentialRampToValueAtTime(70, t + .1);
+    g.gain.setValueAtTime(.35, t); g.gain.exponentialRampToValueAtTime(.001, t + .16);
+    o.connect(g).connect(this.out); o.start(t); o.stop(t + .2); this.burst(.1, 1200, .8, .08);
+  },
+  wind(v) {                                              // 风声跟着划过的速度
+    if (!this.wg) return;
+    this.lvl += (v - this.lvl) * .08;
+    const t = this.ctx.currentTime;
+    this.wg.gain.setTargetAtTime(this.on ? Math.min(.28, this.lvl * .00016) : 0, t, .08);
+    this.lp.frequency.setTargetAtTime(300 + Math.min(1400, this.lvl * .5), t, .1);
+  },
+};
+const sndBtn = $("#snd");
+sndBtn.setAttribute("aria-pressed", String(SND.on));
+sndBtn.onclick = () => { SND.on = !SND.on; sndBtn.setAttribute("aria-pressed", String(SND.on)); lsSet("garden-sound", SND.on ? "1" : "0"); SND.init(); };
+addEventListener("pointerdown", () => SND.init(), { capture: true });
+addEventListener("keydown", () => SND.init(), { capture: true });
+
+/* ============ 指针：点一下种，拖动卷，划过起风 ============ */
+let cur = "plum", down = null, hoverLast = null, camV = 0, userScrolled = false;
+const toLocal = e => { const r = cv.getBoundingClientRect(); return { x: (e.clientX - r.left) / cssK, y: (e.clientY - r.top) / cssK }; };
+cv.addEventListener("pointerdown", e => {
+  cv.setPointerCapture(e.pointerId);
+  down = { x0: e.clientX, cam0: camX, moved: false, lx: e.clientX, lt: now, v: 0, p: toLocal(e) };
+  camV = 0; introStop();
+});
+cv.addEventListener("pointermove", e => {
+  const p = toLocal(e), t = now;
+  if (hoverLast) {
+    const dt = Math.max(.008, (performance.now() - hoverLast.t) / 1000), vx = (p.x - hoverLast.x) / dt;
+    if (Math.abs(vx) > 120 && (e.pointerType === "mouse" || down)) gust(camX + p.x, p.y, vx * .9);
+  }
+  hoverLast = { x: p.x, y: p.y, t: performance.now() };
+  if (!down) return;
+  const dx = e.clientX - down.x0;
+  if (!down.moved && Math.abs(dx) > 7) down.moved = true;
+  if (down.moved) {
+    camX = Math.max(0, down.cam0 - dx / cssK);
+    const dt = Math.max(.008, now - down.lt);
+    down.v = lerp(down.v, -(e.clientX - down.lx) / cssK / dt, .4); down.lx = e.clientX; down.lt = now;
+    if (!userScrolled && camX > 200) { userScrolled = true; $("#hintR").style.opacity = 0; }
+  }
+});
+const up = e => {
+  if (!down) return;
+  if (!down.moved) {
+    const p = down.p, y = clamp(p.y, Y_MIN, 975);
+    addPlant(cur, camX + p.x, y); SND.brush();
+  } else camV = clamp(down.v, -4000, 4000);
+  down = null;
+};
+cv.addEventListener("pointerup", up);
+cv.addEventListener("pointercancel", () => { down = null; });
+cv.addEventListener("pointerleave", () => { hoverLast = null; });
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  const d = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+  camX = Math.max(0, camX + d / cssK); camV = 0;
+  if (!userScrolled && camX > 200) { userScrolled = true; $("#hintR").style.opacity = 0; }
+}, { passive: false });
+addEventListener("keydown", e => {
+  if (!modal.hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === "ArrowRight") camV = 1400; else if (e.key === "ArrowLeft") camV = -1400;
+  const i = "12345".indexOf(e.key); if (i >= 0) setSpecies(ORDER[i]);
+});
+
+/* ============ 主循环 ============ */
+let last = performance.now();
+function drawPart(q, a) {
+  ctx.save(); ctx.translate(q.x - camX, q.y); ctx.rotate(q.rot);
+  const s = q.size, fl = q.landed ? .55 : 1;
+  if (q.shape === "seed") { ctx.beginPath(); ctx.ellipse(0, 0, 2.6, 1.8, 0, 0, TAU); ctx.fillStyle = rgba(INK, .85 * a); ctx.fill(); }
+  else if (q.shape === "leaf") { petal(ctx, -s, 0, 0, s * 2, s * .22 * fl, INK, q.a * .85 * a, 0); }
+  else if (q.shape === "wide") { petal(ctx, -s * .6, 0, 0, s * 1.4, s * .5 * fl, q.col, .62 * a); }
+  else { ctx.beginPath(); ctx.ellipse(0, 0, s, s * (q.shape === "long" ? .32 : .8) * fl, 0, 0, TAU); ctx.fillStyle = rgba(q.col, (q.col === INK ? .8 : .62) * a); ctx.fill(); ctx.lineWidth = .5; ctx.strokeStyle = rgba(q.col, .7 * a); ctx.stroke(); }
+  ctx.restore();
+}
+function frame(t) {
+  const tnow = t / 1000, dt = Math.min(.05, tnow - now); now = tnow;
+  // 惯性滚动
+  if (!down && Math.abs(camV) > 5) { camX = Math.max(0, camX + camV * dt); camV *= Math.exp(-dt * 3.2); if (camX === 0) camV = 0; }
+  if (sweep) { const u = (now - sweep.t0) / 1.6; if (u > 1) sweep = null; else for (let k = 0; k < 3; k++) gust(camX + (u + k * .04) * VW * 1.1 - VW * .05, rnd(300, 900), 2300); }
+  while (gusts.length && now - gusts[0].t > 1.5) gusts.shift();
+  let windLvl = 0; for (const g of gusts) windLvl = Math.max(windLvl, Math.abs(g.vx) * Math.exp(-(now - g.t) * 2.6));
+  SND.wind(windLvl);
+
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (!paperTile) paperTile = makePaper();
+  const T = paperTile.width, ox = -((camX * RK) % T);
+  for (let x = ox; x < cv.width; x += T) for (let y = 0; y < cv.height; y += T) ctx.drawImage(paperTile, x, y);
+  ctx.setTransform(RK, 0, 0, RK, 0, 0);
+  for (let i = Math.floor(camX / CH); i <= Math.floor((camX + VW) / CH); i++) ctx.drawImage(chunk(i), i * CH - camX, 0, CH, 1000);
+
+  // 植物
+  plants = plants.filter(p => { if (now > p.fadeEnd) { p.stemC = p.bloomC = null; return false; } return true; });
+  for (const p of plants) {
+    const left = p.x + p.bb[0] - 160 - camX, right = p.x + p.bb[2] + 160 - camX, vis = right > 0 && left < VW;
+    if (!vis && (right < -VW || left > VW * 2)) { if (p.stemC) releaseLayers(p); }
+    // 生命周期
+    if (now >= p.bloomEnd) for (const e of p.E) if (e.layer === "bloom" && !e.removed && now >= e.dropAt) dropItem(p, e, false);
+    if (now >= p.wiltEnd && !p.seeded) seedOut(p);
+    p.alpha = now > p.wiltEnd ? clamp(1 - (now - p.wiltEnd) / (p.fadeEnd - p.wiltEnd), 0, 1) : 1;
+    if (!vis) continue;
+    // 摆动：绕根的错切，像弹簧一样回弹
+    const w = windAt(p.x, p.y - 200), stiff = SPECIES[p.sp].stiff, target = clamp(w * WIND.sway / stiff, -WIND.max, WIND.max);
+    const om = 4.2 + stiff * 2.5;
+    p.kv += (-(om * om) * (p.k - target) - 2 * .22 * om * p.kv) * dt; p.k += p.kv * dt;
+    if (Math.abs(w) > WIND.blowOff && now < p.bloomEnd && now > p.born + p.tGrow + 4)
+      for (const e of p.E) if (e.layer === "bloom" && !e.removed && e.particle && e.particle.shape !== "leaf" && Math.random() < (Math.abs(w) - WIND.blowOff) * WIND.blowRate * dt * 4) dropItem(p, e, true);
+    ensureLayers(p);
+    ctx.setTransform(RK, 0, -RK * p.k, RK, RK * (p.x - camX), RK * p.y);
+    ctx.globalAlpha = p.alpha;
+    const bw = p.bb[2] - p.bb[0], bh = p.bb[3] - p.bb[1];
+    ctx.drawImage(p.stemC.c, p.bb[0], p.bb[1], bw, bh);
+    for (const e of p.E) if (e.layer === "stem" && !e.baked) { const s0 = startAt(p, e); if (now >= s0) e.draw(ctx, clamp((now - s0) / e.dur, 0, 1)); }
+    if (p.bloomC) ctx.drawImage(p.bloomC.c, p.bb[0], p.bb[1], bw, bh);
+    for (const e of p.E) if (e.layer === "bloom" && !e.baked && !e.removed) { const s0 = startAt(p, e); if (now >= s0) e.draw(ctx, clamp((now - s0) / e.dur, 0, 1)); }
+    ctx.globalAlpha = 1;
+  }
+
+  // 飘落的花瓣、种子
+  ctx.setTransform(RK, 0, 0, RK, 0, 0);
+  for (const q of parts) {
+    if (!q.landed) {
+      const w = windAt(q.x, q.y);
+      if (q.shape === "seed") { q.vy += 260 * dt; q.vx *= Math.exp(-dt * .6); }
+      else { q.vx += (w * .35 - q.vx) * dt * 1.4; q.vy += (42 - q.vy) * dt * 1.8; q.x += Math.sin((now - q.born) * 3 + q.ph) * 22 * dt; q.rot += q.vr * dt; }
+      q.x += q.vx * dt; q.y += q.vy * dt;
+      if (q.y >= q.landY && q.vy > 0) { q.landed = true; q.y = q.landY; q.landT = now; if (q.seed) q.sproutAt = now + rnd(LIFE.sprout[0], LIFE.sprout[1]); }
+    } else if (q.seed && q.sproutAt && now >= q.sproutAt) { q.sproutAt = 0; q.dead = true; sprout(q); }
+    const a = q.landed ? clamp(1 - (now - q.landT - 25) / 15, 0, 1) : 1;
+    if (q.landed && a <= 0) q.dead = true;
+    if (!q.dead && q.x > camX - 40 && q.x < camX + VW + 40) drawPart(q, a);
+  }
+  parts = parts.filter(q => !q.dead);
+  if (parts.length > 500) parts.splice(0, parts.length - 500);
+  ctx.setTransform(RK, 0, 0, RK, -camX * RK, 0);
+  for (const n of notes) if (n.x > camX - 200 && n.x < camX + VW + 200) drawNote(n);
+  requestAnimationFrame(frame);
+}
+
+/* ============ 工具条 ============ */
+let toastT = 0;
+function toast(s, ms = 3000) { const t = $("#toast"); t.textContent = s; t.classList.add("on"); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("on"), ms); }
+const spEl = $("#species");
+for (const k of ORDER) {
+  const b = document.createElement("button"), S = SPECIES[k];
+  b.setAttribute("role", "radio"); b.dataset.sp = k; b.title = S.tip; b.setAttribute("aria-label", S.name);
+  b.innerHTML = `<b>${S.label}</b><small>${S.name.length > 1 ? "" : ""}</small>`;
+  b.onclick = () => setSpecies(k, true);
+  spEl.append(b);
+}
+function setSpecies(k, tip) {
+  cur = k;
+  spEl.querySelectorAll("button").forEach(b => b.setAttribute("aria-checked", String(b.dataset.sp === k)));
+  if (tip) toast(SPECIES[k].tip + "，点纸面种下");
+}
+setSpecies(cur);
+$("#wind").onclick = () => { introStop(); blowAcross(); };
+$("#fresh").onclick = () => {
+  introStop();
+  cv.animate([{ opacity: 1 }, { opacity: 0 }, { opacity: 1 }], { duration: 700 });
+  setTimeout(() => { plants = []; parts = []; notes = []; gusts = []; camX = 0; camV = 0; }, 350);
+};
+$("#sign").onclick = () => { introStop(); inscribe(); };
+const modal = $("#modal"); let shown = null;
+$("#close").onclick = () => { modal.hidden = true; };
+modal.addEventListener("click", e => { if (e.target === modal) modal.hidden = true; });
+addEventListener("keydown", e => { if (e.key === "Escape") modal.hidden = true; });
+$("#save").onclick = () => {
+  const msg = $("#msg"); if (!shown) return;
+  if (inFrame) { msg.textContent = "展厅的试玩窗口不允许下载文件：右键上面的画「图片另存为」，手机长按保存；也可以在新窗口单独打开本作品再存。"; return; }
+  try { const a = document.createElement("a"); a.href = shown; a.download = "ink-garden.jpg"; document.body.append(a); a.click(); a.remove(); msg.textContent = "已开始下载；没反应的话，右键上面的画另存。"; }
+  catch (e) { msg.textContent = "下载被浏览器拦了：右键上面的画「另存为」即可。"; }
+};
+
+/* ============ 开场：先种一园子，留出地方给你 ============ */
+let introTimers = [];
+function introStop() { introTimers.forEach(clearTimeout); introTimers = []; }
+function intro() {
+  const wide = VW > 1300;
+  const plan = wide
+    ? [["bamboo", .1, 880], ["orchid", .27, 940], ["plum", .47, 860], ["lotus", .68, 900], ["wild", .86, 950], ["wild", .38, 975], ["orchid", .95, 760]]
+    : [["bamboo", .16, 640], ["lotus", .74, 700], ["plum", .3, 880], ["orchid", .72, 945], ["wild", .5, 975]];
+  plan.forEach(([sp, u, y], i) => introTimers.push(setTimeout(() => addPlant(sp, VW * u, y, { bloom: rnd(55, 80), intro: true }), 250 + i * 380)));
+  introTimers.push(setTimeout(() => toast("点纸面种一株，鼠标划过起风；左右拖动画卷", 4200), 8500));
+}
+
+layout();
+requestAnimationFrame(t => { now = t / 1000; requestAnimationFrame(frame); });
+intro();
+</script>
+</body>
+</html>

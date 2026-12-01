@@ -16,3 +16,6 @@ mech-harbour
 reading-room
 popup-workday
 ink-marble
+burn-letter
+ink-garden
+stamp-loupe

@@ -1,0 +1,951 @@
+<!doctype html>
+<!--
+  改造说明：寄不出的信 · Unsent Letter
+  three.js 通过 importmap 从 jsDelivr 加载（0.160.0），需要 WebGL 2。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
+
+  改哪里（在文件里搜这些名字）：
+  - 信的内容：LETTERS（开场和「换一张」轮流用的几封信）、PRESETS（「添一句」的句子）
+  - 笔迹和信纸：drawLetter 里的 HAND_FONT、字号 FONT_PX、行距 LINE_PX、每个字的歪斜；纸色和横线也在 drawLetter
+  - 纸的尺寸：PW、PH（厘米）；燃烧网格精度 GW、GH
+  - 燃烧快慢：FIRE（spread 蔓延、burn 一格烧多久、scorch 火前沿的焦黄、ember 余烬多久变暗、match 火柴点纸的速度）
+  - 扇风：WIND（rise 涨多快、fall 松手后落多快、max 上限、blowout 超过多少会把火扇灭）
+  - 卷和折：ROLL（R0 卷芯半径、B 每转一圈变细多少、len 卷起纸长的几成）、FOLD_RHO 折痕半径；纸受热卷边的高度 CURL
+  - 火焰、火星、灰片、烟、星星：FLAME_FS、spawnSpark、spawnAsh、spawnSmoke、startFinale
+  - 火柴：MATCH_LIFE（一根能烧几秒）、STRIKE（划得多快才算、一次划着的概率）
+  - 声音：SND（strike 划火柴、whoosh 引燃、crackle 噼啪，roarN 火声和 windN 风声是两路循环噪声）
+
+  别改坏：
+  - 纸的形变写了两份：GLSL 里的 deformP 和 JS 里的 deformJS，改一处要同步改另一处，否则火焰、火星和火柴的位置会和纸对不上
+  - 燃烧状态只放在 burnTex 里（R 焦黄、G 正在烧、B 烧穿、A 余烬），纸的材质和投影材质都读它
+  - 试玩窗口里拿不到麦克风，扇风用按钮和空格；localStorage 读写都包了 try/catch
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>寄不出的信</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Long+Cang&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@700;900&text=%E5%AF%84%E4%B8%8D%E5%87%BA%E7%9A%84%E4%BF%A1%E5%8E%BB%E4%BA%86%E3%80%82&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0d0907;--ink:#f3e9d8;--muted:#b3a28c;--chip:rgba(38,28,21,.78);--chip-line:rgba(243,233,216,.14);--accent:#e0662e;--accent-ink:#fff;
+  --ui:system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;--title:"Noto Serif SC","Songti SC","STSong",serif;color-scheme:dark}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden;background:var(--bg)}
+body{color:var(--ink);font-family:var(--ui);-webkit-font-smoothing:antialiased;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+button,textarea{font:inherit;color:inherit}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+header{position:fixed;left:0;right:0;top:0;display:flex;align-items:flex-start;justify-content:space-between;gap:16px;padding:18px 22px;pointer-events:none}
+.brand h1{font:900 30px/1 var(--title);letter-spacing:.08em;text-shadow:0 2px 12px rgba(0,0,0,.6)}
+.brand p{font-size:13px;color:var(--muted);margin-top:8px;line-height:1.5;text-shadow:0 1px 6px rgba(0,0,0,.8)}
+.icon-btn{pointer-events:auto;flex:none;width:38px;height:38px;border-radius:50%;border:1px solid var(--chip-line);background:var(--chip);display:grid;place-items:center;cursor:pointer;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+.icon-btn svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.icon-btn .off{display:none}.icon-btn[aria-pressed=false] .on{display:none}.icon-btn[aria-pressed=false] .off{display:block}
+
+.toast{position:fixed;left:50%;top:22px;translate:-50% -8px;z-index:5;max-width:min(520px,calc(100% - 200px));padding:9px 16px;border-radius:99px;font-size:13.5px;line-height:1.4;text-align:center;
+  background:rgba(30,22,16,.82);border:1px solid var(--chip-line);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);opacity:0;transition:opacity .35s,translate .35s;pointer-events:none}
+.toast.on{opacity:1;translate:-50% 0}
+.toast.warn{background:rgba(120,36,16,.88)}
+
+footer{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;padding:0 12px calc(16px + env(safe-area-inset-bottom));pointer-events:none}
+.bar{pointer-events:auto;display:flex;gap:4px;padding:5px;border-radius:99px;background:var(--chip);border:1px solid var(--chip-line);backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+.bar button{position:relative;border:0;background:none;border-radius:99px;padding:8px 14px 8px 11px;font-weight:650;font-size:13.5px;cursor:pointer;display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;touch-action:none}
+.bar button svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;position:relative}
+.bar button span{position:relative}
+.bar button:hover{background:rgba(243,233,216,.08)}
+.bar button[aria-pressed=true]{background:var(--ink);color:#21170f}
+#fan .meter{position:absolute;left:0;top:0;bottom:0;width:calc(var(--w,0) * 100%);background:linear-gradient(90deg,rgba(255,170,80,.35),rgba(255,120,40,.55));transition:width .08s}
+#fan.hot .meter{background:linear-gradient(90deg,rgba(255,120,40,.5),rgba(230,40,20,.75))}
+
+.editor{position:fixed;left:20px;top:96px;width:300px;z-index:4;padding:16px;border-radius:18px;background:rgba(30,22,16,.9);border:1px solid var(--chip-line);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+  box-shadow:0 20px 50px rgba(0,0,0,.5);display:flex;flex-direction:column;gap:10px;transition:opacity .25s,translate .25s}
+.editor[hidden]{display:flex;opacity:0;translate:-16px 0;pointer-events:none}
+.editor h2{font-size:14px;font-weight:700}
+.editor textarea{width:100%;height:220px;resize:none;border-radius:10px;border:1px solid var(--chip-line);background:rgba(0,0,0,.28);padding:10px 12px;font-size:15px;line-height:1.6;user-select:text;-webkit-user-select:text;outline:none}
+.editor textarea:focus{border-color:rgba(243,233,216,.4)}
+.editor .row{display:flex;gap:8px;justify-content:space-between}
+.editor .row button{border:1.5px solid var(--chip-line);background:none;border-radius:99px;padding:7px 14px;font-weight:650;font-size:13px;cursor:pointer}
+.editor .row .primary{background:var(--ink);color:#21170f;border-color:var(--ink)}
+.editor small{font-size:12px;color:var(--muted);line-height:1.5}
+
+.fin{position:fixed;left:50%;top:20%;translate:-50% 0;z-index:3;text-align:center;opacity:0;pointer-events:none;transition:opacity 1.2s}
+.fin.on{opacity:1;pointer-events:auto}
+.fin h2{font:900 34px/1.2 var(--title);letter-spacing:.12em;text-shadow:0 0 24px rgba(255,170,90,.5)}
+.fin p{color:var(--muted);font-size:14px;margin:10px 0 18px}
+.fin button{border:0;border-radius:99px;padding:10px 22px;font-weight:700;font-size:14px;background:var(--accent);color:var(--accent-ink);cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.nogl{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font-size:15px;line-height:1.7;color:var(--muted)}
+
+@media (max-width:720px){
+  header{padding:12px 14px}
+  .brand h1{font-size:24px}
+  .brand p{display:none}
+  .toast{top:60px;max-width:calc(100% - 28px)}
+  .bar{gap:0;padding:4px}
+  .bar button{padding:8px 9px;font-size:12.5px;gap:4px}
+  .bar button svg{width:15px;height:15px}
+  .editor{left:10px;right:10px;top:auto;bottom:calc(70px + env(safe-area-inset-bottom));width:auto}
+  .editor[hidden]{translate:0 16px}
+  .editor textarea{height:118px}
+  .fin{top:14%}
+}
+@media (max-width:420px){
+  .bar button svg{display:none}
+  .bar button{padding:8px 10px}
+  .fin h2{font-size:28px}
+}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-pen" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+  <symbol id="i-fold" viewBox="0 0 24 24"><path d="M5 4h14v8H5z"/><path d="M5 12l3 8h14l-3-8"/></symbol>
+  <symbol id="i-roll" viewBox="0 0 24 24"><circle cx="7" cy="15" r="3.5"/><path d="M7 11.5h13v7H7"/></symbol>
+  <symbol id="i-wind" viewBox="0 0 24 24"><path d="M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h7"/></symbol>
+  <symbol id="i-new" viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6z"/><path d="M15 3v4h4M12 11v6M9 14h6"/></symbol>
+</svg>
+<canvas id="c" aria-label="书桌上的一封信和一盒火柴"></canvas>
+<header>
+  <div class="brand"><h1>寄不出的信</h1><p>写下来，折好或卷起来，划一根火柴。</p></div>
+  <button class="icon-btn" id="snd" aria-pressed="true" aria-label="音效">
+    <svg class="on" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg>
+    <svg class="off" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 6v12l-4.5-3.5H4z"/><path d="m16 9.5 5 5M21 9.5l-5 5"/></svg>
+  </button>
+</header>
+<div class="toast" id="toast" role="status"></div>
+<div class="editor" id="editor" hidden>
+  <h2>写在信上</h2>
+  <textarea id="text" spellcheck="false" aria-label="信的内容"></textarea>
+  <small>边写边会出现在信纸上。写不出来，就点「添一句」。</small>
+  <div class="row"><button id="add">添一句</button><button id="done" class="primary">写好了</button></div>
+</div>
+<div class="fin" id="fin"><h2>寄出去了。</h2><p>烧掉的信，会变成星星，替你飘过去。</p><button id="again">再写一封</button></div>
+<footer>
+  <div class="bar" role="toolbar" aria-label="操作">
+    <button id="write" aria-pressed="false"><svg><use href="#i-pen"/></svg><span>写信</span></button>
+    <button id="fold" aria-pressed="false"><svg><use href="#i-fold"/></svg><span>折一折</span></button>
+    <button id="roll" aria-pressed="false"><svg><use href="#i-roll"/></svg><span>卷起来</span></button>
+    <button id="fan" aria-label="按住扇风"><i class="meter"></i><svg><use href="#i-wind"/></svg><span>按住扇风</span></button>
+    <button id="fresh"><svg><use href="#i-new"/></svg><span>换一张</span></button>
+  </div>
+</footer>
+
+<script type="module">
+import * as THREE from "three";
+
+const $ = s => document.querySelector(s);
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+/* ============ 信 ============ */
+const LETTERS = [
+  "致三年前的自己：\n别怕，那个坎你迈过去了。\n你会学会做饭，会养活一盆绿萝，\n会在凌晨两点改完最后一版。\n那些没说出口的话，\n我替你烧给风听。",
+  "外婆：\n院子里的桂花又开了，\n我学着你的样子腌了一罐糖桂花，\n还是没有你做的甜。\n你说过的话我都记得。",
+  "给那天的你：\n对不起，我不该先挂电话。\n后来我一个人去看了那片海，\n风很大，浪很好看。\n谢谢你，真的。",
+];
+const PRESETS = ["今天的晚霞很好看，可惜你没看到。", "我把你的伞还留着。", "后来我一个人去看了那场海。", "对不起，那天我不该先挂电话。", "谢谢你，真的。", "这些话就说到这儿吧。"];
+let letterIdx = 0, presetIdx = 0;
+
+/* ============ 纸、燃烧、风、火柴的参数 ============ */
+const PW = 21, PH = 28;                  // 信纸尺寸（厘米），也是场景的长度单位
+const GW = 84, GH = 112, N = GW * GH;     // 燃烧网格：一格 0.25 厘米
+const FIRE = { spread: .9, burn: .8, scorch: .6, ember: .45, match: 4.5 };
+const WIND = { rise: .95, fall: 2.4, max: 1.8, blowout: 1.25 };
+const ROLL = { R0: 1.3, B: .02, len: .8 };
+const FOLD_RHO = .15, CURL = 1.2;
+const MATCH_LIFE = 16;
+const STRIKE = { speed: 12, odds: .6 };
+
+/* ============ 渲染器、灯 ============ */
+const cv = $("#c");
+let renderer;
+try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: true }); }
+catch (e) { document.body.insertAdjacentHTML("beforeend", '<div class="nogl">这个浏览器没有开启 WebGL 2，信纸画不出来。<br>换新版 Chrome、Edge、Safari 或 Firefox 再试。</div>'); throw e; }
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.08;
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0d0907);
+scene.fog = new THREE.Fog(0x0d0907, 70, 150);
+const camera = new THREE.PerspectiveCamera(30, 1, .5, 400);
+
+scene.add(new THREE.HemisphereLight(0x6f6286, 0x24160b, .55));
+const lamp = new THREE.SpotLight(0xffdcae, 3.4, 0, .62, .7, 0);
+lamp.position.set(-20, 50, 14); lamp.target.position.set(3, 0, 0);
+lamp.castShadow = true; lamp.shadow.mapSize.set(2048, 2048); lamp.shadow.bias = -.0005; lamp.shadow.radius = 4;
+lamp.shadow.camera.near = 25; lamp.shadow.camera.far = 100;
+scene.add(lamp, lamp.target);
+const fireLight = new THREE.PointLight(0xff7a30, 0, 60, 1.1);
+const matchLight = new THREE.PointLight(0xffa860, 0, 30, 1.3);
+scene.add(fireLight, matchLight);
+
+/* ============ 桌子 ============ */
+function woodCanvas() {
+  const c = document.createElement("canvas"); c.width = 1024; c.height = 1024;
+  const g = c.getContext("2d");
+  g.fillStyle = "#5a3a22"; g.fillRect(0, 0, 1024, 1024);
+  for (let i = 0; i < 260; i++) {
+    const y0 = Math.random() * 1024, amp = rnd(2, 14), f = rnd(.002, .01), ph = rnd(0, 6);
+    g.strokeStyle = `rgba(${Math.random() < .5 ? "30,16,8" : "140,96,58"},${rnd(.05, .22)})`; g.lineWidth = rnd(1, 4);
+    g.beginPath();
+    for (let x = 0; x <= 1024; x += 16) g.lineTo(x, y0 + Math.sin(x * f + ph) * amp + Math.sin(x * f * 3.1) * amp * .3);
+    g.stroke();
+  }
+  for (let i = 0; i < 4; i++) {                          // 几道木板缝
+    const y = (i + .5) * 256; g.fillStyle = "rgba(15,8,4,.55)"; g.fillRect(0, y, 1024, 3);
+  }
+  return c;
+}
+const tableTex = new THREE.CanvasTexture(woodCanvas());
+tableTex.colorSpace = THREE.SRGBColorSpace; tableTex.wrapS = tableTex.wrapT = THREE.RepeatWrapping; tableTex.repeat.set(2.2, 1.6);
+tableTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const table = new THREE.Mesh(new THREE.PlaneGeometry(170, 120), new THREE.MeshStandardMaterial({ map: tableTex, roughness: .72, metalness: 0 }));
+table.rotation.x = -Math.PI / 2; table.receiveShadow = true; scene.add(table);
+
+/* ============ 信纸贴图：手写的字 ============ */
+const pc = document.createElement("canvas"); pc.width = 1024; pc.height = 1366;
+const ic = document.createElement("canvas"); ic.width = 512; ic.height = 683;
+const fiber = document.createElement("canvas"); fiber.width = 1024; fiber.height = 1366;
+(() => {
+  const g = fiber.getContext("2d");
+  for (let i = 0; i < 2600; i++) {
+    const x = Math.random() * 1024, y = Math.random() * 1366, l = rnd(4, 22), a = rnd(0, Math.PI);
+    g.strokeStyle = `rgba(${Math.random() < .5 ? "150,120,80" : "255,255,245"},${rnd(.04, .12)})`; g.lineWidth = rnd(.6, 1.4);
+    g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+  }
+  for (let i = 0; i < 500; i++) { g.fillStyle = `rgba(120,90,50,${rnd(.05, .18)})`; g.fillRect(Math.random() * 1024, Math.random() * 1366, rnd(1, 2.5), rnd(1, 2.5)); }
+})();
+const HAND_FONT = '"Long Cang","Kaiti SC","STKaiti","KaiTi",cursive';
+const FONT_PX = 64, LINE_PX = 94, TOP_PX = 200, LEFT_PX = 104;
+function hash(n) { const s = Math.sin(n * 12.9898 + 78.233) * 43758.5453; return s - Math.floor(s); }
+function drawLetter(text) {
+  const g = pc.getContext("2d"), W = pc.width, H = pc.height;
+  g.fillStyle = "#f1e6cf"; g.fillRect(0, 0, W, H);
+  const glow = g.createRadialGradient(W * .42, H * .38, H * .08, W * .5, H * .5, H * .78);
+  glow.addColorStop(0, "rgba(255,251,238,.6)"); glow.addColorStop(1, "rgba(160,125,80,.3)");
+  g.fillStyle = glow; g.fillRect(0, 0, W, H);
+  g.drawImage(fiber, 0, 0);
+  g.strokeStyle = "rgba(110,130,165,.42)"; g.lineWidth = 2;
+  for (let y = TOP_PX; y < H - 110; y += LINE_PX) { g.beginPath(); g.moveTo(60, y); g.lineTo(W - 60, y); g.stroke(); }
+  g.strokeStyle = "rgba(190,70,60,.4)"; g.lineWidth = 2;
+  for (const x of [LEFT_PX - 30, LEFT_PX - 36]) { g.beginPath(); g.moveTo(x, 70); g.lineTo(x, H - 70); g.stroke(); }
+  const ig = ic.getContext("2d");
+  ig.setTransform(1, 0, 0, 1, 0, 0); ig.fillStyle = "#000"; ig.fillRect(0, 0, ic.width, ic.height); ig.scale(ic.width / W, ic.height / H);
+  const right = W - 74, rows = Math.floor((H - 110 - TOP_PX) / LINE_PX);
+  let x = LEFT_PX, row = 0, k = 0;
+  const put = (ch, px, py, sz = 1) => {                          // 一个字：歪一点、大小和浓淡都不一样
+    const r = (hash(k * 3.1 + ch.charCodeAt(0)) - .5) * .09, s = 1 + (hash(k * 7.7) - .5) * .12, dy = (hash(k * 5.3) - .5) * 5;
+    for (const [ctx, col] of [[g, `rgba(28,36,64,${.8 + hash(k * 2.9) * .17})`], [ig, "#fff"]]) {
+      ctx.save(); ctx.translate(px, py + dy); ctx.rotate(r); ctx.scale(s, s);
+      ctx.font = `${FONT_PX * sz}px ${HAND_FONT}`; ctx.fillStyle = col; ctx.textBaseline = "alphabetic"; ctx.fillText(ch, 0, 0); ctx.restore();
+    }
+    k++;
+  };
+  g.font = `${FONT_PX}px ${HAND_FONT}`;
+  for (const para of text.split("\n")) {
+    for (const ch of [...para]) {
+      const w = g.measureText(ch).width * .96;
+      if (x + w > right) { row++; x = LEFT_PX + 10; }
+      if (row >= rows) break;
+      put(ch, x, TOP_PX + row * LINE_PX - 16);
+      x += w + (hash(k) - .5) * 3;
+    }
+    row++; x = LEFT_PX;
+    if (row >= rows) break;
+  }
+  const d = new Date(), sig = `${d.getMonth() + 1}月${d.getDate()}日 夜`;
+  g.font = `${FONT_PX * .8}px ${HAND_FONT}`;
+  const sw = g.measureText(sig).width, sy = TOP_PX + Math.min(rows - 1, row + .2) * LINE_PX - 16;
+  [...sig].forEach((ch, i) => put(ch, right - sw + g.measureText(sig.slice(0, i)).width, sy, .8));
+  paperTex.needsUpdate = true; inkTex.needsUpdate = true;
+}
+const paperTex = new THREE.CanvasTexture(pc);
+paperTex.colorSpace = THREE.SRGBColorSpace; paperTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
+const inkTex = new THREE.CanvasTexture(ic);
+
+/* ============ 燃烧状态：一张 GW × GH 的数据贴图 ============ */
+const burnData = new Uint8Array(N * 4);
+const burnTex = new THREE.DataTexture(burnData, GW, GH, THREE.RGBAFormat);
+burnTex.magFilter = burnTex.minFilter = THREE.LinearFilter; burnTex.needsUpdate = true;
+const fuel = new Float32Array(N), char = new Float32Array(N), glow = new Float32Array(N), ember = new Float32Array(N),
+  gone = new Uint8Array(N), burning = new Uint8Array(N), rate = new Float32Array(N), cellHash = new Float32Array(N), heat = new Float32Array(N);
+for (let i = 0; i < N; i++) cellHash[i] = hash(i * 1.37 + 11);
+function resetBurn() {
+  const L = [], LW = 12, LH = 16;                       // 纸的纤维：有的地方烧得快，有的慢，火线才会参差
+  for (let i = 0; i < (LW + 1) * (LH + 1); i++) L.push(Math.random());
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+    const u = i / GW * LW, v = j / GH * LH, iu = Math.floor(u), iv = Math.floor(v), fu = u - iu, fv = v - iv;
+    const a = L[iv * (LW + 1) + iu], b = L[iv * (LW + 1) + iu + 1], c = L[(iv + 1) * (LW + 1) + iu], d = L[(iv + 1) * (LW + 1) + iu + 1];
+    const n = (a * (1 - fu) + b * fu) * (1 - fv) + (c * (1 - fu) + d * fu) * fv, k = j * GW + i;
+    rate[k] = .45 + n * 1.1 + Math.random() * .3;
+    fuel[k] = 1; char[k] = 0; glow[k] = 0; ember[k] = 0; gone[k] = 0; burning[k] = 0; heat[k] = 0;
+  }
+  burnCount = 0; goneCount = 0; everLit = false; finished = false;
+  writeBurn();
+}
+function writeBurn() {
+  for (let k = 0; k < N; k++) {
+    const o = k * 4;
+    burnData[o] = char[k] * 255; burnData[o + 1] = glow[k] * 255; burnData[o + 2] = gone[k] * 255; burnData[o + 3] = ember[k] * 255;
+  }
+  burnTex.needsUpdate = true;
+}
+let burnCount = 0, goneCount = 0, everLit = false, finished = false, burnList = [];
+let wind = 0;
+const NB = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, .7], [1, -1, .7], [-1, 1, .7], [-1, -1, .7]];
+function stepFire(dt) {
+  const oxy = 1 + 1.5 * Math.min(1, wind), blow = Math.max(0, wind - WIND.blowout);
+  burnList = [];
+  const lit = [];                                        // 这一步要点着的格子，循环完再点，免得一步之内连锁烧过去
+  for (let j = 0; j < GH; j++) for (let i = 0; i < GW; i++) {
+    const k = j * GW + i;
+    if (gone[k]) { ember[k] = Math.max(0, ember[k] - dt * FIRE.ember); continue; }
+    if (burning[k]) {
+      fuel[k] -= dt * FIRE.burn * oxy * (.8 + cellHash[k] * .4);
+      glow[k] = Math.min(1, glow[k] + dt * 5);
+      char[k] = Math.min(1, char[k] + dt * 2);
+      if (blow > 0 && Math.random() < dt * blow * 3.5) { burning[k] = 0; char[k] = 1; continue; }   // 扇得太猛，这一格被吹灭
+      if (fuel[k] <= 0) { burning[k] = 0; gone[k] = 1; ember[k] = 1; goneCount++; if (Math.random() < .03) spawnAsh(k); continue; }
+      burnList.push(k);
+      continue;
+    }
+    glow[k] = Math.max(0, glow[k] - dt * 2.5);
+    let nb = 0;
+    for (const [di, dj, w] of NB) {
+      const ii = i + di, jj = j + dj;
+      if (ii < 0 || jj < 0 || ii >= GW || jj >= GH) continue;
+      const kk = jj * GW + ii;
+      if (burning[kk]) nb += w;
+    }
+    if (nb > 0) char[k] = Math.min(.85, char[k] + dt * FIRE.scorch * nb * (1 - char[k]));
+    const p = dt * (FIRE.spread * nb * oxy * rate[k] + heat[k]);
+    heat[k] = 0;
+    if (p > 0 && fuel[k] > .12 && blow < .2 && Math.random() < p) lit.push(k);
+  }
+  for (const k of lit) { burning[k] = 1; everLit = true; }
+  burnCount = burnList.length;
+}
+
+/* ============ 纸的形变：受热卷边、折、卷（GLSL 和 JS 各一份，要同步） ============ */
+const DEFORM_GLSL = `
+uniform sampler2D uBurn; uniform float uRollY, uFold, uTime;
+const float PW = ${PW}.0, PH = ${PH}.0, R0 = ${ROLL.R0}, RB = ${ROLL.B}, RHO = ${FOLD_RHO}, CURL = ${CURL};
+float liftAt(vec2 bu){
+  vec2 o = vec2(1.6 / PW, 1.6 / PH);
+  float a = texture2D(uBurn, bu).r + texture2D(uBurn, bu).b
+    + texture2D(uBurn, bu + vec2(o.x, 0.)).b + texture2D(uBurn, bu - vec2(o.x, 0.)).b
+    + texture2D(uBurn, bu + vec2(0., o.y)).b + texture2D(uBurn, bu - vec2(0., o.y)).b;
+  return smoothstep(.3, 2.6, a) * CURL;
+}
+vec2 bendYZ(float y, float z){
+  if (uFold > .001 && y > 0.) {                    // 折：上半张绕着 y = 0 的折痕翻过来
+    float a = min(y / RHO, uFold);
+    vec2 p = vec2(RHO * sin(a), RHO * (1. - cos(a)));
+    if (y > RHO * uFold) p += (y - RHO * uFold) * vec2(cos(uFold), sin(uFold));
+    return p + z * vec2(-sin(a), cos(a));
+  }
+  if (y < uRollY) {                                // 卷：下边往上卷成螺旋，弧长不变
+    float s = uRollY - y;
+    float th = (R0 - sqrt(max(R0 * R0 - 2. * RB * s, 1e-4))) / RB;
+    float r = R0 - RB * th;
+    vec2 n = vec2(sin(th), cos(th));
+    return vec2(uRollY, R0) - r * n + z * n;
+  }
+  return vec2(y, z);
+}
+vec3 deformP(vec2 p){
+  vec2 bu = p / vec2(PW, PH) + .5;
+  vec2 yz = bendYZ(p.y, liftAt(bu) + .015);
+  return vec3(p.x, yz);
+}`;
+const U = { uBurn: { value: burnTex }, uInk: { value: inkTex }, uRollY: { value: -PH / 2 - .01 }, uFold: { value: 0 }, uTime: { value: 0 } };
+function liftJS(i, j) {
+  const at = (ii, jj) => { ii = clamp(ii, 0, GW - 1); jj = clamp(jj, 0, GH - 1); return jj * GW + ii; };
+  const k = at(i, j), o = Math.round(1.6 / (PW / GW));
+  const a = char[k] + gone[k] + gone[at(i + o, j)] + gone[at(i - o, j)] + gone[at(i, j + o)] + gone[at(i, j - o)];
+  return smooth(.3, 2.6, a) * CURL;
+}
+function bendJS(y, z) {
+  const fold = U.uFold.value, ry = U.uRollY.value;
+  if (fold > .001 && y > 0) {
+    const a = Math.min(y / FOLD_RHO, fold);
+    let py = FOLD_RHO * Math.sin(a), pz = FOLD_RHO * (1 - Math.cos(a));
+    if (y > FOLD_RHO * fold) { py += (y - FOLD_RHO * fold) * Math.cos(fold); pz += (y - FOLD_RHO * fold) * Math.sin(fold); }
+    return [py - z * Math.sin(a), pz + z * Math.cos(a)];
+  }
+  if (y < ry) {
+    const s = ry - y, th = (ROLL.R0 - Math.sqrt(Math.max(ROLL.R0 * ROLL.R0 - 2 * ROLL.B * s, 1e-4))) / ROLL.B, r = ROLL.R0 - ROLL.B * th;
+    const nx = Math.sin(th), ny = Math.cos(th);
+    return [ry - r * nx + z * nx, ROLL.R0 - r * ny + z * ny];
+  }
+  return [y, z];
+}
+const paper = new THREE.Group(); scene.add(paper);
+function deformJS(k, out) {                             // 网格第 k 格中心 → 世界坐标（纸躺在桌上：本地 y 朝桌子里面，本地 z 朝上）
+  const i = k % GW, j = (k / GW) | 0, x = (i + .5) / GW * PW - PW / 2, y = (j + .5) / GH * PH - PH / 2;
+  const [Y, Z] = bendJS(y, liftJS(i, j) + .015);
+  out.set(x + paper.position.x, Z + paper.position.y, -Y + paper.position.z);
+  return out;
+}
+const BURN_FRAG_COMMON = `
+uniform sampler2D uBurn, uInk; uniform float uTime; varying vec2 vBu;
+float bh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float bn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(bh(i), bh(i + vec2(1, 0)), f.x), mix(bh(i + vec2(0, 1)), bh(i + vec2(1, 1)), f.x), f.y); }
+float bfbm(vec2 p){ return bn(p) * .55 + bn(p * 2.3 + 7.1) * .3 + bn(p * 5.1 - 3.) * .15; }
+float burnCons(vec2 bu){                             // 烧穿的程度：把格子边缘揉碎，火口才是参差的
+  vec2 o = vec2(.8 / ${GW}.0, .8 / ${GH}.0);
+  float cb = (texture2D(uBurn, bu).b * 2. + texture2D(uBurn, bu + vec2(o.x, 0.)).b + texture2D(uBurn, bu - vec2(o.x, 0.)).b
+    + texture2D(uBurn, bu + vec2(0., o.y)).b + texture2D(uBurn, bu - vec2(0., o.y)).b) / 6.;
+  vec2 q = bu * vec2(${PW}.0, ${PH}.0);
+  return cb + (bfbm(q * 2.2) - .5) * .6 + (bn(q * 9.) - .5) * .18;
+}`;
+const BURN_FRAG_MAIN = `
+vec4 bs = texture2D(uBurn, vBu);
+float cons = burnCons(vBu);
+if (cons > .5) discard;
+vec2 bq = vBu * vec2(${PW}.0, ${PH}.0);
+float ink = texture2D(uInk, vBu).r;
+if (!gl_FrontFacing) diffuseColor.rgb = vec3(.84, .78, .67) * (.94 + .06 * bn(bq * 3.)) - ink * .05;
+vec2 o2 = vec2(2.6 / ${GW}.0, 2.6 / ${GH}.0);
+float wideB = (texture2D(uBurn, vBu + vec2(o2.x, 0.)).b + texture2D(uBurn, vBu - vec2(o2.x, 0.)).b
+  + texture2D(uBurn, vBu + vec2(0., o2.y)).b + texture2D(uBurn, vBu - vec2(0., o2.y)).b) * .25;
+float holeNear = smoothstep(0., .06, max(bs.b, wideB));          // 只在火口附近变黑，别的地方不受噪声影响
+float ch = clamp(max(max(bs.r, smoothstep(.0, .42, cons) * holeNear), smoothstep(.04, .4, wideB * (.7 + bfbm(bq * 1.7) * .6))), 0., 1.);
+vec3 sc = mix(vec3(.76, .54, .27), vec3(.30, .15, .05), smoothstep(.3, .62, ch));
+sc = mix(sc, vec3(.045, .036, .032), smoothstep(.6, .92, ch));
+diffuseColor.rgb = mix(diffuseColor.rgb, sc, smoothstep(.05, .4, ch));
+float flick = .7 + .3 * bn(bq * 2. + vec2(uTime * 5., -uTime * 3.));
+float rim = smoothstep(.4, .47, cons) * (1. - smoothstep(.49, .5, cons) * .3);    // 火口只留一条细的余烬线
+vec3 burnGlow = vec3(.95, .22, .03) * rim * min(1., bs.g * 1.4 + bs.a) * flick * 1.6
+  + vec3(.9, .2, .03) * ink * smoothstep(.22, .5, ch) * (1. - smoothstep(.72, .92, ch)) * min(1., bs.g + bs.a + .6 * bs.r) * flick;`;
+
+const paperMat = new THREE.MeshStandardMaterial({ map: paperTex, roughness: .9, metalness: 0, side: THREE.DoubleSide });
+paperMat.onBeforeCompile = sh => {
+  Object.assign(sh.uniforms, U);
+  sh.vertexShader = sh.vertexShader
+    .replace("#include <common>", "#include <common>\n" + DEFORM_GLSL + "\nvarying vec2 vBu;")
+    .replace("#include <beginnormal_vertex>", `vBu = position.xy / vec2(PW, PH) + .5;
+      vec3 dP = deformP(position.xy);
+      vec3 objectNormal = normalize(cross(deformP(position.xy + vec2(.08, 0.)) - dP, deformP(position.xy + vec2(0., .08)) - dP));`)
+    .replace("#include <begin_vertex>", "vec3 transformed = dP;");
+  sh.fragmentShader = sh.fragmentShader
+    .replace("#include <common>", "#include <common>\n" + BURN_FRAG_COMMON)
+    .replace("#include <map_fragment>", "#include <map_fragment>\n" + BURN_FRAG_MAIN)
+    .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance += burnGlow;");
+};
+const depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, side: THREE.DoubleSide });
+depthMat.onBeforeCompile = sh => {
+  Object.assign(sh.uniforms, U);
+  sh.vertexShader = sh.vertexShader
+    .replace("#include <common>", "#include <common>\n" + DEFORM_GLSL + "\nvarying vec2 vBu;")
+    .replace("#include <begin_vertex>", "vBu = position.xy / vec2(PW, PH) + .5;\nvec3 transformed = deformP(position.xy);");
+  sh.fragmentShader = sh.fragmentShader
+    .replace("#include <common>", "#include <common>\n" + BURN_FRAG_COMMON)
+    .replace("void main() {", "void main() {\n if (burnCons(vBu) > .5) discard;");
+};
+const sheet = new THREE.Mesh(new THREE.PlaneGeometry(PW, PH, GW, GH), paperMat);
+sheet.rotation.x = -Math.PI / 2; sheet.position.y = .03;
+sheet.castShadow = true; sheet.customDepthMaterial = depthMat; sheet.frustumCulled = false;
+paper.add(sheet);
+
+/* ============ 火柴盒和火柴 ============ */
+function labelCanvas() {
+  const c = document.createElement("canvas"); c.width = 640; c.height = 420;
+  const g = c.getContext("2d");
+  g.fillStyle = "#e9dcc0"; g.fillRect(0, 0, 640, 420);
+  g.fillStyle = "#b8322a"; g.fillRect(18, 18, 604, 384);
+  g.fillStyle = "#efe2c6"; g.fillRect(34, 34, 572, 352);
+  g.strokeStyle = "#1f2a44"; g.lineWidth = 3; g.strokeRect(46, 46, 548, 328);
+  g.fillStyle = "#1f2a44";                              // 一只燕子
+  g.beginPath(); g.moveTo(150, 210); g.quadraticCurveTo(230, 150, 330, 175); g.lineTo(420, 120); g.lineTo(372, 190);
+  g.quadraticCurveTo(300, 240, 210, 235); g.lineTo(120, 290); g.lineTo(165, 228); g.closePath(); g.fill();
+  g.beginPath(); g.arc(344, 172, 14, 0, 7); g.fill();
+  g.fillStyle = "#b8322a"; g.font = "900 96px 'Noto Serif SC','Songti SC',serif"; g.textAlign = "center";
+  g.fillText("火柴", 470, 310);
+  g.fillStyle = "#1f2a44"; g.font = "700 26px system-ui,sans-serif"; g.fillText("SAFETY MATCHES", 320, 360);
+  return c;
+}
+function strikerCanvas() {
+  const c = document.createElement("canvas"); c.width = 256; c.height = 64;
+  const g = c.getContext("2d"); g.fillStyle = "#3b2418"; g.fillRect(0, 0, 256, 64);
+  for (let i = 0; i < 1600; i++) { g.fillStyle = `rgba(${Math.random() < .5 ? "20,10,6" : "120,80,55"},${rnd(.2, .6)})`; g.fillRect(Math.random() * 256, Math.random() * 64, 1.5, 1.5); }
+  return c;
+}
+const tex = c => { const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; };
+const BOX = { w: 5.6, h: 1.6, d: 3.8 };
+const box = new THREE.Group(); scene.add(box);
+{
+  const red = new THREE.MeshStandardMaterial({ color: 0xa8312a, roughness: .8 });
+  const striker = new THREE.MeshStandardMaterial({ map: tex(strikerCanvas()), roughness: 1 });
+  const label = new THREE.MeshStandardMaterial({ map: tex(labelCanvas()), roughness: .75 });
+  const kraft = new THREE.MeshStandardMaterial({ color: 0xc9a77a, roughness: .9 });
+  const tray = new THREE.Mesh(new THREE.BoxGeometry(BOX.w - .25, BOX.h - .2, BOX.d - .25), kraft);
+  tray.position.set(1.9, BOX.h / 2 - .02, 0); tray.castShadow = tray.receiveShadow = true; box.add(tray);
+  const sleeve = new THREE.Mesh(new THREE.BoxGeometry(BOX.w, BOX.h, BOX.d), [red, red, label, red, striker, striker]);
+  sleeve.position.y = BOX.h / 2; sleeve.castShadow = sleeve.receiveShadow = true; box.add(sleeve);
+  const headMat = new THREE.MeshStandardMaterial({ color: 0x8a1a14, roughness: .55 });
+  const wood = new THREE.MeshStandardMaterial({ color: 0xe0c08c, roughness: .8 });
+  for (let k = 0; k < 7; k++) {                         // 抽屉口露出来的一排火柴头
+    const z = -1.3 + k * .43;
+    const head = new THREE.Mesh(new THREE.SphereGeometry(.2, 12, 8), headMat);
+    head.scale.set(1.3, .9, 1); head.position.set(4.35 + (k % 2) * .08, BOX.h - .12, z); head.castShadow = true; box.add(head);
+    const st = new THREE.Mesh(new THREE.BoxGeometry(1.2, .16, .16), wood);
+    st.position.set(3.65, BOX.h - .16, z); box.add(st);
+  }
+}
+const match = new THREE.Group(); match.visible = false; scene.add(match);
+const matchHeadMat = new THREE.MeshStandardMaterial({ color: 0x8a1a14, roughness: .55, emissive: 0x000000 });
+{
+  const stick = new THREE.Mesh(new THREE.BoxGeometry(4.6, .17, .17), new THREE.MeshStandardMaterial({ color: 0xe3c491, roughness: .8 }));
+  stick.position.x = 2.45; stick.castShadow = true; match.add(stick);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(.22, 14, 10), matchHeadMat);
+  head.scale.set(1.35, 1, 1); head.position.x = .1; head.castShadow = true; match.add(head);
+  match.rotation.set(0, -.6, .38, "YZX");
+}
+const M = { state: "none", x: 0, y: 2, z: 0, tx: 0, tz: 0, life: 0, lastLX: null, run: 0, tries: 0, outT: 0 };
+
+/* ============ 火焰（实例化的面片）和粒子 ============ */
+const FLAME_MAX = 200;
+const FLAME_VS = `
+attribute float aSeed; attribute float aHeat;
+uniform vec3 uCamRight; uniform vec2 uWind; uniform float uTime;
+varying vec2 vUv; varying float vSeed; varying float vHeat;
+void main(){
+  vUv = uv; vSeed = aSeed; vHeat = aHeat;
+  vec3 c = instanceMatrix[3].xyz; float s = instanceMatrix[0][0];
+  float h = position.y + .5;
+  vec3 wp = c + uCamRight * position.x * s * .55 + vec3(0., 1., 0.) * (position.y + .46) * s * 2.;
+  wp.xz += uWind * h * h * s * (1.4 + .4 * sin(uTime * 7. + aSeed * 30.));
+  gl_Position = projectionMatrix * viewMatrix * vec4(wp, 1.);
+}`;
+const FLAME_FS = `
+uniform float uTime; varying vec2 vUv; varying float vSeed; varying float vHeat;
+float fh(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float fn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(fh(i), fh(i + vec2(1, 0)), f.x), mix(fh(i + vec2(0, 1)), fh(i + vec2(1, 1)), f.x), f.y); }
+void main(){
+  vec2 p = vUv * 2. - 1.;                       // y：-1 底，1 尖
+  float t = uTime * 2.2 + vSeed * 17.;
+  float n = fn(vec2(p.x * 2.5 + vSeed * 9., p.y * 2.2 - t * 2.6)) - .5;
+  float y = (p.y + 1.) * .5;
+  float wdt = .5 * pow(max(1. - y, 0.), .9) * sqrt(y * 1.6 + .06);
+  float d = abs(p.x + n * .55 * y) / max(wdt, 1e-3);
+  float a = (1. - smoothstep(.55, 1., d)) * smoothstep(0., .1, y) * (1. - smoothstep(.75 + n * .3, 1., y));
+  vec3 core = vec3(1., .78, .38), mid = vec3(1., .42, .07), tip = vec3(.7, .1, .02);
+  vec3 col = mix(core, mid, smoothstep(.0, .55, d + y * .45));
+  col = mix(col, tip, smoothstep(.5, .95, y + d * .25));
+  gl_FragColor = vec4(col * (.85 + vHeat * .4), a * (.26 + .22 * vHeat));
+}`;
+const flameGeo = new THREE.PlaneGeometry(1, 1);
+const fSeed = new Float32Array(FLAME_MAX), fHeat = new Float32Array(FLAME_MAX);
+for (let i = 0; i < FLAME_MAX; i++) fSeed[i] = Math.random();
+flameGeo.setAttribute("aSeed", new THREE.InstancedBufferAttribute(fSeed, 1));
+flameGeo.setAttribute("aHeat", new THREE.InstancedBufferAttribute(fHeat, 1));
+const flameMat = new THREE.ShaderMaterial({
+  uniforms: { uCamRight: { value: new THREE.Vector3(1, 0, 0) }, uWind: { value: new THREE.Vector2() }, uTime: U.uTime },
+  vertexShader: FLAME_VS, fragmentShader: FLAME_FS, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+});
+const flames = new THREE.InstancedMesh(flameGeo, flameMat, FLAME_MAX);
+flames.frustumCulled = false; flames.count = 0; scene.add(flames);
+
+const PTS_VS = `
+attribute float aLife; attribute float aSize; attribute float aSeed;
+uniform float uPx; varying float vLife; varying float vSeed;
+void main(){ vLife = aLife; vSeed = aSeed; vec4 mv = modelViewMatrix * vec4(position, 1.);
+  gl_Position = projectionMatrix * mv; gl_PointSize = aLife > 0. ? aSize * uPx / -mv.z : 0.; }`;
+const SPARK_FS = `varying float vLife; void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard;
+  vec3 c = mix(vec3(1., .22, .04), vec3(1., .85, .45), vLife); gl_FragColor = vec4(c * 1.6, smoothstep(.5, 0., d) * min(1., vLife * 2.)); }`;
+const ASH_FS = `varying float vLife; varying float vSeed; void main(){ vec2 q = gl_PointCoord - .5;
+  float ang = atan(q.y, q.x), r = .32 + .14 * sin(ang * 3. + vSeed * 20.) + .06 * sin(ang * 7. + vSeed * 9.);
+  if (length(q) > r) discard;
+  vec3 c = mix(vec3(.09, .08, .075), vec3(1., .42, .1), smoothstep(.8, 1., vLife) * smoothstep(r - .1, r, length(q)) + smoothstep(.9, 1., vLife) * .4);
+  gl_FragColor = vec4(c, smoothstep(0., .25, vLife) * .75); }`;
+const SMOKE_FS = `varying float vLife; void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard;
+  gl_FragColor = vec4(vec3(.13, .1, .09), smoothstep(.5, 0., d) * vLife * (1. - vLife) * .22); }`;
+const STAR_FS = `uniform float uTime; varying float vLife; varying float vSeed; void main(){ vec2 q = gl_PointCoord - .5; float d = length(q); if (d > .5) discard;
+  float tw = .55 + .45 * sin(uTime * (1.5 + vSeed * 3.) + vSeed * 40.);
+  float a = smoothstep(.5, 0., d) * .6 + smoothstep(.12, 0., d) + max(0., 1. - abs(q.x) * 18.) * max(0., 1. - abs(q.y) * 3.) * .35 + max(0., 1. - abs(q.y) * 18.) * max(0., 1. - abs(q.x) * 3.) * .35;
+  gl_FragColor = vec4(vec3(1., .85, .6) * 1.4, a * tw * vLife); }`;
+const uPx = { value: 400 };
+function makePoints(n, frag, blending) {
+  const geo = new THREE.BufferGeometry();
+  const S = { n, pos: new Float32Array(n * 3), vel: new Float32Array(n * 3), life: new Float32Array(n), dur: new Float32Array(n), size: new Float32Array(n), seed: new Float32Array(n), next: 0, geo };
+  for (let i = 0; i < n; i++) { S.seed[i] = Math.random(); S.dur[i] = 1; }
+  geo.setAttribute("position", new THREE.BufferAttribute(S.pos, 3));
+  geo.setAttribute("aLife", new THREE.BufferAttribute(S.life, 1));
+  geo.setAttribute("aSize", new THREE.BufferAttribute(S.size, 1));
+  geo.setAttribute("aSeed", new THREE.BufferAttribute(S.seed, 1));
+  const mat = new THREE.ShaderMaterial({ uniforms: { uPx, uTime: U.uTime }, vertexShader: PTS_VS, fragmentShader: frag, transparent: true, depthWrite: false, blending });
+  const pts = new THREE.Points(geo, mat); pts.frustumCulled = false; scene.add(pts);
+  S.mesh = pts;
+  return S;
+}
+const sparks = makePoints(500, SPARK_FS, THREE.AdditiveBlending);
+const ash = makePoints(320, ASH_FS, THREE.NormalBlending);
+const smoke = makePoints(90, SMOKE_FS, THREE.NormalBlending);
+const stars = makePoints(320, STAR_FS, THREE.AdditiveBlending);
+function emit(S, p, v, dur, size) {
+  const i = S.next; S.next = (S.next + 1) % S.n;
+  S.pos.set([p.x, p.y, p.z], i * 3); S.vel.set(v, i * 3); S.life[i] = 1; S.dur[i] = dur; S.size[i] = size;
+  return i;
+}
+const tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3();
+const WIND_DIR = new THREE.Vector2(.55, -.84);       // 从你这边往桌子里吹
+function spawnSpark(k) { deformJS(k, tmp); tmp.y += .2; emit(sparks, tmp, [rnd(-1.5, 1.5), rnd(4, 9), rnd(-1.5, 1.5)], rnd(.7, 1.6), rnd(.12, .26)); }
+function spawnAsh(k) { deformJS(k, tmp); emit(ash, tmp, [rnd(-.8, .8), rnd(3, 6), rnd(-.8, .8)], rnd(2.2, 4), rnd(.16, .42)); }
+function spawnSmoke(k) { deformJS(k, tmp); tmp.y += 2; emit(smoke, tmp, [rnd(-.4, .4), rnd(3, 5), rnd(-.4, .4)], rnd(2.2, 3.6), rnd(2, 3.5)); }
+function stepPoints(S, dt, drag, lift, windK, grow) {
+  for (let i = 0; i < S.n; i++) {
+    if (S.life[i] <= 0) continue;
+    S.life[i] -= dt / S.dur[i];
+    if (S.life[i] <= 0) { S.life[i] = 0; continue; }
+    const o = i * 3, t = U.uTime.value;
+    S.vel[o] += (Math.sin(t * 3 + S.seed[i] * 40) * 2 + WIND_DIR.x * wind * windK) * dt;
+    S.vel[o + 1] += lift * dt;
+    S.vel[o + 2] += (Math.cos(t * 2.6 + S.seed[i] * 31) * 2 + WIND_DIR.y * wind * windK) * dt;
+    for (let a = 0; a < 3; a++) { S.vel[o + a] *= 1 - drag * dt; S.pos[o + a] += S.vel[o + a] * dt; }
+    if (grow) S.size[i] += grow * dt;
+  }
+  S.geo.attributes.position.needsUpdate = S.geo.attributes.aLife.needsUpdate = S.geo.attributes.aSize.needsUpdate = true;
+}
+
+/* ============ 收尾：灰烬升起来变成星星 ============ */
+const starTarget = [];
+let finT = -1;
+function startFinale() {
+  finished = true; finT = 0;
+  for (let i = 0; i < stars.n; i++) {
+    const k = (Math.random() * N) | 0;
+    deformJS(k, tmp);
+    stars.pos.set([tmp.x, tmp.y + .2, tmp.z], i * 3);
+    stars.life[i] = 0; stars.dur[i] = rnd(0, 2.2);     // dur 这里当作出发前的等待
+    stars.size[i] = rnd(.5, 1.3) * (Math.random() < .08 ? 1.6 : 1);
+    starTarget[i] = [tmp.x * .9 + rnd(-6, 6), rnd(9, 30), tmp.z - rnd(8, 26), tmp.x, tmp.y, tmp.z];
+  }
+  setTimeout(() => { if (finished) $("#fin").classList.add("on"); }, 2600);
+}
+function stepStars(dt) {
+  if (finT < 0) return;
+  finT += dt;
+  if (fadeStars >= 1) {                                  // 换了新信纸：星星淡完就收起来
+    finT = -1; fadeStars = 0; stars.life.fill(0); starTarget.length = 0;
+    stars.geo.attributes.aLife.needsUpdate = true; return;
+  }
+  for (let i = 0; i < stars.n; i++) {
+    const tg = starTarget[i]; if (!tg) continue;
+    const u = clamp((finT - stars.dur[i]) / 4.2, 0, 1), e = 1 - Math.pow(1 - u, 3);
+    if (u <= 0) continue;
+    stars.life[i] = fadeStars ? Math.max(0, 1 - fadeStars) * Math.min(1, (finT - stars.dur[i]) * 1.5) : Math.min(1, stars.life[i] + dt * 1.5);
+    const sw = Math.sin(finT * .4 + i) * .4;
+    stars.pos.set([tg[3] + (tg[0] - tg[3]) * e + sw, tg[4] + (tg[1] - tg[4]) * e, tg[5] + (tg[2] - tg[5]) * e], i * 3);
+  }
+  stars.geo.attributes.position.needsUpdate = stars.geo.attributes.aLife.needsUpdate = stars.geo.attributes.aSize.needsUpdate = true;
+}
+let fadeStars = 0;
+
+/* ============ 声音 ============ */
+const SND = {
+  ctx: null, on: lsGet("burn-letter-sound") !== "0",
+  init() {
+    if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
+    try {
+      const C = window.AudioContext || window.webkitAudioContext, c = this.ctx = new C();
+      this.out = c.createGain(); this.out.gain.value = .9; this.out.connect(c.destination);
+      const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = buf;
+      const loop = (type, f, q) => {
+        const s = c.createBufferSource(); s.buffer = buf; s.loop = true;
+        const fl = c.createBiquadFilter(); fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+        const g = c.createGain(); g.gain.value = 0; s.connect(fl).connect(g).connect(this.out); s.start(0, Math.random());
+        return { g, fl };
+      };
+      this.roarN = loop("lowpass", 420, .7); this.windN = loop("bandpass", 650, .6); this.matchN = loop("lowpass", 900, .5);
+    } catch (e) { this.ctx = null; }
+  },
+  burst(dur, type, f, q, vol, f2) {
+    const c = this.ctx; if (!this.on || !c) return;
+    const t = c.currentTime, s = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noise; fl.type = type; fl.frequency.setValueAtTime(f, t); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + dur); fl.Q.value = q;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + Math.min(.02, dur * .2)); g.gain.exponentialRampToValueAtTime(.001, t + dur);
+    s.connect(fl).connect(g).connect(this.out); s.start(t, Math.random()); s.stop(t + dur + .05);
+  },
+  strike(ok) { this.burst(.16, "highpass", 2200, .7, .5); if (ok) setTimeout(() => this.burst(.5, "lowpass", 500, .8, .5, 2600), 90); },
+  whoosh() { this.burst(.9, "lowpass", 300, .7, .55, 1800); },
+  crackle(v) { this.burst(rnd(.008, .03), "bandpass", rnd(1800, 5200), 1.2, v * rnd(.3, 1)); },
+  level(n, v) { if (!this[n]) return; this[n].g.gain.setTargetAtTime(this.on ? v : 0, this.ctx.currentTime, .08); },
+};
+const sndBtn = $("#snd");
+sndBtn.setAttribute("aria-pressed", String(SND.on));
+sndBtn.onclick = () => { SND.on = !SND.on; sndBtn.setAttribute("aria-pressed", String(SND.on)); lsSet("burn-letter-sound", SND.on ? "1" : "0"); SND.init(); };
+addEventListener("pointerdown", () => SND.init(), { capture: true });
+addEventListener("keydown", () => SND.init(), { capture: true });
+
+/* ============ 提示 ============ */
+let toastT = 0, lastTip = "";
+function toast(s, ms = 3600, warn = false) {
+  const t = $("#toast"); if (s === lastTip && t.classList.contains("on")) return;
+  lastTip = s; t.textContent = s; t.classList.toggle("warn", warn); t.classList.add("on");
+  clearTimeout(toastT); toastT = setTimeout(() => { t.classList.remove("on"); lastTip = ""; }, ms);
+}
+
+/* ============ 布局和镜头 ============ */
+let portrait = false, viewShift = 0, viewShiftT = 0;
+function layout() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false); camera.aspect = w / h;
+  portrait = w / h < .85;
+  box.position.set(portrait ? .6 : 16.8, 0, portrait ? 18.6 : 5.6); box.rotation.y = portrait ? .1 : -.2;
+  const xs = portrait ? [-11.2, 11.2] : [-11.5, 20.5], zs = portrait ? [-14.8, 21.2] : [-15, 15.2];
+  const el = THREE.MathUtils.degToRad(portrait ? 63 : 55);
+  const cx = (xs[0] + xs[1]) / 2, cz = (zs[0] + zs[1]) / 2, halfW = (xs[1] - xs[0]) / 2, halfD = (zs[1] - zs[0]) / 2;
+  const tanV = Math.tan(camera.fov * Math.PI / 360), tanH = tanV * camera.aspect;
+  const vFrac = (h - (portrait ? 140 : 150)) / h;
+  const dist = Math.max(halfW / tanH, (halfD * Math.sin(el) + 2) / (tanV * vFrac)) * 1.04;
+  camera.position.set(cx, dist * Math.sin(el), cz + dist * Math.cos(el));
+  camera.lookAt(cx, 0, cz - (portrait ? 0 : .6));
+  camera.updateProjectionMatrix();
+  uPx.value = renderer.getDrawingBufferSize(tmp2.set(0, 0, 0)).y / (2 * tanV);
+  applyShift();
+}
+function applyShift() {
+  const w = innerWidth, h = innerHeight;
+  if (Math.abs(viewShift) < .5) camera.clearViewOffset();
+  else if (portrait) camera.setViewOffset(w, h, 0, viewShift, w, h);
+  else camera.setViewOffset(w, h, -viewShift, 0, w, h);
+}
+addEventListener("resize", layout);
+
+/* ============ 指针：取火柴、划火柴、点纸 ============ */
+const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), boxLocal = new THREE.Vector3();
+function setRay(e) { const r = cv.getBoundingClientRect(); ndc.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ndc, camera); }
+function planeAt(h) { const o = ray.ray.origin, d = ray.ray.direction, t = (h - o.y) / d.y; return t > 0 ? [o.x + d.x * t, o.z + d.z * t] : null; }
+const samples = [];                                     // 纸面上每隔一格取一个点，找火柴头底下是什么
+for (let j = 1; j < GH; j += 2) for (let i = 1; i < GW; i += 2) samples.push({ k: j * GW + i, p: new THREE.Vector3() });
+function refreshSamples() { for (const s of samples) deformJS(s.k, s.p); }
+function nearestPaper(x, y, z, r) {
+  let best = null, bd = r * r;
+  for (const s of samples) {
+    if (gone[s.k]) continue;
+    const dx = s.p.x - x, dz = s.p.z - z, dy = y === null ? 0 : s.p.y - y, d = dx * dx + dz * dz + dy * dy;
+    if (d < bd) { bd = d; best = s; }
+  }
+  return best;
+}
+function inBox(x, z, pad = 0) {
+  boxLocal.set(x, 0, z); box.worldToLocal(boxLocal);
+  return Math.abs(boxLocal.x) < BOX.w / 2 + pad && Math.abs(boxLocal.z) < BOX.d / 2 + pad;
+}
+function surfaceY(x, z) {
+  if (inBox(x, z, .1)) return BOX.h;
+  const s = nearestPaper(x, null, z, .7);
+  return s ? s.p.y : 0;
+}
+let pointerOver = false;
+cv.addEventListener("pointerdown", e => {
+  setRay(e);
+  const xz = planeAt(.8);
+  if (xz && inBox(xz[0], xz[1], .4) && (M.state === "none" || M.state === "out")) {
+    takeMatch(xz[0], xz[1]); cv.setPointerCapture(e.pointerId); return;
+  }
+  if (M.state === "held" || M.state === "lit") { moveMatch(e); cv.setPointerCapture(e.pointerId); }
+});
+cv.addEventListener("pointermove", e => { pointerOver = true; if (M.state === "held" || M.state === "lit") moveMatch(e); else hoverCursor(e); });
+function hoverCursor(e) { setRay(e); const xz = planeAt(.8); cv.style.cursor = xz && inBox(xz[0], xz[1], .4) ? "grab" : "default"; }
+function moveMatch(e) { setRay(e); const xz = planeAt(M.y); if (xz) { M.tx = xz[0]; M.tz = xz[1]; } cv.style.cursor = "none"; }
+function takeMatch(x, z) {
+  M.state = "held"; M.x = M.tx = x; M.z = M.tz = z; M.y = BOX.h + .5; M.life = MATCH_LIFE; M.lastLX = null; M.run = 0; M.tries = 0;
+  matchHeadMat.color.set(0x8a1a14); matchHeadMat.emissive.set(0x000000); match.visible = true; match.children[0].material.color.set(0xe3c491);
+  toast(portrait ? "按住火柴，在火柴盒朝你这面的深色擦皮上快速划一下" : "把火柴头在火柴盒朝你这面的深色擦皮上，快速划一下", 5000);
+}
+function checkStrike(dt) {
+  boxLocal.set(M.x, M.y, M.z); box.worldToLocal(boxLocal);
+  const inBand = boxLocal.z > BOX.d / 2 - .3 && boxLocal.z < BOX.d / 2 + 1.3 && Math.abs(boxLocal.x) < BOX.w / 2 + .3;
+  if (!inBand) { M.lastLX = null; M.run = 0; return; }
+  if (M.lastLX !== null) {
+    const v = Math.abs(boxLocal.x - M.lastLX) / Math.max(dt, 1e-3);
+    if (v > STRIKE.speed) M.run += Math.abs(boxLocal.x - M.lastLX); else M.run *= .9;
+    if (M.run > 1.6) {
+      M.run = 0; M.tries++;
+      const ok = M.tries > 1 || Math.random() < STRIKE.odds;
+      SND.strike(ok);
+      for (let i = 0; i < (ok ? 14 : 6); i++) emit(sparks, { x: M.x, y: M.y, z: M.z }, [rnd(-5, 5), rnd(2, 6), rnd(-5, 5)], rnd(.3, .7), rnd(.1, .2));
+      if (ok) { M.state = "lit"; M.litT = 0; matchHeadMat.color.set(0x1a1210); toast("点着了。把火苗凑到信纸上，停一会儿", 4200); }
+      else toast("没划着，再用力划一下", 2200);
+    }
+  }
+  M.lastLX = boxLocal.x;
+}
+
+/* ============ 工具条 ============ */
+const ed = $("#editor"), ta = $("#text");
+let foldT = 0, foldV = 0, rollT = 0, rollV = 0, fanHeld = false;
+function setEditor(open) {
+  ed.hidden = !open; $("#write").setAttribute("aria-pressed", String(open));
+  viewShiftT = open ? (portrait ? Math.min(150, innerHeight * .18) : 160) : 0;
+  if (open) setTimeout(() => ta.focus(), 50);
+}
+let redrawT = 0;
+function redraw() {
+  drawLetter(ta.value);
+  clearTimeout(redrawT);
+  if (document.fonts && document.fonts.load) document.fonts.load(`${FONT_PX}px "Long Cang"`, ta.value || "信").then(() => { redrawT = setTimeout(() => drawLetter(ta.value), 30); }).catch(() => {});
+}
+ta.addEventListener("input", redraw);
+$("#write").onclick = () => setEditor(ed.hidden);
+$("#done").onclick = () => { setEditor(false); if (M.state === "none") toast(portrait ? "写好了。点下面的火柴盒，取一根火柴" : "写好了。点右边的火柴盒，取一根火柴"); };
+$("#add").onclick = () => { const s = PRESETS[presetIdx++ % PRESETS.length]; ta.value = ta.value.replace(/\s*$/, "") + "\n" + s; redraw(); };
+function setFold(v) { foldT = v; $("#fold").setAttribute("aria-pressed", String(!!v)); if (v) setRoll(0); }
+function setRoll(v) { rollT = v; $("#roll").setAttribute("aria-pressed", String(!!v)); if (v) setFold(0); }
+$("#fold").onclick = () => setFold(foldT ? 0 : 1);
+$("#roll").onclick = () => setRoll(rollT ? 0 : 1);
+const fanBtn = $("#fan");
+fanBtn.addEventListener("pointerdown", e => { fanHeld = true; fanBtn.setPointerCapture(e.pointerId); e.preventDefault(); });
+for (const t of ["pointerup", "pointercancel", "lostpointercapture"]) fanBtn.addEventListener(t, () => { fanHeld = false; });
+fanBtn.addEventListener("contextmenu", e => e.preventDefault());
+addEventListener("keydown", e => {
+  if (e.target === ta || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.code === "Space") { fanHeld = true; e.preventDefault(); }
+  if (e.key === "f" || e.key === "F") setFold(foldT ? 0 : 1);
+  if (e.key === "r" || e.key === "R") setRoll(rollT ? 0 : 1);
+  if (e.key === "Escape" && !ed.hidden) setEditor(false);
+});
+addEventListener("keyup", e => { if (e.code === "Space") fanHeld = false; });
+addEventListener("blur", () => { fanHeld = false; });
+let slide = 1;
+function newPaper(text) {
+  ta.value = text ?? LETTERS[letterIdx = (letterIdx + 1) % LETTERS.length];
+  resetBurn(); setFold(0); setRoll(0); foldV = rollV = 0; slide = 0;
+  if (finT >= 0 && !fadeStars) fadeStars = .001;
+  for (const S of [sparks, ash, smoke]) S.life.fill(0);
+  $("#fin").classList.remove("on");
+  redraw();
+}
+$("#fresh").onclick = () => newPaper();
+$("#again").onclick = () => { newPaper(); setEditor(true); };
+
+/* ============ 主循环 ============ */
+let last = performance.now(), acc = 0, crackAcc = 0, wasBurning = false, hintT = 0;
+const camRight = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), dummy = new THREE.Object3D(), centroid = new THREE.Vector3();
+function frame(now) {
+  const dt = Math.min(.05, (now - last) / 1000); last = now;
+  U.uTime.value += dt;
+  // 风：按住越久越大，松手慢慢停
+  wind = fanHeld ? Math.min(WIND.max, wind + dt * WIND.rise) : Math.max(0, wind - dt * WIND.fall);
+  fanBtn.style.setProperty("--w", (wind / WIND.max).toFixed(3));
+  fanBtn.classList.toggle("hot", wind > WIND.blowout);
+  // 折、卷、换纸的动画
+  foldV += (foldT - foldV) * Math.min(1, dt * 3.2); rollV += (rollT - rollV) * Math.min(1, dt * 2.2);
+  U.uFold.value = smooth(0, 1, foldV) * Math.PI * .985;
+  U.uRollY.value = -PH / 2 - .01 + smooth(0, 1, rollV) * PH * ROLL.len;
+  if (slide < 1) { slide = Math.min(1, slide + dt * 1.4); paper.position.x = -(1 - smooth(0, 1, slide)) * 48; paper.rotation.y = (1 - smooth(0, 1, slide)) * .25; }
+  viewShift += (viewShiftT - viewShift) * Math.min(1, dt * 6); applyShift();
+  if (fadeStars) fadeStars = Math.min(1, fadeStars + dt * .7);
+  // 燃烧
+  acc += dt;
+  let steps = 0;
+  while (acc >= 1 / 60 && steps < 3) { stepFire(1 / 60); acc -= 1 / 60; steps++; }
+  if (steps) writeBurn();
+  refreshSamples();
+  // 火柴
+  if (M.state !== "none") {
+    M.x += (M.tx - M.x) * Math.min(1, dt * 22); M.z += (M.tz - M.z) * Math.min(1, dt * 22);
+    M.y += (surfaceY(M.x, M.z) + .45 - M.y) * Math.min(1, dt * 14);
+    match.position.set(M.x, M.y, M.z);
+    if (M.state === "held") checkStrike(dt);
+    if (M.state === "lit") {
+      M.life -= dt * (1 + wind * .6); M.litT += dt;
+      if (wind > WIND.blowout + .2 && Math.random() < dt * 2) M.life = 0;
+      const s = nearestPaper(M.x, M.y, M.z, 1.1);
+      if (s) {                                         // 火苗挨着纸：附近几格加热，过一会儿就引燃
+        const i0 = s.k % GW, j0 = (s.k / GW) | 0;
+        for (let dj = -3; dj <= 3; dj++) for (let di = -3; di <= 3; di++) {
+          const ii = i0 + di, jj = j0 + dj; if (ii < 0 || jj < 0 || ii >= GW || jj >= GH) continue;
+          const k = jj * GW + ii, w = Math.max(0, 1 - Math.hypot(di, dj) / 3.5);
+          heat[k] += FIRE.match * w; char[k] = Math.min(.8, char[k] + dt * .9 * w);
+        }
+      }
+      if (M.life <= 0) { M.state = "out"; M.outT = 0; toast(burnCount ? "火柴烧完了，信还在烧" : "火柴灭了，再拿一根", 2600); SND.burst(.4, "highpass", 3000, .5, .15); }
+    }
+    if (M.state === "out") {
+      M.outT += dt; matchHeadMat.emissive.set(0x000000); match.children[0].material.color.setRGB(.25, .2, .17);
+      if (M.outT > 1.2) { M.state = "none"; match.visible = false; cv.style.cursor = "default"; }
+    }
+  }
+  // 火焰实例：每格固定一个随机数，按比例挑一部分正在烧的格子长出火苗
+  camRight.setFromMatrixColumn(camera.matrixWorld, 0); camRight.y = 0; camRight.normalize();
+  flameMat.uniforms.uCamRight.value.copy(camRight);
+  flameMat.uniforms.uWind.value.set(WIND_DIR.x * Math.min(1.3, wind) * .6, WIND_DIR.y * Math.min(1.3, wind) * .6);
+  let fc = 0;
+  const oxy = 1 + Math.min(1, wind);
+  if (M.state === "lit") {
+    const life = clamp(M.life / 3, .25, 1) * Math.min(1, M.litT * 3);
+    dummy.position.set(M.x - .05, M.y + .05, M.z); dummy.scale.setScalar(1.35 * life); dummy.updateMatrix();
+    flames.setMatrixAt(fc, dummy.matrix); fHeat[fc] = .6; fc++;
+    matchLight.position.set(M.x, M.y + 1.2, M.z); matchLight.intensity = (26 + Math.random() * 6) * life;
+    matchHeadMat.emissive.setRGB(.9 * life, .3 * life, .05);
+  } else matchLight.intensity = 0;
+  centroid.set(0, 0, 0);
+  const pick = Math.min(.45, 110 / Math.max(1, burnCount));
+  for (const k of burnList) {
+    deformJS(k, tmp); centroid.add(tmp);
+    if (cellHash[k] < pick && fc < FLAME_MAX) {
+      dummy.position.copy(tmp); dummy.scale.setScalar((.8 + glow[k] * .9 + Math.min(fuel[k], .6)) * (.75 + .3 * oxy) * (.8 + cellHash[(k * 7) % N] * .5));
+      dummy.updateMatrix(); flames.setMatrixAt(fc, dummy.matrix); fHeat[fc] = glow[k] * .5; fc++;
+    }
+  }
+  flames.count = fc; flames.instanceMatrix.needsUpdate = true; flameGeo.attributes.aHeat.needsUpdate = true;
+  if (burnCount) {
+    centroid.multiplyScalar(1 / burnCount);
+    fireLight.position.set(centroid.x, centroid.y + 7, centroid.z + 2);
+    fireLight.intensity = (14 + Math.min(burnCount, 1400) / 1400 * 46) * (.85 + Math.random() * .3) * (.8 + .25 * oxy);
+    const nSpark = burnCount * dt * .05 * oxy, nSmoke = Math.min(burnCount, 600) * dt * .006;
+    for (let i = 0; i < nSpark + Math.random(); i++) spawnSpark(burnList[(Math.random() * burnCount) | 0]);
+    for (let i = 0; i < nSmoke + Math.random() * .5; i++) spawnSmoke(burnList[(Math.random() * burnCount) | 0]);
+  } else fireLight.intensity *= .85;
+  stepPoints(sparks, dt, .9, 3, 9, 0);
+  stepPoints(ash, dt, 1.1, 2.2, 12, 0);
+  stepPoints(smoke, dt, .6, .6, 7, 2.2);
+  stepStars(dt);
+  // 声音
+  if (SND.ctx) {
+    SND.level("roarN", Math.min(.35, burnCount / 2400) * (1 + wind * .5));
+    SND.level("windN", Math.min(.22, wind * .14));
+    SND.level("matchN", M.state === "lit" ? .05 : 0);
+    crackAcc += burnCount * dt * .012 * oxy;
+    while (crackAcc > 1) { crackAcc--; SND.crackle(.12 + Math.min(.25, burnCount / 3000)); }
+  }
+  // 状态提示和收尾
+  if (burnCount && !wasBurning) { SND.whoosh(); toast("烧起来了。按住「扇风」或空格让火旺一点，别太猛", 4800); }
+  if (wind > WIND.blowout && burnCount) toast("风太大了，火要被扇灭了！", 1200, true);
+  if (!burnCount && wasBurning && !finished) {
+    if (goneCount > N * .86) {                          // 剩下的零碎小块一起化成灰
+      for (let k = 0; k < N; k++) if (!gone[k]) { gone[k] = 1; ember[k] = .6; if (Math.random() < .2) spawnAsh(k); }
+      goneCount = N; writeBurn(); startFinale();
+    } else if (M.state !== "lit") hintT = 1.4;
+  }
+  if (hintT > 0 && (hintT -= dt) <= 0 && !burnCount && !finished) toast(wind > .3 ? "火被扇灭了。再划一根火柴，或者换一张信纸" : "火灭了。再划一根火柴接着烧，或者换一张信纸", 4200);
+  wasBurning = burnCount > 0;
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+/* ============ 开场 ============ */
+ta.value = LETTERS[0];
+resetBurn();
+layout();
+redraw();
+requestAnimationFrame(frame);
+setTimeout(() => { if (M.state === "none" && !everLit) toast(portrait ? "点下面的火柴盒，取一根火柴" : "点右边的火柴盒，取一根火柴", 5000); }, 5500);
+</script>
+</body>
+</html>
