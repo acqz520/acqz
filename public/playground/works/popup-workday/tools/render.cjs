@@ -2,7 +2,7 @@
 // 用法（在 public/playground 下先起静态服务：python3 -m http.server 8862）：
 //   NODE_PATH=<装了 playwright 的 node_modules> node works/popup-workday/tools/render.cjs <输出目录>
 // 产出：raw.mp4（60fps，2 倍像素，界面上的标题、手账卡、时间轴都藏掉，只留书）、sfx.wav（页面音效离线合成，和画面帧对齐）、
-//       take.json（每帧光标位置和按下状态、每个动作的起止帧和落点，后期按它推镜头、剪掉空等）。
+//       take.json（每帧光标位置和按下状态、每帧整本书的包围盒、每个动作的起止帧和落点，后期按它取景、剪掉空等）。
 // 原理见 vclock.cjs：页面时间只在这里一帧一帧推，截图多慢都不影响节奏。需要本机装了 Chrome 和 ffmpeg。
 // 分镜写死了物件名（.hot 的 data-act），改了房间里的物件要同步改下面的分镜。
 const { chromium } = require('playwright');
@@ -28,16 +28,36 @@ const DEBUG = !!process.env.DEBUG;
   const errs = []; page.on('pageerror', e => errs.push(e.message)); page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   await page.goto('http://127.0.0.1:8862/works/popup-workday/index.html', { waitUntil: 'networkidle' });
   await page.evaluate(() => document.fonts.ready);
-  await page.keyboard.press('Shift');                       // 解锁页面音效（页面要等一次按键或点击才出声）
+  // 作品页的 fit 只按当前这间房定书的大小，两侧书页堆允许出画；短片要整本书都在画面里，按 EXT.wide（含书页堆的横向跨度）重新定宽。
+  // 顶层的 function 声明挂在全局上，换掉 window.fit 后页面里再调 fit() 也走新的
+  await page.evaluate(margin => {
+    const f0 = window.fit;
+    window.fit = () => { f0(); const o = EXT.o; view.w = (view.W - 2 * margin) * (o.x1 - o.x0) / EXT.wide; kick(); };
+    window.fit();
+  }, 50);
+  await page.keyboard.press('Shift');                      // 解锁页面音效（页面要等一次按键或点击才出声）
 
   const ff = spawn('ffmpeg', ['-loglevel', 'error', '-y', '-f', 'image2pipe', '-framerate', String(FPS), '-c:v', 'mjpeg', '-i', '-',
     '-c:v', 'libx264', '-preset', 'medium', '-crf', '14', '-g', '30', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', OUT + '/raw.mp4'], { stdio: ['pipe', 'inherit', 'inherit'] });
   const ffDone = new Promise(r => ff.on('close', r));
 
   let frame = 0, mx = W / 2, my = H * .85, down = false;
-  const cursor = [], marks = [];
+  const cursor = [], marks = [], box = [];
   async function step(){
-    await page.evaluate(dt => __vt.advance(dt), DT);
+    // 推一帧，顺便量这一帧整本书在视口里的包围盒（所有看得见的面取并集），后期据此让整本书留在画面里
+    box.push(await page.evaluate(dt => {
+      __vt.advance(dt);
+      let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+      for (const el of document.querySelectorAll('#scene > .face:not(.ground)')){
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        const cs = getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < .05) continue;
+        const m = new DOMMatrix(cs.transform); if (m.a * m.d - m.b * m.c <= 0) continue;   // 背面朝镜头的（backface-visibility: hidden）看不见
+        x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
+      }
+      return [x0, y0, x1, y1].map(Math.round);
+    }, DT));
     // CDP 的 captureScreenshot 直接截拿不到 2 倍像素，Playwright 的截图能，每帧约 170ms
     if (!DEBUG){
       const jpg = await page.screenshot({ type: 'jpeg', quality: 93 });
@@ -121,7 +141,7 @@ const DEBUG = !!process.env.DEBUG;
   ff.stdin.end();
   const wav = await ev(sec => __vt.audio(sec), frame / FPS);
   if (wav) fs.writeFileSync(OUT + '/sfx.wav', Buffer.from(wav, 'base64'));
-  fs.writeFileSync(OUT + '/take.json', JSON.stringify({ fps: FPS, width: W, height: H, dpr: DPR, frames: frame, marks, cursor }));
+  fs.writeFileSync(OUT + '/take.json', JSON.stringify({ fps: FPS, width: W, height: H, dpr: DPR, frames: frame, marks, cursor, box }));
   await ffDone; await b.close();
   console.log('frames', frame, (frame / FPS).toFixed(1) + 's', 'errors', errs.join(' | ') || 'none');
   console.log(marks.map(m => `${m.room} ${m.kind}:${m.label} ${m.f0}-${m.f1}`).join('\n'));

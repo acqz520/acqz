@@ -5,8 +5,8 @@ import { BEAT, CURSOR, SEGS, TOTAL, VIEW, roomStart, type Seg } from "./edl";
 
 const { fontFamily } = loadFont();
 const PAPER = "#f3ead9", INK = "#3a2a20", ACCENT = "#e2513f", MUTED = "#8a7a68";
-// 书在成片里的落点：书心放在 (540, 1000)，上面留给时间卡，下面留给字幕
-const ANCHOR: [number, number] = [540, 1000];
+// 书在成片里的落点：整本书包围盒的中心放在 (540, 960)，上面留给时间卡，下面留给字幕（取景框大小见 edl.ts 的 FRAME）
+const ANCHOR: [number, number] = [540, 960];
 const BASE = 1.0; // 缩放 1 = 页面 1px 对成片 1px（素材是 2 倍像素，推到 2 倍都清楚）
 
 const STORY: Record<string, { time: string; place: string; say: string }> = {
