@@ -98,8 +98,8 @@ def card(w):
     href = f"works/{s}/index.html"
     tags = "".join(f"<li>{e(x)}</li>" for x in w["tags"])
     note = "解压后双击 <code>index.html</code>"
-    # 有录屏（assets/<slug>.mp4，比如作品 tools/ 里的录屏脚本录出来的）就多一个「看录屏」，桌面上在试玩弹窗里播，手机上直接打开 mp4
-    clip = (f'<a class="text-link" href="assets/{s}.mp4" data-video="{t}">看录屏 <svg><use href="#film"/></svg></a>'
+    # 有短片（assets/<slug>.mp4，用仓库根目录 video/ 的 Remotion 工程剪出来的）就多一个「看短片」，桌面上在试玩弹窗里播，手机上直接打开 mp4
+    clip = (f'<a class="text-link" href="assets/{s}.mp4" data-video="{t}">看短片 <svg><use href="#film"/></svg></a>'
             if (ASSETS / f"{s}.mp4").exists() else "")
     return (
         f'    <article class="work-card" id="work-{s}">\n'

@@ -26,10 +26,10 @@
         opener = link;
         const video = 'video' in link.dataset, title = video ? link.dataset.video : link.dataset.play;
         workTitle.textContent = title;
-        kind.textContent = video ? '录屏' : '试玩';
+        kind.textContent = video ? '短片' : '试玩';
         openWork.href = link.href;
         demo.hidden = video; clip.hidden = !video;
-        if (video){ clip.src = link.href; clip.setAttribute('aria-label', `${title}：交互录屏`); }
+        if (video){ clip.src = link.href; clip.setAttribute('aria-label', `${title}：短片`); }
         else { demo.title = `${title}：作品预览`; demo.src = link.href; }
         player.showModal();
         if (video) clip.play().catch(() => {});
