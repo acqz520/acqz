@@ -53,10 +53,16 @@ function loginPage(error = "", status = 401) {
 <script>
   // /vocab/#k=<passphrase>: fill the form from the fragment and send it once
   var m = location.hash.match(/^#k=([A-Za-z0-9_-]{8,200})$/);
+  var saved = "";
+  try { saved = localStorage.getItem("vocab-token") || ""; } catch (e) {}
   if (m) {
     history.replaceState(null, "", location.pathname);
     document.getElementById("p").value = m[1];
     try { localStorage.setItem("vocab-token", m[1]); } catch (e) {}
+    document.getElementById("f").submit();
+  } else if (saved && ${error ? "false" : "true"}) {
+    // a browser that synced before the sign-in existed: sign in once with the saved passphrase
+    document.getElementById("p").value = saved;
     document.getElementById("f").submit();
   }
 </script>
