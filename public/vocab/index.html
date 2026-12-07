@@ -9049,7 +9049,8 @@ async function siteApi(r, path, body) {
   try {
     res = await fetch(SITE_API + path, {
       method: body ? "POST" : "GET", cache: "no-store",
-      headers: { authorization: "Bearer " + r.token, ...(body ? { "content-type": "application/json" } : {}) },
+      credentials: "same-origin",
+      headers: { ...(r.token ? { authorization: "Bearer " + r.token } : {}), ...(body ? { "content-type": "application/json" } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (e) { throw { code: "unavailable" }; }
@@ -9067,8 +9068,7 @@ async function connectSite() {
   const m = location.hash.match(/^#k=([A-Za-z0-9_-]{8,200})$/);
   if (m) { setSiteToken(m[1]); history.replaceState(null, "", location.pathname + location.search); }
   renderSyncPanel();
-  const token = siteToken();
-  if (!token) { setSync("local"); return; }
+  const token = siteToken();   // may be empty: on the personal site the sign-in cookie is enough
   const r = { site: true, token, cursor: 0 };
   setSync("connecting");
   try {
@@ -9096,8 +9096,11 @@ async function connectSite() {
     clearInterval(pollTimer);
     pollTimer = setInterval(() => { if (!document.hidden) pollSite(); }, 20000);
   } catch (e) {
-    setSync(e && e.code === "denied" ? "denied" : "error");
-    if (!(e && e.code === "denied")) setTimeout(() => { if (!refs) connectSite(); }, 30000);
+    // no passphrase and not signed in (local preview, or the API is absent): just stay local
+    if (e && e.code === "denied" && !token) setSync("local");
+    else if (e && e.code === "unavailable" && !token) setSync("local");
+    else setSync(e && e.code === "denied" ? "denied" : "error");
+    if (token && !(e && e.code === "denied")) setTimeout(() => { if (!refs) connectSite(); }, 30000);
   }
   renderSyncPanel();
 }
@@ -9143,11 +9146,11 @@ function renderSyncPanel() {
   const onClaude = !!(window.claude && typeof window.claude.use === "function");
   panel.hidden = onClaude;
   if (onClaude) return;
-  const has = !!siteToken();
+  const has = !!siteToken() || !!(refs && refs.site);
   $("sync-note").textContent = !has
     ? "输入同步口令，进度就会存到你的网站上，手机和电脑共用一份。没有口令也能用，进度只存在这个浏览器里。"
     : syncState === "denied" ? "口令不对，重新输入一遍。"
-    : "这台设备已经连上同步，口令保存在本机浏览器里。";
+    : "这台设备已经连上同步。点「在这台设备上退出」会断开同步，在个人站上还会退出登录。";
   $("sync-forget").hidden = !has;
 }
 
@@ -9402,7 +9405,11 @@ $("sync-save").onclick = () => {
   if (!v) return;
   setSiteToken(v); $("sync-token").value = ""; refs = null; connectSite();
 };
-$("sync-forget").onclick = () => { setSiteToken(""); refs = null; clearInterval(pollTimer); setSync("local"); renderSyncPanel(); };
+$("sync-forget").onclick = () => {
+  setSiteToken(""); refs = null; clearInterval(pollTimer); setSync("local"); renderSyncPanel();
+  // on the personal site this also ends the sign-in; elsewhere the request just fails quietly
+  fetch("/vocab/logout", { method: "POST", credentials: "same-origin" }).then(r => { if (r.redirected || r.ok) location.reload(); }).catch(() => {});
+};
 function setSkin(name) {
   deviceSkin = name;
   try { localStorage.setItem("vocab-skin", name); } catch (x) {}
