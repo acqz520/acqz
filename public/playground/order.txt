@@ -20,3 +20,4 @@ burn-letter
 ink-garden
 stamp-loupe
 paper-farm
+ash-dig

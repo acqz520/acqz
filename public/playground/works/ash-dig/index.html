@@ -1,0 +1,1280 @@
+<!doctype html>
+<!--
+  改造说明：灰烬考古 · Ash Dig
+  单文件，不依赖脚本库。康威生命游戏（B3/S23）：随机撒一块初始细胞，跑到整片区域平息，再把剩下的每个结构认出来、
+  标上名字、测出它大约成形于第几代，还能倒放回去，看它是从哪团混乱里长出来的。
+
+  改哪里（在文件里搜这些名字）：
+  - 图鉴：SPECIES（每种有 id、zh 中文名、en 英文名、tier 稀有度、kind 静物 still / 振荡器 osc / 飞船 ship、p 周期、rle 形状、fact 一句介绍）
+  - 稀有度分档和颜色：TIERS，颜色在 :root 的 --t1 … --t5
+  - 探方大小和初始密度：SITES（S / M / L，w、h 是占整张网格的比例，density 是活细胞比例）
+  - 网格格子大小：pickGrid（桌面约 5px 一格，手机约 3px）
+  - 挖掘速度：digFrame 里的加速曲线；快进按钮把 turbo 打开
+  - 平息判定：TRACK（追踪的周期）、isStable；最多跑 MAX_GEN 代
+  - 飞船出界：sweep、BAND（离边缘多少格以内、孤立的飞船会被收走，记成「飞出探方」）
+  - 倒放：KEY_EVERY（每隔多少代存一个关键帧）、frameAt、updateTrace（倒放到成形那一代的节奏）
+  - 配色：:root 里的 --site、--stain、--fossil、--hot、--ember（深色模式在下面的 @media 里）
+  - 声音：SND；标本柜：openCabinet，收藏存在 localStorage 的 ash-dig-cabinet 里
+
+  别改坏：
+  - stepPlain 和 digStep 必须算出一模一样的结果，两边都要调 sweep；倒放是从关键帧往后重算出来的，不一致就对不上
+  - 平息判定和「成形于第几代」靠 hist / ld 两组追踪数组；digStep 只算「最近 32 代出现过活细胞的范围」，别把这个范围收窄
+  - 物种识别统一走 canon（8 种翻转旋转里取最小），再在一个周期的所有相位里取最小；图鉴和现场鉴定必须用同一个函数
+  - localStorage 读写都包了 try/catch；试玩窗口是 sandbox="allow-scripts"
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>灰烬考古</title>
+<link rel="icon" href="data:,">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@900&text=%E7%81%B0%E7%83%AC%E8%80%83%E5%8F%A4%E6%A0%87%E6%9C%AC%E6%9F%9C%E6%80%8E%E4%B9%88%E7%8E%A9%E6%88%90%E5%BD%A2%E7%AC%AC%E4%BB%A3&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#efe6d4;--site:#e5d7ba;--gridline:rgba(80,58,34,.10);--stain:#d8c49d;--fossil:#2c2117;--hot:#e4521f;--ember:#f0a253;
+  --ink:#2a2118;--muted:#7a6a55;--chip:#fbf5e8;--line:rgba(42,33,24,.14);--accent:#b53d1c;--shade:rgba(42,33,24,.42);
+  --t1:#8c7c66;--t2:#2f7d68;--t3:#2c5fa8;--t4:#a8307a;--t5:#c2741a;
+  --ui:system-ui,-apple-system,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  --title:"Noto Serif SC","Songti SC","STSong",serif;--mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#15120f;--site:#1e1914;--gridline:rgba(239,226,200,.06);--stain:#33291e;--fossil:#efe0c2;--hot:#ff6a33;--ember:#b65a26;
+  --ink:#efe6d6;--muted:#a39279;--chip:#241e18;--line:rgba(239,230,214,.13);--accent:#ff8a5c;--shade:rgba(0,0,0,.5);
+  --t1:#a7977f;--t2:#55b597;--t3:#6f9be0;--t4:#e06ab4;--t5:#f0a040;color-scheme:dark}}
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;overflow:hidden}
+body{display:grid;grid-template-rows:auto minmax(0,1fr) auto;height:100vh;height:100dvh;background:var(--bg);color:var(--ink);font-family:var(--ui);
+  -webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;cursor:pointer}
+button:disabled{cursor:default;opacity:.4}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+
+/* 顶栏 */
+.top{display:flex;align-items:center;gap:22px;padding:14px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.brand{display:flex;align-items:baseline;gap:12px}
+.brand h1{font-family:var(--title);font-weight:900;font-size:24px;letter-spacing:.06em}
+.brand .en{font-size:11px;letter-spacing:.28em;color:var(--muted)}
+.site-info{display:flex;gap:16px;align-items:baseline;color:var(--muted);font-size:13px}
+.site-info b{color:var(--ink);font-weight:600}
+.actions{margin-left:auto;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn{padding:7px 15px;border-radius:999px;border:1px solid var(--line);background:var(--chip);font-size:13px;line-height:1.3;white-space:nowrap;transition:transform .12s,background .2s}
+.btn:hover:not(:disabled){transform:translateY(-1px)}
+.btn.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.btn.icon{width:34px;height:34px;padding:0;display:grid;place-items:center}
+.btn.wide{width:100%;padding:11px 16px;font-size:14px}
+.btn b{font-weight:700;margin-left:4px}
+.seg{display:flex;border:1px solid var(--line);border-radius:999px;background:var(--chip);padding:3px}
+.seg button{border:0;background:none;padding:4px 12px;border-radius:999px;font-size:13px;color:var(--muted)}
+.seg button.on{background:var(--ink);color:var(--bg)}
+.seg-label{font-size:12px;color:var(--muted);margin-right:-4px}
+
+/* 主体 */
+main{display:grid;grid-template-columns:minmax(0,1fr) 352px;min-height:0}
+.stage{position:relative;min-width:0;min-height:0;overflow:hidden;touch-action:none;cursor:grab}
+.stage.dragging{cursor:grabbing}
+.stage.pick{cursor:pointer}
+#cv{position:absolute;inset:0;width:100%;height:100%;display:block}
+.panel{border-left:1px solid var(--line);overflow:auto;padding:24px 24px 28px;min-height:0}
+.pv[hidden]{display:none}
+.kicker{font-size:12px;letter-spacing:.14em;color:var(--muted);margin-bottom:10px}
+.bigrow{display:flex;align-items:baseline;gap:8px;margin-bottom:20px}
+.big{font-size:44px;font-weight:700;letter-spacing:-.02em;line-height:1}
+.unit{color:var(--muted);font-size:14px}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:14px 16px;margin:0 0 22px}
+.kv div{padding:12px 14px;border-radius:12px;background:var(--chip);border:1px solid var(--line)}
+.kv dt{font-size:12px;color:var(--muted);margin-bottom:6px}
+.kv dd{font-size:17px;font-weight:600;margin:0}
+.kv dd small{font-size:12px;font-weight:400;color:var(--muted);margin-left:4px}
+.note{font-size:13px;line-height:1.75;color:var(--muted);margin-bottom:22px}
+.note em{font-style:normal;color:var(--hot);font-weight:600}
+.note strong{color:var(--ink);font-weight:600}
+.hint{font-size:12.5px;color:var(--muted);margin:2px 0 22px;line-height:1.6}
+.gtitle{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;font-weight:600;margin:6px 0 10px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.gtitle span{font-weight:400;color:var(--muted);font-size:12px}
+.list{display:flex;flex-direction:column;gap:6px;margin-bottom:26px}
+.row{display:grid;grid-template-columns:44px minmax(0,1fr) auto;gap:12px;align-items:center;padding:8px 10px;border-radius:12px;border:1px solid transparent;background:none;text-align:left;width:100%}
+.row:hover{background:var(--chip);border-color:var(--line)}
+.row.on{background:var(--chip);border-color:var(--ink)}
+.row canvas{width:44px;height:44px;border-radius:8px;background:var(--site)}
+.row .nm{font-size:14px;font-weight:600;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.row .en{font-size:11.5px;color:var(--muted);margin-top:3px}
+.row .ct{font-size:15px;font-weight:600}
+.tag{display:inline-block;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;border:1px solid currentColor;line-height:1.5;white-space:nowrap}
+.tag.new{background:var(--accent);color:#fff;border-color:var(--accent)}
+.empty{font-size:13px;color:var(--muted);padding:6px 2px}
+
+/* 标本详情 */
+.back{border:0;background:none;color:var(--muted);font-size:13px;padding:0;margin-bottom:18px}
+.back:hover{color:var(--ink)}
+.dt-head{display:flex;gap:16px;align-items:center;margin-bottom:20px}
+.dt-head canvas{width:104px;height:104px;border-radius:14px;background:var(--site);flex:none;border:1px solid var(--line)}
+.dt-name{font-family:var(--title);font-size:26px;font-weight:900;letter-spacing:.04em}
+.dt-en{font-size:12px;color:var(--muted);margin:4px 0 10px;letter-spacing:.06em}
+.chips{display:flex;gap:6px;flex-wrap:wrap}
+.fact{font-size:13.5px;line-height:1.8;margin-bottom:22px;padding:14px 16px;border-left:3px solid var(--line);background:var(--chip);border-radius:0 10px 10px 0}
+.dt-nav{display:flex;gap:10px;margin-top:12px}
+.dt-nav .btn{flex:1}
+
+/* 时间轴 */
+.timeline{display:flex;align-items:center;gap:16px;padding:12px 24px 14px;border-top:1px solid var(--line)}
+.tl-btns{display:flex;gap:6px}
+.tl-btns button{width:34px;height:34px;border-radius:10px;border:1px solid var(--line);background:var(--chip);font-size:12px;display:grid;place-items:center}
+.tl-btns button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.tl-btns .spd{width:auto;padding:0 10px;font-family:var(--mono)}
+.tl-track{position:relative;flex:1;height:42px;border-radius:10px;overflow:hidden;background:var(--site);touch-action:none;cursor:ew-resize}
+.tl-track.off{cursor:default}
+#tlCv{position:absolute;inset:0;width:100%;height:100%}
+.tl-thumb{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--accent);pointer-events:none}
+.tl-thumb::after{content:"";position:absolute;top:-4px;left:-5px;width:12px;height:12px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 3px var(--site)}
+.tl-read{min-width:148px;text-align:right;font-size:13px;color:var(--muted)}
+.tl-read b{color:var(--ink);font-weight:600}
+
+/* 浮层 */
+.toast{position:absolute;left:50%;top:18px;transform:translate(-50%,-8px);max-width:min(560px,calc(100% - 40px));padding:10px 18px;border-radius:999px;
+  background:var(--chip);border:1px solid var(--line);font-size:13px;line-height:1.5;opacity:0;transition:opacity .3s,transform .3s;pointer-events:none;text-align:center;box-shadow:0 6px 24px rgba(0,0,0,.08)}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+.tip{position:absolute;pointer-events:none;padding:6px 11px;border-radius:9px;background:var(--ink);color:var(--bg);font-size:12px;white-space:nowrap;opacity:0;transition:opacity .12s;z-index:3}
+.tip.show{opacity:1}
+.tip small{opacity:.7;margin-left:6px}
+.stamp{position:absolute;left:50%;top:50%;pointer-events:none;padding:12px 22px;border:3px double var(--accent);color:var(--accent);border-radius:8px;
+  font-family:var(--title);font-weight:900;font-size:26px;letter-spacing:.12em;background:color-mix(in srgb,var(--bg) 78%,transparent);
+  transform:translate(-50%,-50%) rotate(-7deg) scale(1.8);opacity:0;transition:opacity .25s,transform .35s cubic-bezier(.2,1.6,.4,1);text-align:center}
+.stamp small{display:block;font-family:var(--ui);font-size:12px;letter-spacing:.08em;font-weight:600;margin-top:4px}
+.stamp.show{opacity:1;transform:translate(-50%,-50%) rotate(-7deg) scale(1)}
+.fitbtn{position:absolute;right:16px;bottom:16px;z-index:2}
+
+.modal{position:fixed;inset:0;background:var(--shade);display:grid;place-items:center;padding:20px;z-index:10;opacity:0;pointer-events:none;transition:opacity .2s}
+.modal.show{opacity:1;pointer-events:auto}
+.sheet{width:min(820px,100%);max-height:86vh;overflow:auto;background:var(--bg);border-radius:20px;padding:30px 32px 34px;border:1px solid var(--line);box-shadow:0 20px 60px rgba(0,0,0,.25)}
+.sheet h2{font-family:var(--title);font-weight:900;font-size:26px;letter-spacing:.06em;margin-bottom:8px}
+.sheet .sub{color:var(--muted);font-size:13px;margin-bottom:24px;line-height:1.7}
+.sheet h3{font-size:14px;margin:24px 0 10px}
+.sheet p,.sheet li{font-size:14px;line-height:1.85}
+.sheet ul{padding-left:20px}
+.sheet .close{float:right;margin:-4px -6px 0 12px}
+.cab-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:14px}
+.card{padding:14px 12px 12px;border-radius:14px;border:1px solid var(--line);background:var(--chip);text-align:center}
+.card canvas{width:72px;height:72px;display:block;margin:0 auto 10px}
+.card .nm{font-size:14px;font-weight:600}
+.card .en{font-size:11px;color:var(--muted);margin:2px 0 8px}
+.card .ct{font-size:12px;color:var(--muted);margin-top:8px}
+.card.lock{background:none;border-style:dashed}
+.card.lock .nm{color:var(--muted)}
+.cab-foot{margin-top:26px;display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.legend{display:grid;grid-template-columns:auto 1fr;gap:10px 14px;align-items:center;font-size:13.5px}
+.sw{width:18px;height:18px;border-radius:4px}
+
+@media (max-width:860px){
+  .top{padding:10px 14px;gap:10px 14px}
+  .brand h1{font-size:20px}
+  .brand .en{display:none}
+  .site-info{font-size:11.5px;gap:10px}
+  .actions{width:100%;margin-left:0;gap:6px;justify-content:space-between;flex-wrap:nowrap}
+  .actions .btn{padding:6px 11px}
+  .actions .btn.icon{width:32px;height:32px;padding:0;flex:none}
+  .seg button{padding:4px 9px}
+  .seg-label{display:none}
+  main{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) minmax(0,40%)}
+  .panel{border-left:0;border-top:1px solid var(--line);padding:18px 16px 22px}
+  .big{font-size:34px}
+  .timeline{padding:10px 14px 12px;gap:10px}
+  .tl-read{min-width:0;font-size:12px}
+  .tl-btns button{width:30px;height:30px}
+  .tl-btns .hide-s{display:none}
+  .sheet{padding:22px 18px 26px}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="brand"><h1>灰烬考古</h1><span class="en">ASH DIG</span></div>
+  <div class="site-info"><span>探方 <b class="mono" id="siteCode">—</b></span><span id="siteSize"></span></div>
+  <div class="actions">
+    <span class="seg-label">下一块地</span>
+    <div class="seg" id="sizeSeg"><button data-s="S">小</button><button data-s="M" class="on">中</button><button data-s="L">大</button></div>
+    <button class="btn primary" id="newBtn">换一块地</button>
+    <button class="btn" id="cabBtn">标本柜<b id="cabCount">0</b></button>
+    <button class="btn icon" id="helpBtn" title="怎么玩" aria-label="怎么玩">?</button>
+    <button class="btn icon" id="muteBtn" title="声音" aria-label="声音">♪</button>
+  </div>
+</header>
+<main>
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <div class="toast" id="toast"></div>
+    <div class="stamp" id="stamp"></div>
+    <div class="tip" id="tip"></div>
+    <button class="btn fitbtn" id="fitBtn">看全图</button>
+  </div>
+  <aside class="panel" id="panel">
+    <div class="pv" id="pvDig">
+      <div class="kicker" id="digKicker">正在挖掘 · 等它平息</div>
+      <div class="bigrow"><span class="big mono" id="dGen">0</span><span class="unit">代</span></div>
+      <dl class="kv">
+        <div><dt>活细胞</dt><dd class="mono" id="dPop">0</dd></div>
+        <div><dt>这一代变动</dt><dd class="mono" id="dAct">0</dd></div>
+        <div><dt>飞出探方</dt><dd class="mono" id="dEsc">0</dd></div>
+        <div><dt>初始密度</dt><dd class="mono" id="dDen">—</dd></div>
+      </dl>
+      <p class="note">随机撒下的细胞按生命游戏的规则一代代演化：<em>橙色</em>是正在变动的格子，<strong>深色</strong>是已经稳住的。等整片区域都平息下来，就开始鉴定剩下的「化石」。</p>
+      <button class="btn wide" id="turboBtn">快进到平息</button>
+    </div>
+    <div class="pv" id="pvList" hidden>
+      <div class="kicker" id="lKicker"></div>
+      <div class="bigrow"><span class="big mono" id="lCount">0</span><span class="unit">件标本</span></div>
+      <dl class="kv" id="lStats"></dl>
+      <p class="hint">点地图上圈出来的标本，或者点下面的物种，看它的来历。</p>
+      <div class="gtitle">出土标本 <span>按稀有度排</span></div>
+      <div class="list" id="spList"></div>
+      <div class="gtitle">飞出探方 <span>飞船不会停下来，到边上就收走</span></div>
+      <div class="list" id="escList"></div>
+    </div>
+    <div class="pv" id="pvDetail" hidden>
+      <button class="back" id="dtBack">← 全部标本</button>
+      <div class="dt-head">
+        <canvas id="dtCv"></canvas>
+        <div><div class="dt-name" id="dtName"></div><div class="dt-en" id="dtEn"></div><div class="chips" id="dtChips"></div></div>
+      </div>
+      <dl class="kv" id="dtKv"></dl>
+      <p class="fact" id="dtFact"></p>
+      <button class="btn primary wide" id="traceBtn">⏪ 倒放它的来历</button>
+      <div class="dt-nav"><button class="btn" id="prevSame">← 上一件同种</button><button class="btn" id="nextSame">下一件同种 →</button></div>
+    </div>
+  </aside>
+</main>
+<footer class="timeline">
+  <div class="tl-btns">
+    <button id="tlStart" class="hide-s" title="回到第 0 代" aria-label="回到第 0 代">⏮</button>
+    <button id="tlBack" title="倒放" aria-label="倒放">◀</button>
+    <button id="tlPause" title="暂停" aria-label="暂停">❚❚</button>
+    <button id="tlFwd" title="顺放" aria-label="顺放">▶</button>
+    <button id="tlEnd" title="回到平息时" aria-label="回到平息时">⏭</button>
+    <button id="tlSpd" class="spd hide-s" title="播放速度">1×</button>
+  </div>
+  <div class="tl-track off" id="tlTrack"><canvas id="tlCv"></canvas><div class="tl-thumb" id="tlThumb"></div></div>
+  <div class="tl-read mono" id="tlRead">—</div>
+</footer>
+<div class="modal" id="modal"><div class="sheet" id="sheet"></div></div>
+
+<script id="engine">
+/* ===== 生命游戏引擎：不碰 DOM，方便单独测试 ===== */
+const Engine = (() => {
+'use strict';
+const TRACK = [1, 2, 3, 4, 6, 8, 12, 15, 24, 30];   // 追踪这些周期的「最后一次不同」
+const K24 = TRACK.indexOf(24), K30 = TRACK.indexOf(30);
+const KEY_EVERY = 32;        // 关键帧间隔
+const BAND = 8;              // 离边缘多少格内的孤立飞船会被收走
+const MAX_GEN = 30000;       // 最多跑多少代
+const CENSUS_GENS = 120;     // 鉴定时再跑多少代收集相位（24 和 30 的最小公倍数）
+
+const SPECIES = [
+  {id:'block', zh:'方块', en:'Block', tier:'common', kind:'still', rle:'oo/oo', fact:'随机初态平息后出现最多的东西。四个格子互相撑着，每个都正好有三个邻居。'},
+  {id:'blinker', zh:'闪光灯', en:'Blinker', tier:'common', kind:'osc', p:2, rle:'ooo', fact:'最小也最常见的振荡器：一排三格，横竖来回翻，周期 2。'},
+  {id:'beehive', zh:'蜂巢', en:'Beehive', tier:'common', kind:'still', rle:'.oo./o..o/.oo.', fact:'六个格子围成的六边形，常见程度仅次于方块。'},
+  {id:'loaf', zh:'面包', en:'Loaf', tier:'common', kind:'still', rle:'.oo./o..o/.o.o/..o.', fact:'比蜂巢多一格，歪出一个角，像一片切开的面包。'},
+  {id:'boat', zh:'小船', en:'Boat', tier:'common', kind:'still', rle:'oo./o.o/.o.', fact:'唯一一种只有 5 个格子的静物。'},
+  {id:'ship', zh:'大船', en:'Ship', tier:'uncommon', kind:'still', rle:'oo./o.o/.oo', fact:'小船再补一格，两头都封上了。'},
+  {id:'tub', zh:'浴盆', en:'Tub', tier:'uncommon', kind:'still', rle:'.o./o.o/.o.', fact:'中间空着的菱形。只有 4 个格子的静物就它和方块两种。'},
+  {id:'pond', zh:'池塘', en:'Pond', tier:'uncommon', kind:'still', rle:'.oo./o..o/o..o/.oo.', fact:'八个格子围成一圈，中间是一汪空地。'},
+  {id:'longboat', zh:'长船', en:'Long boat', tier:'uncommon', kind:'still', rle:'oo../o.o./.o.o/..o.', fact:'船身拉长一节的小船。'},
+  {id:'toad', zh:'蟾蜍', en:'Toad', tier:'uncommon', kind:'osc', p:2, rle:'.ooo/ooo.', fact:'两排三格错开半步，一张一合地「呼吸」，周期 2。'},
+  {id:'beacon', zh:'信标', en:'Beacon', tier:'uncommon', kind:'osc', p:2, rle:'oo../oo../..oo/..oo', fact:'两个方块斜着挨在一起，挨着的那两个角一亮一灭，周期 2。'},
+  {id:'barge', zh:'驳船', en:'Barge', tier:'uncommon', kind:'still', rle:'.o../o.o./.o.o/..o.', fact:'浴盆拉长一节。'},
+  {id:'mango', zh:'芒果', en:'Mango', tier:'rare', kind:'still', rle:'.oo../o..o./.o..o/..oo.', fact:'被斜着压扁的池塘。'},
+  {id:'longbarge', zh:'长驳船', en:'Long barge', tier:'rare', kind:'still', rle:'.o.../o.o../.o.o./..o.o/...o.', fact:'驳船再拉长一节，斜斜的一长条。'},
+  {id:'shiptie', zh:'连体船', en:'Ship-tie', tier:'rare', kind:'still', rle:'oo..../o.o.../.oo.../...oo./...o.o/....oo', fact:'两条大船角对角连在一起。'},
+  {id:'carrier', zh:'航空母舰', en:'Aircraft carrier', tier:'rare', kind:'still', rle:'oo../o..o/..oo', fact:'两个小钩背对背接起来，6 个格子。'},
+  {id:'eater', zh:'食者', en:'Eater 1', tier:'rare', kind:'still', rle:'oo../o.o./..o./..oo', fact:'能吃掉撞过来的滑翔机，自己还能复原。在生命游戏里搭机器时常用它。'},
+  {id:'longship', zh:'长大船', en:'Long ship', tier:'rare', kind:'still', rle:'oo../o.o./.o.o/..oo', fact:'大船拉长一节。'},
+  {id:'snake', zh:'蛇', en:'Snake', tier:'rare', kind:'still', rle:'oo.o/o.oo', fact:'6 个格子盘成的一条小蛇。'},
+  {id:'hat', zh:'帽子', en:'Hat', tier:'rare', kind:'still', rle:'..o../.o.o./.o.o./oo.oo', fact:'9 个格子，像一顶帽檐翘起的帽子。'},
+  {id:'clock', zh:'时钟', en:'Clock', tier:'epic', kind:'osc', p:2, rle:'..o./o.o./.o.o/.o..', fact:'中间两格来回拨动，像钟面上的指针，周期 2。'},
+  {id:'pulsar', zh:'脉冲星', en:'Pulsar', tier:'epic', kind:'osc', p:3, rle:'..ooo...ooo../............./o....o.o....o/o....o.o....o/o....o.o....o/..ooo...ooo../............./..ooo...ooo../o....o.o....o/o....o.o....o/o....o.o....o/............./..ooo...ooo..', fact:'周期 3 的大型振荡器，上下左右四重对称，一胀一缩像在搏动。'},
+  {id:'penta', zh:'十五项', en:'Pentadecathlon', tier:'epic', kind:'osc', p:15, rle:'..o....o../oo.oooo.oo/..o....o..', fact:'周期 15，一根「棍子」两头不停翻花。随机初态里很难碰到。'},
+  {id:'glider', zh:'滑翔机', en:'Glider', tier:'common', kind:'ship', rle:'.o./..o/ooo', fact:'最小的飞船，每 4 代斜着走一格。'},
+  {id:'lwss', zh:'轻型飞船', en:'LWSS', tier:'rare', kind:'ship', rle:'.o..o/o..../o...o/oooo.', fact:'轻型飞船，每 4 代横着走 2 格。'},
+  {id:'mwss', zh:'中型飞船', en:'MWSS', tier:'epic', kind:'ship', rle:'...o../.o...o/o...../o....o/ooooo.', fact:'中型飞船，比轻型多一节，速度一样。'},
+  {id:'hwss', zh:'重型飞船', en:'HWSS', tier:'epic', kind:'ship', rle:'...oo../.o....o/o....../o.....o/oooooo.', fact:'重型飞船，同一族里最长的一种。'},
+];
+const TIER_RANK = {common:0, uncommon:1, rare:2, epic:3, unknown:4};
+
+function parse(rle){ const c = []; rle.split('/').forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] === 'o') c.push(x, y); }); return c; }
+
+/* 规范形：8 种翻转旋转里字典序最小的那个 */
+function canon(c){
+  const n = c.length >> 1; if (!n) return '';
+  let best = null; const xs = new Array(n), ys = new Array(n);
+  for (let t = 0; t < 8; t++){
+    let mx = 1e9, my = 1e9, Mx = -1e9, My = -1e9;
+    for (let k = 0; k < n; k++){
+      const x = c[2*k], y = c[2*k+1]; let a, b;
+      switch (t){ case 0: a=x; b=y; break; case 1: a=-x; b=y; break; case 2: a=x; b=-y; break; case 3: a=-x; b=-y; break;
+        case 4: a=y; b=x; break; case 5: a=-y; b=x; break; case 6: a=y; b=-x; break; default: a=-y; b=-x; }
+      xs[k] = a; ys[k] = b; if (a < mx) mx = a; if (b < my) my = b; if (a > Mx) Mx = a; if (b > My) My = b;
+    }
+    const w = Mx - mx + 1, h = My - my + 1, arr = new Uint8Array(w*h + 4);
+    for (let k = 0; k < n; k++) arr[(ys[k]-my)*w + xs[k]-mx] = 1;
+    let s = w + 'x' + h + ':';
+    for (let i = 0; i < w*h; i += 4) s += (arr[i] | arr[i+1]<<1 | arr[i+2]<<2 | arr[i+3]<<3).toString(16);
+    if (best === null || s < best) best = s;
+  }
+  return best;
+}
+
+/* 小图案的独立演化（图鉴用） */
+function stepSet(c){
+  const live = new Set(), cnt = new Map(), O = 1024, M = 4096;
+  for (let k = 0; k < c.length; k += 2) live.add((c[k]+O)*M + c[k+1]+O);
+  for (const key of live){
+    const x = Math.floor(key / M), y = key % M;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){ if (!dx && !dy) continue; const kk = (x+dx)*M + y+dy; cnt.set(kk, (cnt.get(kk)||0) + 1); }
+  }
+  const out = [];
+  for (const [kk, n] of cnt) if (n === 3 || (n === 2 && live.has(kk))) out.push(Math.floor(kk/M) - O, kk % M - O);
+  return out;
+}
+const sortedKey = c => { const a = []; for (let k = 0; k < c.length; k += 2) a.push((c[k]+1024)*4096 + c[k+1]+1024); return a.sort((p, q) => p - q).join(','); };
+function bounds(c){ let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9; for (let k=0;k<c.length;k+=2){ const x=c[k],y=c[k+1]; if(x<x0)x0=x; if(y<y0)y0=y; if(x>x1)x1=x; if(y>y1)y1=y; } return {x0,y0,x1,y1,w:x1-x0+1,h:y1-y0+1}; }
+function normalize(c){ const b = bounds(c), o = []; for (let k = 0; k < c.length; k += 2) o.push(c[k]-b.x0, c[k+1]-b.y0); return o; }
+
+const KEY2SP = new Map(), SHIPKEY = new Map(), problems = [];
+for (const sp of SPECIES){
+  const c0 = parse(sp.rle); sp.cells = c0; sp.n = c0.length / 2;
+  const ph = [c0]; let c = c0; for (let g = 1; g <= 60; g++){ c = stepSet(c); ph.push(c); }
+  if (sp.kind === 'ship'){
+    sp.q = 4; sp.phases = ph.slice(0, 4).map(normalize);
+    for (let g = 0; g < 4; g++) SHIPKEY.set(canon(ph[g]), sp);
+    if (canon(ph[4]) !== canon(ph[0]) || sortedKey(ph[4]) === sortedKey(ph[0])) problems.push(sp.id + ' 不是飞船');
+  } else {
+    const k0 = sortedKey(ph[0]); let q = 0;
+    for (let g = 1; g <= 60; g++) if (sortedKey(ph[g]) === k0){ q = g; break; }
+    sp.q = q;
+    if (q !== (sp.kind === 'still' ? 1 : sp.p)) problems.push(sp.id + ' 周期不对：' + q);
+    sp.phases = ph.slice(0, Math.max(q, 1)).map(normalize);
+    let key = null; for (let g = 0; g < Math.max(q, 1); g++){ const k = canon(ph[g]); if (key === null || k < key) key = k; }
+    sp.key = key;
+    if (KEY2SP.has(key)) problems.push(sp.id + ' 和 ' + KEY2SP.get(key).id + ' 重复');
+    KEY2SP.set(key, sp);
+  }
+}
+
+function mulberry32(a){ return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function pack(g){ const p = new Uint8Array((g.length + 7) >> 3); for (let i = 0; i < g.length; i++) if (g[i]) p[i>>3] |= 1 << (i & 7); return p; }
+function unpack(p, g){ for (let i = 0; i < g.length; i++) g[i] = (p[i>>3] >> (i & 7)) & 1; }
+
+function create(W, H, seed, site){
+  const N = W*H;
+  const G = { W, H, N, seed, site, gen: 0, final: -1,
+    cur: new Uint8Array(N), nxt: new Uint8Array(N), hist: new Uint32Array(N), ld: TRACK.map(() => new Int32Array(N)),
+    glast: new Int32Array(TRACK.length), touched: new Uint8Array(N), vis: new Int32Array(N), visN: 0,
+    ring: Array.from({length: 32}, () => [W, H, -1, -1]), keys: [], pop: [], act: [], escapes: [], cache: {b: -1, n: 0, frames: null} };
+  const rnd = mulberry32(seed), sw = Math.round(W*site.w), sh = Math.round(H*site.h), x0 = (W - sw) >> 1, y0 = (H - sh) >> 1;
+  let pop = 0;
+  for (let y = y0; y < y0 + sh; y++) for (let x = x0; x < x0 + sw; x++) if (rnd() < site.density){ const i = y*W + x; G.cur[i] = 1; G.hist[i] = 1; G.touched[i] = 1; pop++; }
+  G.ring[0] = [x0, y0, x0 + sw - 1, y0 + sh - 1];
+  G.soup = {x0, y0, x1: x0 + sw - 1, y1: y0 + sh - 1};
+  G.keys.push(pack(G.cur)); G.pop.push(pop); G.act.push(pop);
+  return G;
+}
+
+/* 全网格算一代（倒放、鉴定用）。边框一圈永远是死的 */
+function stepPlain(G, src, dst){
+  const W = G.W, H = G.H;
+  for (let y = 1; y < H - 1; y++){
+    let i = y*W + 1;
+    for (let x = 1; x < W - 1; x++, i++){
+      const n = src[i-W-1] + src[i-W] + src[i-W+1] + src[i-1] + src[i+1] + src[i+W-1] + src[i+W] + src[i+W+1];
+      dst[i] = (n === 3 || (n === 2 && src[i] === 1)) ? 1 : 0;
+    }
+  }
+}
+
+/* 收走边缘附近孤立的飞船。先找全再一起删，结果和扫描顺序无关 */
+function sweep(G, g, box, track){
+  const W = G.W, H = G.H, B = BAND, vis = G.vis;
+  let x0, y0, x1, y1;
+  if (box){ [x0, y0, x1, y1] = box; if (x1 < 0) return 0; if (x0 > B && y0 > B && x1 < W-1-B && y1 < H-1-B) return 0; }
+  else { x0 = 1; y0 = 1; x1 = W-2; y1 = H-2; }
+  const found = [], stack = [];
+  const visit = i => {
+    if (!g[i] || vis[i] > G.visBase) return;
+    const id = ++G.visN; vis[i] = id; stack.length = 0; stack.push(i); const cells = [];
+    let big = false, inBand = true;
+    while (stack.length){
+      const j = stack.pop(); cells.push(j);
+      if (cells.length > 64) big = true;
+      const x = j % W, y = (j - x) / W;
+      if (!(x <= B || x >= W-1-B || y <= B || y >= H-1-B)) inBand = false;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){
+        const k = j + dy*W + dx; if (g[k] && vis[k] !== id){ vis[k] = id; stack.push(k); }
+      }
+    }
+    if (big || !inBand || cells.length < 5) return;
+    for (const j of cells){  // 两格范围内不能有别的活细胞
+      const x = j % W, y = (j - x) / W;
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++){
+        if (Math.abs(dx) < 2 && Math.abs(dy) < 2) continue;
+        const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const k = yy*W + xx; if (g[k] && vis[k] !== id) return;
+      }
+    }
+    const flat = []; for (const j of cells){ const x = j % W; flat.push(x, (j - x) / W); }
+    const sp = SHIPKEY.get(canon(flat));
+    if (sp) found.push({sp, cells, flat});
+  };
+  G.visBase = G.visN;
+  for (let y = y0; y <= y1; y++){
+    const rowBand = y <= B || y >= H-1-B;
+    if (rowBand){ for (let x = x0; x <= x1; x++) visit(y*W + x); }
+    else {
+      for (let x = x0; x <= Math.min(x1, B); x++) visit(y*W + x);
+      for (let x = Math.max(x0, W-1-B); x <= x1; x++) visit(y*W + x);
+    }
+  }
+  let removed = 0;
+  for (const f of found){
+    for (const i of f.cells){
+      g[i] = 0; removed++;
+      if (track){
+        const nh = (G.hist[i] & ~1) >>> 0;
+        for (let k = 0; k < TRACK.length; k++) if ((nh >>> TRACK[k]) & 1){ G.ld[k][i] = G.gen; G.glast[k] = G.gen; }
+        G.hist[i] = nh;
+      }
+    }
+    if (track){ const b = bounds(f.flat); G.escapes.push({sp: f.sp, gen: G.gen, x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2}); }
+  }
+  return removed;
+}
+
+/* 挖掘时的一代：只算最近 32 代活细胞出现过的范围，顺手记追踪数组 */
+function digStep(G){
+  const W = G.W, H = G.H, cur = G.cur, nxt = G.nxt, hist = G.hist, ld = G.ld, TL = TRACK.length, touched = G.touched;
+  let rx0 = W, ry0 = H, rx1 = -1, ry1 = -1;
+  for (const b of G.ring){ if (b[2] < 0) continue; if (b[0] < rx0) rx0 = b[0]; if (b[1] < ry0) ry0 = b[1]; if (b[2] > rx1) rx1 = b[2]; if (b[3] > ry1) ry1 = b[3]; }
+  const ng = G.gen + 1;
+  let bx0 = W, by0 = H, bx1 = -1, by1 = -1, pop = 0, act = 0;
+  if (rx1 >= 0){
+    rx0 = Math.max(1, rx0 - 1); ry0 = Math.max(1, ry0 - 1); rx1 = Math.min(W - 2, rx1 + 1); ry1 = Math.min(H - 2, ry1 + 1);
+    for (let y = ry0; y <= ry1; y++){
+      let i = y*W + rx0;
+      for (let x = rx0; x <= rx1; x++, i++){
+        const n = cur[i-W-1] + cur[i-W] + cur[i-W+1] + cur[i-1] + cur[i+1] + cur[i+W-1] + cur[i+W] + cur[i+W+1];
+        const s = (n === 3 || (n === 2 && cur[i] === 1)) ? 1 : 0;
+        nxt[i] = s;
+        const h = hist[i];
+        if ((h | s) !== 0){
+          if (s){ pop++; touched[i] = 1; if (x < bx0) bx0 = x; if (x > bx1) bx1 = x; if (y < by0) by0 = y; by1 = y; }
+          for (let k = 0; k < TL; k++) if (((h >>> (TRACK[k] - 1)) & 1) !== s){ ld[k][i] = ng; G.glast[k] = ng; if (k === 0) act++; }
+          hist[i] = ((h << 1) | s) >>> 0;
+        }
+      }
+    }
+  }
+  G.cur = nxt; G.nxt = cur; G.gen = ng;
+  const box = [bx0, by0, bx1, by1];
+  pop -= sweep(G, G.cur, box, true);
+  G.ring[ng & 31] = box;
+  G.pop.push(pop); G.act.push(act);
+  if (ng % KEY_EVERY === 0) G.keys.push(pack(G.cur));
+}
+
+function isStable(G){
+  return G.gen >= 60 && (G.gen - G.glast[K24] >= 24 || G.gen - G.glast[K30] >= 30);
+}
+
+/* 倒放：从关键帧往后重算，整块缓存 */
+function frameAt(G, t){
+  const c = G.cache, b = Math.floor(t / KEY_EVERY), j = t - b*KEY_EVERY;
+  if (!c.frames) c.frames = Array.from({length: KEY_EVERY}, () => new Uint8Array(G.N));
+  if (c.b !== b){ unpack(G.keys[b], c.frames[0]); c.n = 1; c.b = b; }
+  while (c.n <= j){ stepPlain(G, c.frames[c.n-1], c.frames[c.n]); sweep(G, c.frames[c.n], null, false); c.n++; }
+  return c.frames[j];
+}
+
+/* 一个结构的周期、各相位（相对坐标）和规范形 */
+function analyze(c, W){
+  const strs = c.phases.map(p => p.join(','));
+  let q = 0; for (let f = 1; f < CENSUS_GENS; f++) if (strs[f] === strs[0]){ q = f; break; }
+  const toFlat = p => { const o = []; for (const j of p){ const x = j % W; o.push(x - c.x0, (j - x) / W - c.y0); } return o; };
+  const ph = []; let key = null;
+  for (let f = 0; f < (q > 0 ? q : 1); f++){ const fl = toFlat(c.phases[f]); ph.push(fl); const k = canon(fl); if (key === null || k < key) key = k; }
+  c.q = q; c.ph = ph; c.key = q === 0 ? 'act:' + key : key;
+}
+
+function hash4(s){ let h = 2166136261; for (let i = 0; i < s.length; i++){ h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(16).slice(-4).padStart(4, '0'); }
+
+/* 鉴定：再跑 120 代收集每个结构的所有相位，按连通块切开，逐个认 */
+function census(G){
+  const W = G.W, N = G.N; let a = G.cur.slice(), b = new Uint8Array(N);
+  const uni = new Uint8Array(N), lists = [];
+  for (let f = 0; f < CENSUS_GENS; f++){
+    const l = []; for (let i = 0; i < N; i++) if (a[i]){ l.push(i); uni[i] = 1; }
+    lists.push(l); stepPlain(G, a, b); const t = a; a = b; b = t;
+  }
+  const comp = new Int32Array(N).fill(-1), comps = [];
+  for (let i = 0; i < N; i++){
+    if (!uni[i] || comp[i] >= 0) continue;
+    const id = comps.length, st = [i], cells = []; comp[i] = id;
+    while (st.length){
+      const j = st.pop(); cells.push(j);
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){ const k = j + dy*W + dx; if (k >= 0 && k < N && uni[k] && comp[k] < 0){ comp[k] = id; st.push(k); } }
+    }
+    let x0 = 1e9, y0 = 1e9, x1 = -1, y1 = -1;
+    for (const j of cells){ const x = j % W, y = (j - x) / W; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    comps.push({x0, y0, x1, y1, phases: Array.from({length: CENSUS_GENS}, () => [])});
+  }
+  for (let f = 0; f < CENSUS_GENS; f++) for (const i of lists[f]) comps[comp[i]].phases[f].push(i);
+  for (const c of comps) analyze(c, W);
+  // 脉冲星这类结构的几块彼此不相连：把挨得近的未识别块合起来再认一次，认得出就算一件
+  const loose = comps.filter(c => !KEY2SP.has(c.key));
+  const near = (a, b) => a.x0 - 3 <= b.x1 && b.x0 - 3 <= a.x1 && a.y0 - 3 <= b.y1 && b.y0 - 3 <= a.y1;
+  const seen = new Set();
+  for (const c of loose){
+    if (seen.has(c)) continue;
+    const grp = [c]; seen.add(c);
+    for (let k = 0; k < grp.length; k++) for (const d of loose) if (!seen.has(d) && near(grp[k], d)){ seen.add(d); grp.push(d); }
+    if (grp.length < 2 || grp.length > 8) continue;
+    const m = {x0: Math.min(...grp.map(g => g.x0)), y0: Math.min(...grp.map(g => g.y0)), x1: Math.max(...grp.map(g => g.x1)), y1: Math.max(...grp.map(g => g.y1)),
+      phases: Array.from({length: CENSUS_GENS}, (_, f) => [].concat(...grp.map(g => g.phases[f])).sort((p, q) => p - q))};
+    analyze(m, W);
+    if (KEY2SP.has(m.key)){ for (const g of grp) g.dead = true; comps.push(m); }
+  }
+  const unknown = new Map(), out = [];
+  for (const c of comps){
+    if (c.dead) continue;
+    const {q, ph, key} = c;
+    let sp = KEY2SP.get(key);
+    if (!sp){
+      sp = unknown.get(key);
+      if (!sp){
+        const n = ph[0].length / 2, edge = c.x0 <= 1 || c.y0 <= 1 || c.x1 >= W - 2 || c.y1 >= G.H - 2;
+        const code = edge ? '贴边残骸·' + hash4(key) : (q === 1 ? 'xs' + n : q > 1 ? 'xp' + q + '_' + n : 'xa_' + n) + '·' + hash4(key);
+        sp = {id: 'u:' + key, zh: '未定名', en: code, code, tier: 'unknown', kind: q === 1 ? 'still' : q > 1 ? 'osc' : 'active', q, n,
+          cells: normalize(ph[0]), phases: ph.map(normalize), key, unknown: true, edge,
+          fact: edge ? '它贴着探方的边。边外的格子永远是死的，像一堵墙，它是靠着这堵墙才稳住的，在无边的平面上长不成这样，所以不收进标本柜。'
+                : q === 0 ? '它在 120 代里都没回到原样，可能是周期很长的振荡器，也可能还没真正停下来。'
+                : '图鉴里没有它。可能是罕见物种，也可能是几个东西挨得太近、长成了一个整体。'};
+        unknown.set(key, sp);
+      }
+    }
+    let birth = null;
+    if (q > 0){
+      const k = TRACK.findIndex(p => p % q === 0);
+      if (k >= 0){
+        const ldk = G.ld[k], P = TRACK[k]; let m = 0;
+        for (let y = Math.max(0, c.y0 - 1); y <= Math.min(G.H - 1, c.y1 + 1); y++) for (let x = Math.max(0, c.x0 - 1); x <= Math.min(W - 1, c.x1 + 1); x++){ const v = ldk[y*W + x]; if (v > m) m = v; }
+        birth = Math.max(0, m - P + 1);
+      }
+    }
+    out.push({sp, key, q, phases: ph, n: ph[0].length / 2, x0: c.x0, y0: c.y0, x1: c.x1, y1: c.y1,
+      cx: (c.x0 + c.x1 + 1) / 2, cy: (c.y0 + c.y1 + 1) / 2, birth});
+  }
+  return out;
+}
+
+return { SPECIES, TIER_RANK, TRACK, KEY_EVERY, BAND, MAX_GEN, KEY2SP, SHIPKEY, problems,
+  canon, parse, create, digStep, stepPlain, sweep, isStable, frameAt, census, mulberry32 };
+})();
+</script>
+
+<script>
+(() => {
+'use strict';
+const $ = s => document.querySelector(s);
+const E = Engine;
+if (E.problems.length) console.warn('图鉴自检：', E.problems);
+
+const TIERS = {common:{zh:'常见', v:'--t1'}, uncommon:{zh:'少见', v:'--t2'}, rare:{zh:'稀有', v:'--t3'}, epic:{zh:'珍稀', v:'--t4'}, unknown:{zh:'未定名', v:'--t5'}};
+const SITES = {S:{zh:'小探方', w:.24, h:.3, density:.42}, M:{zh:'中探方', w:.44, h:.5, density:.4}, L:{zh:'大探方', w:.62, h:.68, density:.38}};
+const KIND_ZH = {still:'静物', osc:'振荡器', ship:'飞船', active:'仍在活动'};
+const SPEEDS = [24, 96, 384];
+
+/* ---------- 存储 ---------- */
+const CAB_KEY = 'ash-dig-cabinet';
+let memCab = null;
+function loadCab(){
+  let c = null;
+  try { c = JSON.parse(localStorage.getItem(CAB_KEY) || 'null'); } catch (e) { c = memCab; }
+  if (!c || c.v !== 1) c = {v: 1, digs: 0, sp: {}, unk: {}};
+  return c;
+}
+function saveCab(c){ memCab = c; try { localStorage.setItem(CAB_KEY, JSON.stringify(c)); } catch (e) {} }
+
+/* ---------- 声音 ---------- */
+const SND = {
+  on: true, ac: null,
+  init(){ if (!this.ac){ try { this.ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} } if (this.ac && this.ac.state === 'suspended') this.ac.resume(); },
+  tick(f = 880, v = .04, d = .07){
+    if (!this.on || !this.ac || this.ac.state !== 'running') return;
+    const t = this.ac.currentTime, o = this.ac.createOscillator(), g = this.ac.createGain();
+    o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + d);
+    o.connect(g).connect(this.ac.destination); o.start(t); o.stop(t + d + .02);
+  },
+  thud(){
+    if (!this.on || !this.ac || this.ac.state !== 'running') return;
+    const t = this.ac.currentTime, len = .25, buf = this.ac.createBuffer(1, this.ac.sampleRate*len, this.ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = (Math.random()*2 - 1) * Math.pow(1 - i/d.length, 3);
+    const src = this.ac.createBufferSource(), lp = this.ac.createBiquadFilter(), g = this.ac.createGain();
+    src.buffer = buf; lp.type = 'lowpass'; lp.frequency.value = 600; g.gain.value = .5;
+    src.connect(lp).connect(g).connect(this.ac.destination); src.start(t);
+    this.tick(110, .12, .3);
+  },
+};
+
+/* ---------- 画布与颜色 ---------- */
+const stage = $('#stage'), cv = $('#cv'), ctx = cv.getContext('2d');
+const off = document.createElement('canvas'), octx = off.getContext('2d');
+let img = null, img32 = null, dpr = 1, CW = 0, CH = 0;
+const COL = {};
+function hexRGB(s){ s = s.trim(); if (s[0] === '#'){ if (s.length === 4) s = '#' + s[1]+s[1]+s[2]+s[2]+s[3]+s[3]; return [parseInt(s.slice(1,3),16), parseInt(s.slice(3,5),16), parseInt(s.slice(5,7),16)]; } const m = s.match(/[\d.]+/g) || [0,0,0]; return m.slice(0,3).map(Number); }
+const pk = (r, g, b, a = 255) => ((a << 24) | (b << 16) | (g << 8) | r) >>> 0;
+const mix = (p, q, t) => [p[0] + (q[0]-p[0])*t, p[1] + (q[1]-p[1])*t, p[2] + (q[2]-p[2])*t].map(Math.round);
+let LUT_ALIVE = [], LUT_DEAD = [], STAIN = 0, FOSSIL = 0, HEATA = [], HEATD = [];
+function readColors(){
+  const cs = getComputedStyle(document.documentElement), v = n => cs.getPropertyValue(n);
+  for (const n of ['--site','--stain','--fossil','--hot','--ember','--ink','--muted','--chip','--line','--accent','--gridline','--bg','--t1','--t2','--t3','--t4','--t5']) COL[n] = v(n).trim();
+  const fossil = hexRGB(COL['--fossil']), hot = hexRGB(COL['--hot']), ember = hexRGB(COL['--ember']), stain = hexRGB(COL['--stain']);
+  LUT_ALIVE = []; for (let a = 0; a <= 14; a++) LUT_ALIVE.push(pk(...mix(hot, fossil, Math.pow(a/14, .8))));
+  LUT_DEAD = []; for (let a = 0; a <= 10; a++) LUT_DEAD.push(pk(...mix(ember, stain, a/10)));
+  STAIN = pk(...stain); FOSSIL = pk(...fossil);
+  HEATA = []; HEATD = []; for (let a = 0; a <= 16; a++){ HEATA.push(pk(...mix(fossil, hot, a/16))); HEATD.push(pk(...mix(stain, ember, a/16))); }
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { readColors(); tlDirty = true; });
+
+/* ---------- 状态 ---------- */
+let G = null, SPECS = [], groups = [], mode = 'dig', siteKey = 'M', nextSite = 'M';
+const D = {frames: 0, turbo: false};
+let tView = 0, shownGen = -1, curFrame = null, heat = null, playDir = 0, speedIx = 0;
+let selected = null, filterId = null, T = null, revealT0 = 0, revealTicks = 0, tlDirty = true;
+const cam = {s: 4, ox: 0, oy: 0}, camT = {s: 4, ox: 0, oy: 0, on: false};
+
+function pickGrid(){
+  const r = stage.getBoundingClientRect(), small = r.width < 600;
+  const cs = small ? 3 : 5;
+  const W = Math.max(100, Math.min(260, Math.floor(r.width / cs))), H = Math.max(90, Math.min(200, Math.floor(r.height / cs)));
+  return {W, H};
+}
+
+function resize(){
+  const r = stage.getBoundingClientRect(); dpr = Math.min(2, window.devicePixelRatio || 1);
+  CW = r.width; CH = r.height; cv.width = Math.round(CW*dpr); cv.height = Math.round(CH*dpr);
+  if (G && !T) fitCam(true);
+  tlDirty = true;
+}
+
+/* ---------- 镜头 ---------- */
+function fitScale(){ return Math.min(CW / G.W, CH / G.H) * .93; }
+function fitCam(instant){
+  const s = fitScale(); setCam(s, (CW - G.W*s) / 2, (CH - G.H*s) / 2 + 6, instant);
+}
+function setCam(s, ox, oy, instant){ camT.s = s; camT.ox = ox; camT.oy = oy; camT.on = true; if (instant){ cam.s = s; cam.ox = ox; cam.oy = oy; } }
+function focusBox(x0, y0, x1, y1, pad){
+  const w = x1 - x0 + 1 + pad*2, h = y1 - y0 + 1 + pad*2;
+  const s = Math.min(26, Math.max(fitScale(), Math.min(CW / w, CH / h)));
+  const cx = (x0 + x1 + 1) / 2, cy = (y0 + y1 + 1) / 2;
+  // 放大后不让镜头露出探方外面的空白
+  const clamp = (o, view, size) => size*s <= view ? (view - size*s) / 2 : Math.min(0, Math.max(view - size*s, o));
+  setCam(s, clamp(CW/2 - cx*s, CW, G.W), clamp(CH/2 - cy*s, CH, G.H));
+}
+function updateCam(dt){
+  if (!camT.on) return;
+  const k = 1 - Math.exp(-dt*7);
+  const ns = cam.s + (camT.s - cam.s)*k;
+  cam.ox += (camT.ox - cam.ox)*k; cam.oy += (camT.oy - cam.oy)*k; cam.s = ns;
+  if (Math.abs(camT.s - cam.s) < .002 && Math.abs(camT.ox - cam.ox) < .2 && Math.abs(camT.oy - cam.oy) < .2){ cam.s = camT.s; cam.ox = camT.ox; cam.oy = camT.oy; camT.on = false; }
+}
+const toCell = (px, py) => [(px - cam.ox) / cam.s, (py - cam.oy) / cam.s];
+function zoomAt(px, py, f){
+  camT.on = false;
+  const s = Math.max(fitScale()*.6, Math.min(40, cam.s*f)), [cx, cy] = toCell(px, py);
+  cam.s = s; cam.ox = px - cx*s; cam.oy = py - cy*s;
+}
+
+/* ---------- 开挖 ---------- */
+function newDig(seed){
+  const {W, H} = pickGrid(); siteKey = nextSite;
+  seed = seed ?? ((Math.random()*2**32) >>> 0);
+  G = E.create(W, H, seed, SITES[siteKey]);
+  off.width = W; off.height = H; img = octx.createImageData(W, H); img32 = new Uint32Array(img.data.buffer);
+  heat = new Float32Array(W*H);
+  mode = 'dig'; D.frames = 0; D.t0 = performance.now(); D.last = 0; D.panelAt = 0; D.turbo = false; SPECS = []; groups = []; selected = null; filterId = null; T = null; playDir = 0;
+  tView = 0; shownGen = -1; curFrame = null; tlDirty = true;
+  $('#siteCode').textContent = '#' + seed.toString(16).toUpperCase().padStart(8, '0').slice(0, 6);
+  $('#siteSize').textContent = SITES[siteKey].zh + ' · ' + Math.round(W*SITES[siteKey].w) + ' × ' + Math.round(H*SITES[siteKey].h) + ' 格';
+  $('#dDen').textContent = Math.round(SITES[siteKey].density*100) + '%';
+  $('#turboBtn').disabled = false; $('#turboBtn').textContent = '快进到平息';
+  $('#digKicker').textContent = '正在挖掘 · 等它平息';
+  showView('pvDig'); setTimelineEnabled(false);
+  fitCam(true); hideStamp();
+}
+
+function digFrame(){
+  const t0 = performance.now(); D.frames++;
+  // 按真实时间推进：头 0.8 秒每秒 60 代，看清沸腾，之后越跑越快（和帧率无关）
+  const el = (t0 - D.t0) / 1000, a = Math.max(0, el - .8);
+  const want = D.turbo ? Infinity : Math.floor(Math.min(el, .8)*60 + a*60 + a*a*900);
+  const gap = D.last ? t0 - D.last : 16; D.last = t0;
+  const budget = D.turbo ? 40 : Math.min(40, Math.max(14, gap*.5));   // 帧率低时每帧多算一点
+  while (G.gen < want && performance.now() - t0 < budget){
+    E.digStep(G);
+    if (E.isStable(G) || G.gen >= E.MAX_GEN){ finishDig(); return; }
+  }
+  if (t0 - (D.panelAt || 0) > 120){ D.panelAt = t0; updateDigPanel(); }
+  tlDirty = true;
+}
+function updateDigPanel(){
+  $('#dGen').textContent = G.gen.toLocaleString();
+  $('#dPop').textContent = G.pop[G.gen].toLocaleString();
+  $('#dAct').textContent = G.act[G.gen].toLocaleString();
+  $('#dEsc').textContent = G.escapes.length;
+}
+
+function finishDig(){
+  updateDigPanel();
+  G.final = G.gen; G.calm = E.isStable(G);
+  SPECS = E.census(G);
+  tView = G.final; shownGen = -1; mode = 'census'; revealT0 = performance.now(); revealTicks = 0;
+  const cx = G.W/2, cy = G.H/2, md = Math.hypot(cx, cy);
+  for (const s of SPECS) s.delay = Math.hypot(s.cx - cx, s.cy - cy) / md * 1400;
+  // 分组
+  const m = new Map();
+  for (const s of SPECS){ let g = m.get(s.sp.id); if (!g){ g = {sp: s.sp, items: []}; m.set(s.sp.id, g); } g.items.push(s); }
+  groups = [...m.values()].sort((a, b) => (a.sp.edge ? 1 : 0) - (b.sp.edge ? 1 : 0) || E.TIER_RANK[b.sp.tier] - E.TIER_RANK[a.sp.tier] || b.items.length - a.items.length);
+  for (const g of groups){ g.items.sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0); g.items[Math.floor(g.items.length / 2)].rep = true; }   // 每种挑一件常驻标签
+  // 标本柜
+  const cab = loadCab(); cab.digs++;
+  const code = $('#siteCode').textContent, fresh = [];
+  const bump = (sp, n) => {
+    if (sp.unknown){
+      const e = cab.unk[sp.key] || (cab.unk[sp.key] = {c: 0, first: code, code: sp.code, q: sp.q, kind: sp.kind, cells: sp.cells});
+      if (!e.c) fresh.push(sp); e.c += n;
+    } else {
+      const e = cab.sp[sp.id] || (cab.sp[sp.id] = {c: 0, first: code});
+      if (!e.c) fresh.push(sp); e.c += n;
+    }
+  };
+  for (const g of groups) if (g.sp.kind !== 'active' && !g.sp.edge) bump(g.sp, g.items.length);
+  const escG = escGroups(); for (const g of escG) bump(g.sp, g.items.length);
+  saveCab(cab);
+  const freshIds = new Set(fresh.map(s => s.id));
+  for (const g of groups) g.fresh = freshIds.has(g.sp.id);
+  for (const g of escG) g.fresh = freshIds.has(g.sp.id);
+  updateCabCount();
+  buildList(escG);
+  showView('pvList'); setTimelineEnabled(true); fitCam();
+  if (fresh.length) setTimeout(() => toast('新收进标本柜：' + fresh.slice(0, 4).map(s => s.unknown ? s.code : s.zh).join('、') + (fresh.length > 4 ? ' 等 ' + fresh.length + ' 种' : '')), 1600);
+  else toast(G.calm ? '平息了。地图上圈出来的就是留下的东西' : '跑满 ' + E.MAX_GEN.toLocaleString() + ' 代还没完全停下，先鉴定现在的样子');
+  tlDirty = true;
+}
+function escGroups(){
+  const m = new Map();
+  for (const e of G.escapes){ let g = m.get(e.sp.id); if (!g){ g = {sp: e.sp, items: []}; m.set(e.sp.id, g); } g.items.push(e); }
+  return [...m.values()].sort((a, b) => E.TIER_RANK[b.sp.tier] - E.TIER_RANK[a.sp.tier] || b.items.length - a.items.length);
+}
+
+/* ---------- 面板 ---------- */
+function showView(id){ for (const v of ['pvDig', 'pvList', 'pvDetail']) $('#' + v).hidden = v !== id; }
+const tierTag = t => `<span class="tag" style="color:var(${TIERS[t].v})">${TIERS[t].zh}</span>`;
+const kindText = sp => sp.kind === 'osc' ? '振荡器 · 周期 ' + sp.q : KIND_ZH[sp.kind];
+function buildList(escG){
+  const nSp = groups.length, nEsc = G.escapes.length;
+  $('#lKicker').textContent = (G.calm ? '第 ' + G.final.toLocaleString() + ' 代平息' : '跑满 ' + G.final.toLocaleString() + ' 代');
+  $('#lCount').textContent = SPECS.length;
+  const rare = SPECS.filter(s => E.TIER_RANK[s.sp.tier] >= 2 && !s.sp.edge).length;
+  $('#lStats').innerHTML = `
+    <div><dt>物种</dt><dd class="mono">${nSp}<small>种</small></dd></div>
+    <div><dt>飞出探方</dt><dd class="mono">${nEsc}<small>架</small></dd></div>
+    <div><dt>稀有以上</dt><dd class="mono">${rare}<small>件</small></dd></div>
+    <div><dt>平息用时</dt><dd class="mono">${G.final.toLocaleString()}<small>代</small></dd></div>`;
+  const L = $('#spList'); L.innerHTML = '';
+  if (!groups.length) L.innerHTML = '<div class="empty">什么都没留下：这块地的细胞全死光了。</div>';
+  for (const g of groups){
+    const b = document.createElement('button'); b.className = 'row'; b.dataset.id = g.sp.id;
+    b.innerHTML = `<canvas></canvas><div><div class="nm">${g.sp.unknown ? g.sp.code : g.sp.zh} ${tierTag(g.sp.tier)}${g.fresh ? '<span class="tag new">首次</span>' : ''}</div><div class="en">${g.sp.unknown ? KIND_ZH[g.sp.kind] + ' · ' + g.sp.n + ' 格' : g.sp.en + ' · ' + kindText(g.sp)}</div></div><div class="ct mono">×${g.items.length}</div>`;
+    drawMini(b.querySelector('canvas'), g.sp.phases[0], `var(${TIERS[g.sp.tier].v})`);
+    b.onclick = () => {
+      if (filterId === g.sp.id){ filterId = null; b.classList.remove('on'); return; }
+      filterId = g.sp.id; for (const r of L.children) r.classList.toggle('on', r === b);
+      if (g.items.length === 1) select(g.items[0], true);
+    };
+    b.ondblclick = () => select(g.items[0], true);
+    L.appendChild(b);
+  }
+  const EL = $('#escList'); EL.innerHTML = '';
+  if (!escG.length) EL.innerHTML = '<div class="empty">这块地没有飞船飞出去。</div>';
+  for (const g of escG){
+    const first = Math.min(...g.items.map(e => e.gen));
+    const d = document.createElement('div'); d.className = 'row';
+    d.innerHTML = `<canvas></canvas><div><div class="nm">${g.sp.zh} ${tierTag(g.sp.tier)}${g.fresh ? '<span class="tag new">首次</span>' : ''}</div><div class="en">${g.sp.en} · 最早第 ${first.toLocaleString()} 代飞离</div></div><div class="ct mono">×${g.items.length}</div>`;
+    drawMini(d.querySelector('canvas'), g.sp.phases[0], `var(${TIERS[g.sp.tier].v})`);
+    EL.appendChild(d);
+  }
+}
+
+function drawMini(c, cells, color, pad = 6){
+  const r = c.getBoundingClientRect(); const w = r.width || 44, h = r.height || 44, k = Math.min(2, window.devicePixelRatio || 1);
+  c.width = Math.round(w*k); c.height = Math.round(h*k);
+  const x = c.getContext('2d'); x.setTransform(k, 0, 0, k, 0, 0); x.clearRect(0, 0, w, h);
+  if (!cells || !cells.length) return;
+  let mx = 0, my = 0; for (let i = 0; i < cells.length; i += 2){ if (cells[i] > mx) mx = cells[i]; if (cells[i+1] > my) my = cells[i+1]; }
+  const cw = mx + 1, ch = my + 1, sz = Math.min(10, (w - pad*2) / cw, (h - pad*2) / ch);
+  const ox = (w - cw*sz) / 2, oy = (h - ch*sz) / 2, gap = sz >= 5 ? 1 : 0;
+  x.fillStyle = color.startsWith('var(') ? getComputedStyle(document.documentElement).getPropertyValue(color.slice(4, -1)) : color;
+  for (let i = 0; i < cells.length; i += 2) x.fillRect(ox + cells[i]*sz + gap/2, oy + cells[i+1]*sz + gap/2, sz - gap, sz - gap);
+}
+
+const colName = n => { let s = ''; n++; while (n > 0){ const r = (n - 1) % 26; s = String.fromCharCode(65 + r) + s; n = Math.floor((n - 1) / 26); } return s; };
+const posName = s => colName(Math.floor(s.cx / 10)) + '·' + (Math.floor(s.cy / 10) + 1);
+
+let dtAnim = null;
+function select(s, focus){
+  selected = s; T = null; hideStamp();
+  if (!s){ showView('pvList'); return; }
+  const sp = s.sp, g = groups.find(g => g.sp.id === sp.id), idx = g.items.indexOf(s);
+  $('#dtName').textContent = sp.edge ? '贴边残骸' : sp.unknown ? '未定名标本' : sp.zh;
+  $('#dtEn').textContent = sp.unknown ? sp.code : sp.en.toUpperCase();
+  $('#dtChips').innerHTML = tierTag(sp.tier) + `<span class="tag" style="color:var(--muted)">${kindText(sp)}</span>`;
+  $('#dtKv').innerHTML = `
+    <div><dt>成形于</dt><dd class="mono">${s.birth == null ? '—' : '约第 ' + s.birth.toLocaleString() + '<small>代</small>'}</dd></div>
+    <div><dt>出土位置</dt><dd class="mono">${posName(s)}<small>区</small></dd></div>
+    <div><dt>格子数</dt><dd class="mono">${s.n}<small>格</small></dd></div>
+    <div><dt>同种</dt><dd class="mono">${idx + 1}<small>/ ${g.items.length}</small></dd></div>`;
+  $('#dtFact').textContent = sp.fact;
+  $('#traceBtn').disabled = s.birth == null || s.birth <= 0;
+  $('#prevSame').disabled = $('#nextSame').disabled = g.items.length < 2;
+  showView('pvDetail');
+  const c = $('#dtCv'); let f = 0; clearInterval(dtAnim);
+  const ph = s.phases;
+  // 所有相位共用一个包围盒，动画不跳
+  let mx = 0, my = 0, minx = 1e9, miny = 1e9;
+  for (const p of ph) for (let i = 0; i < p.length; i += 2){ mx = Math.max(mx, p[i]); my = Math.max(my, p[i+1]); minx = Math.min(minx, p[i]); miny = Math.min(miny, p[i+1]); }
+  const draw = () => {
+    const p = ph[f % ph.length]; const k = Math.min(2, window.devicePixelRatio || 1); const r = c.getBoundingClientRect(); const w = r.width || 104, h = r.height || 104;
+    c.width = Math.round(w*k); c.height = Math.round(h*k); const x = c.getContext('2d'); x.setTransform(k, 0, 0, k, 0, 0);
+    const bw = mx - minx + 1, bh = my - miny + 1, sz = Math.min(12, (w - 24) / bw, (h - 24) / bh), ox = (w - bw*sz) / 2, oy = (h - bh*sz) / 2, gap = sz >= 5 ? 1 : 0;
+    x.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(TIERS[sp.tier].v);
+    for (let i = 0; i < p.length; i += 2) x.fillRect(ox + (p[i] - minx)*sz + gap/2, oy + (p[i+1] - miny)*sz + gap/2, sz - gap, sz - gap);
+    f++;
+  };
+  draw(); if (ph.length > 1) dtAnim = setInterval(draw, 380);
+  if (focus) focusBox(s.x0, s.y0, s.x1, s.y1, 14);
+  if (shownGen !== G.final && !playDir) { tView = G.final; }
+}
+
+/* ---------- 倒放来历 ---------- */
+function startTrace(){
+  const s = selected; if (!s || s.birth == null) return;
+  SND.init(); playDir = 0; updatePlayBtns();
+  T = {s, phase: 'rewind', wait: 0};
+  tView = G.final; hideStamp();
+  focusBox(s.x0, s.y0, s.x1, s.y1, 40);
+  toast('时间在往回走。盯住框里的它，看它是什么时候成形的');
+}
+function updateTrace(dt){
+  const s = T.s;
+  if (T.phase === 'rewind'){
+    const d = tView - s.birth, rate = Math.max(8, Math.min(1400, d*1.5));
+    tView = Math.max(s.birth, tView - rate*dt);
+    if (tView <= s.birth + 1e-6){
+      tView = s.birth; T.phase = 'birth'; T.wait = 1.8;
+      showStamp('成形', '第 ' + s.birth.toLocaleString() + ' 代'); SND.thud();
+    }
+  } else if (T.phase === 'birth'){
+    T.wait -= dt;
+    if (T.wait <= 0){ hideStamp(); T.phase = 'cone'; T.end = Math.max(0, s.birth - 60); }
+  } else if (T.phase === 'cone'){
+    tView = Math.max(T.end, tView - 12*dt);
+    if (tView <= T.end){
+      T.phase = 'done';
+      toast('再往前 ' + (s.birth - T.end) + ' 代：只有虚线框里的细胞来得及影响它。拖时间轴或按 ▶ 看它长出来');
+    }
+  }
+}
+function showStamp(a, b){ const st = $('#stamp'); st.innerHTML = a + '<small>' + b + '</small>'; st.classList.add('show'); }
+function hideStamp(){ $('#stamp').classList.remove('show'); }
+
+/* ---------- 每帧 ---------- */
+let lastNow = performance.now();
+function loop(now){
+  const dt = Math.min(.05, (now - lastNow) / 1000); lastNow = now;
+  if (G){
+    if (mode === 'dig') digFrame();
+    else {
+      if (T) updateTrace(dt);
+      else if (playDir){
+        tView += playDir*SPEEDS[speedIx]*dt;
+        if (tView <= 0){ tView = 0; playDir = 0; updatePlayBtns(); }
+        if (tView >= G.final){ tView = G.final; playDir = 0; updatePlayBtns(); }
+      }
+    }
+    updateCam(dt);
+    render(now);
+    if (tlDirty || mode !== 'dig') drawTimeline();
+  }
+  requestAnimationFrame(loop);
+}
+
+function paintCells(){
+  const N = G.N;
+  if (mode === 'dig'){
+    const cur = G.cur, ld = G.ld[0], tch = G.touched, g = G.gen;
+    for (let i = 0; i < N; i++){
+      const age = g - ld[i];
+      if (cur[i]) img32[i] = LUT_ALIVE[age > 14 ? 14 : age];
+      else if (tch[i]) img32[i] = LUT_DEAD[age > 10 ? 10 : age];
+      else img32[i] = 0;
+    }
+    return;
+  }
+  const t = Math.round(tView);
+  if (t !== shownGen){
+    const fr = E.frameAt(G, t);
+    if (curFrame && shownGen >= 0){
+      for (let i = 0; i < N; i++){ const h = heat[i]*.8; heat[i] = fr[i] !== curFrame[i] ? 1 : (h < .02 ? 0 : h); }
+    }
+    if (!curFrame) curFrame = new Uint8Array(N);
+    curFrame.set(fr); shownGen = t;
+  } else {
+    for (let i = 0; i < N; i++){ const h = heat[i]; if (h) heat[i] = h < .02 ? 0 : h*.9; }
+  }
+  const tch = G.touched;
+  for (let i = 0; i < N; i++){
+    const h = heat[i], hk = (h*16) | 0;
+    if (curFrame[i]) img32[i] = hk ? HEATA[hk] : FOSSIL;
+    else if (hk) img32[i] = HEATD[hk];
+    else img32[i] = tch[i] ? STAIN : 0;
+  }
+}
+
+function rr(x, y, w, h, r){ ctx.beginPath(); ctx.roundRect ? ctx.roundRect(x, y, w, h, r) : ctx.rect(x, y, w, h); }
+
+function render(now){
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, CW, CH);
+  const s = cam.s, ox = cam.ox, oy = cam.oy, W = G.W, H = G.H;
+  // 探方底色和网格
+  ctx.fillStyle = COL['--site']; ctx.fillRect(ox, oy, W*s, H*s);
+  if (s*10 >= 16){
+    ctx.strokeStyle = COL['--gridline']; ctx.lineWidth = 1; ctx.beginPath();
+    for (let x = 10; x < W; x += 10){ const px = Math.round(ox + x*s) + .5; ctx.moveTo(px, oy); ctx.lineTo(px, oy + H*s); }
+    for (let y = 10; y < H; y += 10){ const py = Math.round(oy + y*s) + .5; ctx.moveTo(ox, py); ctx.lineTo(ox + W*s, py); }
+    ctx.stroke();
+  }
+  paintCells(); octx.putImageData(img, 0, 0);
+  const atEnd = mode !== 'dig' && Math.round(tView) === G.final;
+  if (atEnd && !T){   // 每件标本清理出一个浅色小坑
+    const el = now - revealT0; ctx.fillStyle = COL['--bg'];
+    for (const sp of SPECS){
+      const a = Math.max(0, Math.min(1, (el - sp.delay) / 260)); if (!a) continue;
+      const pad = Math.max(2, s*.9);
+      ctx.globalAlpha = a*(filterId && sp.sp.id !== filterId ? .25 : .8);
+      rr(ox + sp.x0*s - pad, oy + sp.y0*s - pad, (sp.x1 - sp.x0 + 1)*s + pad*2, (sp.y1 - sp.y0 + 1)*s + pad*2, Math.min(8, pad + 3)); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  ctx.imageSmoothingEnabled = false; ctx.drawImage(off, ox, oy, W*s, H*s);
+  // 探方边框和桩号
+  ctx.strokeStyle = COL['--muted']; ctx.globalAlpha = .55; ctx.lineWidth = 1; ctx.strokeRect(Math.round(ox) + .5, Math.round(oy) + .5, Math.round(W*s), Math.round(H*s)); ctx.globalAlpha = 1;
+  if (s*10 >= 16){
+    ctx.fillStyle = COL['--muted']; ctx.font = '10px ' + getComputedStyle(document.body).fontFamily; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+    for (let c = 0; c*10 < W; c++){ const px = ox + (c*10 + 5)*s; if (px > -20 && px < CW + 20 && oy > 12) ctx.fillText(colName(c), px, oy - 3); }
+    ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+    for (let r = 0; r*10 < H; r++){ const py = oy + (r*10 + 5)*s; if (py > -20 && py < CH + 20 && ox > 16) ctx.fillText(r + 1, ox - 4, py); }
+  }
+  if (mode === 'dig') return;
+
+  // 标本圈
+  const labels = [];
+  if (atEnd && !T){
+    const el = now - revealT0;
+    for (const sp of SPECS){
+      const a = Math.max(0, Math.min(1, (el - sp.delay) / 260));
+      if (!a) continue;
+      if (a < 1 && sp.delay > revealTicks){ revealTicks = sp.delay + 40; SND.tick(520 + 140*E.TIER_RANK[sp.sp.tier], .025, .05); }
+      const dim = filterId && sp.sp.id !== filterId, isSel = selected === sp;
+      const pad = Math.max(2, s*.9), x = ox + sp.x0*s - pad, y = oy + sp.y0*s - pad, w = (sp.x1 - sp.x0 + 1)*s + pad*2, h = (sp.y1 - sp.y0 + 1)*s + pad*2;
+      const grow = (1 - a)*6;
+      ctx.globalAlpha = (dim ? .18 : .9)*a;
+      ctx.strokeStyle = COL[TIERS[sp.sp.tier].v]; ctx.lineWidth = isSel ? 2.5 : (E.TIER_RANK[sp.sp.tier] >= 2 ? 1.8 : 1.3);
+      ctx.setLineDash(sp.sp.unknown ? [3, 3] : []);
+      rr(x - grow, y - grow, w + grow*2, h + grow*2, Math.min(8, pad + 3)); ctx.stroke();
+      ctx.setLineDash([]); ctx.globalAlpha = 1;
+      const rank = E.TIER_RANK[sp.sp.tier];
+      if (a === 1 && !dim && (isSel || (filterId && sp.sp.id === filterId) || rank >= 2 || sp.rep || s >= 11)) labels.push({sp, x: x + w/2, y: y - 4, pri: isSel ? 99 : rank + (sp.rep ? .5 : 0)});
+    }
+    // 飞船出口
+    if (!filterId) drawEscapes(Math.min(1, el / 1600));
+  }
+  // 选中 / 倒放中的标本
+  const focus = T ? T.s : selected;
+  if (focus && (!atEnd || T)){
+    const pad = Math.max(2, s*.6);
+    const x = ox + focus.x0*s - pad, y = oy + focus.y0*s - pad, w = (focus.x1 - focus.x0 + 1)*s + pad*2, h = (focus.y1 - focus.y0 + 1)*s + pad*2;
+    const t = Math.round(tView), formed = focus.birth != null && t >= focus.birth;
+    ctx.strokeStyle = COL['--accent']; ctx.lineWidth = 2; ctx.globalAlpha = formed ? 1 : .55; rr(x, y, w, h, 6); ctx.stroke(); ctx.globalAlpha = 1;
+    labels.push({sp: focus, x: x + w/2, y: y - 4, pri: 99, extra: formed ? '' : '尚未成形'});
+    // 因果范围：往前每一代向外扩一格
+    if (focus.birth != null && t < focus.birth){
+      const r = focus.birth - t;
+      const cx0 = ox + (focus.x0 - r)*s, cy0 = oy + (focus.y0 - r)*s, cw = (focus.x1 - focus.x0 + 1 + 2*r)*s, chh = (focus.y1 - focus.y0 + 1 + 2*r)*s;
+      ctx.setLineDash([6, 5]); ctx.strokeStyle = COL['--accent']; ctx.lineWidth = 1.5; ctx.globalAlpha = .85;
+      ctx.strokeRect(cx0, cy0, cw, chh); ctx.setLineDash([]); ctx.globalAlpha = 1;
+      pill('能影响它的范围 · 往前 ' + r + ' 代', cx0 + 6, cy0 + 6, 'left', 'top', COL['--accent']);
+    }
+  }
+  drawLabels(labels);
+}
+
+function pill(text, x, y, align, base, dot){
+  ctx.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
+  const w = ctx.measureText(text).width + (dot ? 26 : 16), h = 22;
+  let bx = align === 'center' ? x - w/2 : align === 'left' ? x : x - w; let by = base === 'bottom' ? y - h : y;
+  bx = Math.max(4, Math.min(CW - w - 4, bx)); by = Math.max(4, Math.min(CH - h - 4, by));
+  ctx.fillStyle = COL['--chip']; ctx.globalAlpha = .94; rr(bx, by, w, h, 11); ctx.fill(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = COL['--line']; ctx.lineWidth = 1; ctx.stroke();
+  if (dot){ ctx.fillStyle = dot; ctx.beginPath(); ctx.arc(bx + 12, by + h/2, 4, 0, 7); ctx.fill(); }
+  ctx.fillStyle = COL['--ink']; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(text, bx + (dot ? 21 : 8), by + h/2 + .5);
+  return {x: bx, y: by, w, h};
+}
+function drawLabels(list){
+  list.sort((a, b) => b.pri - a.pri);
+  const placed = [];
+  ctx.font = '600 12px ' + getComputedStyle(document.body).fontFamily;
+  for (const l of list){
+    const sp = l.sp.sp, text = (sp.unknown ? sp.code : sp.zh) + (l.extra ? ' · ' + l.extra : '');
+    const w = ctx.measureText(text).width + 26, h = 22, x = l.x - w/2, y = l.y - h;
+    if (l.pri < 99 && placed.some(p => x < p.x + p.w + 4 && x + w + 4 > p.x && y < p.y + p.h + 3 && y + h + 3 > p.y)) continue;
+    placed.push(pill(text, l.x, l.y, 'center', 'bottom', COL[TIERS[sp.tier].v]));
+  }
+}
+function drawEscapes(a){
+  if (!G.escapes.length || a <= 0) return;
+  const s = cam.s, ox = cam.ox, oy = cam.oy, cx = G.W/2, cy = G.H/2;
+  ctx.globalAlpha = .85*a;
+  for (const e of G.escapes){
+    let dx = e.x - cx, dy = e.y - cy; const L = Math.hypot(dx, dy) || 1; dx /= L; dy /= L;
+    const px = ox + (e.x + .5)*s, py = oy + (e.y + .5)*s, len = 14;
+    ctx.strokeStyle = COL[TIERS[e.sp.tier].v]; ctx.fillStyle = ctx.strokeStyle; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(px - dx*len, py - dy*len); ctx.lineTo(px, py); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(px + dx*5, py + dy*5); ctx.lineTo(px - dy*4 - dx*2, py + dx*4 - dy*2); ctx.lineTo(px + dy*4 - dx*2, py - dx*4 - dy*2); ctx.closePath(); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- 时间轴 ---------- */
+const tlCv = $('#tlCv'), tlCtx = tlCv.getContext('2d'), tlTrack = $('#tlTrack');
+let tlW = 0, tlH = 0;
+function drawTimeline(){
+  const r = tlTrack.getBoundingClientRect(), k = dpr;
+  if (Math.round(r.width*k) !== tlCv.width || Math.round(r.height*k) !== tlCv.height){ tlCv.width = Math.round(r.width*k); tlCv.height = Math.round(r.height*k); tlDirty = true; }
+  tlW = r.width; tlH = r.height;
+  const total = mode === 'dig' ? Math.max(G.gen*1.12, 300) : G.final;
+  if (tlDirty){
+    tlDirty = false;
+    const c = tlCtx; c.setTransform(k, 0, 0, k, 0, 0); c.clearRect(0, 0, tlW, tlH);
+    const last = mode === 'dig' ? G.gen : G.final, cols = Math.max(1, Math.floor(tlW));
+    let maxA = 1, maxP = 1; for (let g = 0; g <= last; g++){ if (G.act[g] > maxA) maxA = G.act[g]; if (G.pop[g] > maxP) maxP = G.pop[g]; }
+    const hot = COL['--hot'], fossil = COL['--fossil'];
+    for (let x = 0; x < cols; x++){
+      const g0 = Math.floor(x / cols*total), g1 = Math.min(last, Math.floor((x + 1) / cols*total));
+      if (g0 > last) break;
+      let a = 0, n = 0; for (let g = g0; g <= Math.max(g0, g1); g++){ a += G.act[g]; n++; }
+      c.fillStyle = hot; c.globalAlpha = .08 + .72*Math.sqrt(a / n / maxA); c.fillRect(x, 0, 1, tlH);
+    }
+    c.globalAlpha = .9; c.strokeStyle = fossil; c.lineWidth = 1.2; c.beginPath();
+    for (let x = 0; x < cols; x++){
+      const g = Math.min(last, Math.floor(x / cols*total)); if (g > last) break;
+      const y = tlH - 4 - (G.pop[g] / maxP)*(tlH - 10); x ? c.lineTo(x, y) : c.moveTo(x, y);
+      if (Math.floor(x / cols*total) >= last) break;
+    }
+    c.stroke(); c.globalAlpha = 1;
+    if (mode !== 'dig'){
+      c.fillStyle = COL['--muted'];
+      for (const e of G.escapes){ const x = e.gen / total*tlW; c.fillRect(x - .5, tlH - 5, 1, 5); }
+      const f = T ? T.s : selected;
+      if (f && f.birth != null){ const x = f.birth / total*tlW; c.fillStyle = COL['--accent']; c.fillRect(x - 1, 0, 2, tlH); c.beginPath(); c.moveTo(x - 5, 0); c.lineTo(x + 5, 0); c.lineTo(x, 6); c.fill(); }
+    }
+  }
+  const t = mode === 'dig' ? G.gen : Math.round(tView);
+  $('#tlThumb').style.left = (t / total*100) + '%';
+  $('#tlRead').innerHTML = mode === 'dig' ? '第 <b>' + t.toLocaleString() + '</b> 代' : '第 <b>' + t.toLocaleString() + '</b> / ' + G.final.toLocaleString() + ' 代';
+}
+let tlLastSel = null;
+setInterval(() => { const f = T ? T.s : selected; if (f !== tlLastSel){ tlLastSel = f; tlDirty = true; } }, 120);
+
+function setTimelineEnabled(on){
+  tlTrack.classList.toggle('off', !on);
+  for (const id of ['tlStart', 'tlBack', 'tlPause', 'tlFwd', 'tlEnd', 'tlSpd']) $('#' + id).disabled = !on;
+  updatePlayBtns();
+}
+function updatePlayBtns(){ $('#tlBack').classList.toggle('on', playDir < 0); $('#tlFwd').classList.toggle('on', playDir > 0); }
+function stopTrace(){ if (T){ T = null; hideStamp(); } }
+function play(dir){ SND.init(); stopTrace(); if (dir > 0 && Math.round(tView) >= G.final) tView = 0; if (dir < 0 && tView <= 0) tView = G.final; playDir = playDir === dir ? 0 : dir; updatePlayBtns(); }
+$('#tlBack').onclick = () => play(-1);
+$('#tlFwd').onclick = () => play(1);
+$('#tlPause').onclick = () => { stopTrace(); playDir = 0; updatePlayBtns(); };
+$('#tlStart').onclick = () => { stopTrace(); playDir = 0; tView = 0; updatePlayBtns(); };
+$('#tlEnd').onclick = () => { stopTrace(); playDir = 0; tView = G.final; updatePlayBtns(); revealT0 = performance.now() - 5000; };
+$('#tlSpd').onclick = () => { speedIx = (speedIx + 1) % SPEEDS.length; $('#tlSpd').textContent = [1, 4, 16][speedIx] + '×'; };
+let scrubbing = false;
+function scrubTo(e){ const r = tlTrack.getBoundingClientRect(); tView = Math.max(0, Math.min(G.final, Math.round((e.clientX - r.left) / r.width*G.final))); }
+tlTrack.addEventListener('pointerdown', e => { if (mode === 'dig') return; stopTrace(); playDir = 0; updatePlayBtns(); scrubbing = true; tlTrack.setPointerCapture(e.pointerId); scrubTo(e); });
+tlTrack.addEventListener('pointermove', e => { if (scrubbing) scrubTo(e); });
+tlTrack.addEventListener('pointerup', () => { scrubbing = false; if (Math.round(tView) === G.final) revealT0 = performance.now() - 5000; });
+
+/* ---------- 画面交互 ---------- */
+const ptrs = new Map(); let drag = null, pinch = null;
+const tip = $('#tip');
+function specAt(px, py){
+  if (mode === 'dig' || !SPECS.length) return null;
+  const [x, y] = toCell(px, py); let best = null, ba = 1e9;
+  const m = Math.max(1, 6 / cam.s);
+  for (const s of SPECS){
+    if (x >= s.x0 - m && x <= s.x1 + 1 + m && y >= s.y0 - m && y <= s.y1 + 1 + m){ const a = (s.x1 - s.x0 + 1)*(s.y1 - s.y0 + 1); if (a < ba){ ba = a; best = s; } }
+  }
+  return best;
+}
+stage.addEventListener('pointerdown', e => {
+  SND.init(); stage.setPointerCapture(e.pointerId);
+  ptrs.set(e.pointerId, {x: e.offsetX, y: e.offsetY});
+  if (ptrs.size === 1) drag = {x: e.offsetX, y: e.offsetY, moved: false};
+  else if (ptrs.size === 2){ const [a, b] = [...ptrs.values()]; pinch = {d: Math.hypot(a.x - b.x, a.y - b.y), s: cam.s}; drag = null; }
+});
+stage.addEventListener('pointermove', e => {
+  const p = ptrs.get(e.pointerId);
+  if (p){
+    const dx = e.offsetX - p.x, dy = e.offsetY - p.y; p.x = e.offsetX; p.y = e.offsetY;
+    if (pinch && ptrs.size === 2){
+      const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y);
+      zoomAt((a.x + b.x)/2, (a.y + b.y)/2, (pinch.s*d / pinch.d) / cam.s); return;
+    }
+    if (drag){
+      if (Math.abs(e.offsetX - drag.x) + Math.abs(e.offsetY - drag.y) > 4) drag.moved = true;
+      if (drag.moved){ camT.on = false; cam.ox += dx; cam.oy += dy; stage.classList.add('dragging'); tip.classList.remove('show'); }
+    }
+    return;
+  }
+  const s = specAt(e.offsetX, e.offsetY);
+  stage.classList.toggle('pick', !!s);
+  if (s){
+    tip.innerHTML = (s.sp.unknown ? s.sp.code : s.sp.zh) + `<small>${posName(s)} 区${s.birth != null ? ' · 约第 ' + s.birth.toLocaleString() + ' 代成形' : ''}</small>`;
+    tip.style.left = Math.min(CW - tip.offsetWidth - 8, e.offsetX + 14) + 'px'; tip.style.top = Math.max(8, e.offsetY - 34) + 'px'; tip.classList.add('show');
+  } else tip.classList.remove('show');
+});
+function endPtr(e){
+  const wasDrag = drag && drag.moved, single = ptrs.size === 1 && !pinch;
+  ptrs.delete(e.pointerId); stage.classList.remove('dragging');
+  if (ptrs.size < 2) pinch = null;
+  if (single && drag && !wasDrag && e.type === 'pointerup'){
+    const s = specAt(e.offsetX, e.offsetY);
+    if (s){ stopTrace(); playDir = 0; updatePlayBtns(); select(s, false); tlDirty = true; }
+    else if (selected && mode !== 'dig' && !T){ selected = null; showView('pvList'); }
+  }
+  if (!ptrs.size) drag = null;
+}
+stage.addEventListener('pointerup', endPtr);
+stage.addEventListener('pointercancel', endPtr);
+stage.addEventListener('pointerleave', () => tip.classList.remove('show'));
+stage.addEventListener('wheel', e => { e.preventDefault(); zoomAt(e.offsetX, e.offsetY, Math.exp(-e.deltaY*.0016)); }, {passive: false});
+stage.addEventListener('dblclick', e => { if (!specAt(e.offsetX, e.offsetY)) fitCam(); });
+$('#fitBtn').onclick = () => fitCam();
+
+/* ---------- 按钮 ---------- */
+$('#newBtn').onclick = () => { SND.init(); newDig(); };
+$('#turboBtn').onclick = () => { SND.init(); D.turbo = true; $('#turboBtn').disabled = true; $('#turboBtn').textContent = '快进中…'; };
+for (const b of $('#sizeSeg').children) b.onclick = () => { nextSite = b.dataset.s; for (const x of $('#sizeSeg').children) x.classList.toggle('on', x === b); toast('下一块地用' + SITES[nextSite].zh + '，点「换一块地」开挖'); };
+$('#dtBack').onclick = () => { stopTrace(); selected = null; clearInterval(dtAnim); showView('pvList'); tlDirty = true; };
+$('#traceBtn').onclick = startTrace;
+function sameStep(d){ if (!selected) return; const g = groups.find(g => g.sp.id === selected.sp.id), i = g.items.indexOf(selected); select(g.items[(i + d + g.items.length) % g.items.length], true); tlDirty = true; }
+$('#prevSame').onclick = () => sameStep(-1);
+$('#nextSame').onclick = () => sameStep(1);
+$('#muteBtn').onclick = () => { SND.on = !SND.on; $('#muteBtn').style.opacity = SND.on ? 1 : .4; if (SND.on){ SND.init(); SND.tick(660); } };
+addEventListener('keydown', e => {
+  if ($('#modal').classList.contains('show')){ if (e.key === 'Escape') closeModal(); return; }
+  if (!G || mode === 'dig') return;
+  if (e.key === ' '){ e.preventDefault(); if (playDir){ playDir = 0; updatePlayBtns(); } else play(Math.round(tView) >= G.final ? -1 : 1); }
+  else if (e.key === 'ArrowLeft'){ stopTrace(); playDir = 0; tView = Math.max(0, Math.round(tView) - (e.shiftKey ? 10 : 1)); updatePlayBtns(); }
+  else if (e.key === 'ArrowRight'){ stopTrace(); playDir = 0; tView = Math.min(G.final, Math.round(tView) + (e.shiftKey ? 10 : 1)); updatePlayBtns(); }
+  else if (e.key === 'Home') $('#tlStart').onclick();
+  else if (e.key === 'End') $('#tlEnd').onclick();
+  else if (e.key === 'Escape' && selected) $('#dtBack').onclick();
+});
+
+let toastTimer = 0;
+function toast(t, ms = 3800){ const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), ms); }
+
+/* ---------- 弹窗：标本柜、怎么玩 ---------- */
+const modal = $('#modal'), sheet = $('#sheet');
+function openModal(html){ sheet.innerHTML = html; modal.classList.add('show'); sheet.scrollTop = 0; }
+function closeModal(){ modal.classList.remove('show'); }
+modal.addEventListener('pointerdown', e => { if (e.target === modal) closeModal(); });
+function updateCabCount(){ const c = loadCab(); $('#cabCount').textContent = Object.values(c.sp).filter(e => e.c).length + Object.keys(c.unk).length; }
+
+function openCabinet(){
+  const c = loadCab();
+  const all = E.SPECIES.slice().sort((a, b) => E.TIER_RANK[a.tier] - E.TIER_RANK[b.tier]);
+  const got = all.filter(s => c.sp[s.id]?.c).length, unk = Object.entries(c.unk);
+  openModal(`<button class="btn icon close" data-close>✕</button>
+    <h2>标本柜</h2>
+    <p class="sub">图鉴收集 <b>${got}</b> / ${all.length} 种，另有 <b>${unk.length}</b> 种未定名标本。一共挖过 ${c.digs} 块地。<br>大探方里东西多，更容易碰到珍稀物种；未定名的大多是几样东西挨在一起长成的组合体。</p>
+    <div class="cab-grid" id="cabGrid"></div>
+    ${unk.length ? '<h3>未定名标本</h3><div class="cab-grid" id="cabUnk"></div>' : ''}
+    <div class="cab-foot"><span>收藏只存在这台设备的浏览器里。</span><button class="btn" id="cabClear">清空标本柜</button></div>`);
+  const grid = $('#cabGrid');
+  for (const s of all){
+    const e = c.sp[s.id], d = document.createElement('div'); d.className = 'card' + (e?.c ? '' : ' lock');
+    d.innerHTML = `<canvas></canvas><div class="nm">${e?.c ? s.zh : '？？？'}</div><div class="en">${e?.c ? s.en : kindText(s)}</div>${tierTag(s.tier)}<div class="ct">${e?.c ? '共 ' + e.c + ' 件 · 首见 ' + e.first : '还没挖到'}</div>`;
+    grid.appendChild(d); drawMini(d.querySelector('canvas'), s.phases[0], e?.c ? `var(${TIERS[s.tier].v})` : COL['--line'], 8);
+  }
+  if (unk.length){
+    const ug = $('#cabUnk');
+    for (const [, e] of unk.sort((a, b) => b[1].c - a[1].c)){
+      const d = document.createElement('div'); d.className = 'card';
+      d.innerHTML = `<canvas></canvas><div class="nm">${e.code}</div><div class="en">${e.kind === 'osc' ? '振荡器 · 周期 ' + e.q : KIND_ZH[e.kind] || ''}</div>${tierTag('unknown')}<div class="ct">共 ${e.c} 件 · 首见 ${e.first}</div>`;
+      ug.appendChild(d); drawMini(d.querySelector('canvas'), e.cells, 'var(--t5)', 8);
+    }
+  }
+  sheet.querySelector('[data-close]').onclick = closeModal;
+  const cl = $('#cabClear'); let armed = false;
+  cl.onclick = () => { if (!armed){ armed = true; cl.textContent = '再点一次确认清空'; return; } saveCab({v: 1, digs: 0, sp: {}, unk: {}}); updateCabCount(); openCabinet(); };
+}
+function openHelp(){
+  openModal(`<button class="btn icon close" data-close>✕</button>
+    <h2>怎么玩</h2>
+    <p class="sub">康威生命游戏是 1970 年数学家 John Conway 设计的「零玩家游戏」：只决定开局，之后全靠规则自己演化。</p>
+    <h3>两条规则</h3>
+    <ul><li>活格子周围 8 个邻居里有 2 个或 3 个活的，它就活下去，否则死掉。</li><li>死格子周围正好有 3 个活邻居，它就诞生。</li></ul>
+    <h3>这一页做了什么</h3>
+    <ul>
+      <li><b>挖掘</b>：在探方中间随机撒一片细胞，一直跑到整片区域都不再变（或者只剩来回循环的东西）。</li>
+      <li><b>鉴定</b>：把剩下的每个结构认出来、圈起来，按图鉴命名。飞船不会停，飞到探方边上就收走，记成「飞出探方」。</li>
+      <li><b>测年</b>：每个格子都记着它最后一次变化是在哪一代，由此推出标本约成形于第几代。</li>
+      <li><b>倒放</b>：点一件标本，再点「倒放它的来历」，时间往回走到它成形的那一代，再往前，虚线框标出还来得及影响它的范围（每往前一代向外扩一格，信息在这个世界里一代最多走一格）。</li>
+    </ul>
+    <p class="sub" style="margin-top:14px">规则本身没法倒着推（很多局面会变成同一个结果），倒放是从存下来的关键帧往后重算出来的。</p>
+    <h3>图例</h3>
+    <div class="legend">
+      <span class="sw" style="background:var(--hot)"></span><span>正在变动的格子</span>
+      <span class="sw" style="background:var(--fossil)"></span><span>稳定的格子（化石）</span>
+      <span class="sw" style="background:var(--stain)"></span><span>曾经有过生命的地方</span>
+      ${Object.values(TIERS).map(t => `<span class="sw" style="border:2px solid var(${t.v})"></span><span>${t.zh}</span>`).join('')}
+    </div>
+    <h3>操作</h3>
+    <ul><li>滚轮或双指缩放，拖动平移，双击空白处看全图。</li><li>空格播放 / 暂停，← → 逐代，按住 Shift 一次走 10 代。</li></ul>`);
+  sheet.querySelector('[data-close]').onclick = closeModal;
+}
+$('#cabBtn').onclick = openCabinet;
+$('#helpBtn').onclick = openHelp;
+
+/* ---------- 启动 ---------- */
+readColors();
+addEventListener('resize', resize);
+resize();
+updateCabCount();
+newDig();
+requestAnimationFrame(loop);
+setTimeout(() => { if (mode === 'dig') toast('随机撒下的细胞正在演化。等它平息，就来鉴定留下的「化石」', 4200); }, 400);
+})();
+</script>
+</body>
+</html>
