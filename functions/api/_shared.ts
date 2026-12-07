@@ -2,14 +2,17 @@
  * Shared helpers for the Pages Functions under /api.
  *
  * Bindings (set on the Cloudflare Pages project `acqz`, not in this repo):
- *   DB  -> D1 database `acqz-site` (tables: counters, likes, ask_quota)
- *   AI  -> Workers AI
+ *   DB          -> D1 database `acqz-site` (tables: counters, likes, ask_quota,
+ *                  vocab_cards, vocab_meta; vocab schema in functions/api/vocab/schema.sql)
+ *   AI          -> Workers AI
+ *   VOCAB_TOKEN -> secret, the sync passphrase of the /vocab/ word cards (production only)
  */
 
 export interface Env {
   DB: D1Database;
   AI: { run(model: string, input: unknown): Promise<any> };
   ASSETS: { fetch(input: Request | string): Promise<Response> };
+  VOCAB_TOKEN?: string;
 }
 
 // Minimal D1 typings so this folder does not need @cloudflare/workers-types.
