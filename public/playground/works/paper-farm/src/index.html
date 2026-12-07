@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>纸间农场</title>
+<link rel="icon" href="data:,">
+<!-- 纸间农场: a pop-up papercraft farm. The world is three.js (world.js on the papercraft harness), the rules and the
+     paper UI are game.js; the flat 2D version this grew from is flat.html. Serve this folder over http and open it.
+     URL switches: ?fresh ?nosave ?season=0-3 ?hour=17.5 ?wx=rain ?demo ?ui=0 ?speed=0 ?capture -->
+<style>
+/* paper UI (papercraft references/paper-ui.md): ink not black, cream not white, cards with a cut edge and two shadows */
+:root {
+  --ink: #5a3a28; --ink-soft: rgba(90,58,40,.8); --page: #efe0c2; --page-2: #e4d2ae; --core: #fbf6ea; --accent: #a4512f;
+  --light: #ffc45a; --edge: #d2bb8e;
+  --cut: inset 1px 1px 0 rgb(251 246 234 / .75), 0 0 0 1px rgb(74 44 34 / .8), 1px 1px 0 1px rgb(74 44 34 / .8);
+  --contact: 2px 3px 2px rgb(40 24 14 / .45); --cast: 8px 12px 18px rgb(40 24 14 / .28);
+  --paper: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='256' height='256'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9 .6' numOctaves='2' seed='7' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .24 0 0 0 0 .15 .4 0 0 0 -.16'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E");
+  --serif: "Songti SC", "STSong", "Noto Serif SC", "Source Han Serif SC", "SimSun", Georgia, serif;
+  --brush: "Kaiti SC", "STKaiti", "KaiTi", "Songti SC", Georgia, serif;
+}
+* { box-sizing: border-box; min-width: 0; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: #2a1a12; color: var(--ink); font: 15px/1.5 var(--serif); }
+canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.noui .ui { display: none !important; }
+.card { background: var(--paper), var(--page); border-radius: 3px 5px 4px 6px; box-shadow: var(--cut), 1px 2px 0 var(--edge), var(--contact), var(--cast); }
+
+/* the HUD: paper tags pinned along the top left */
+#hud { position: fixed; z-index: 10; top: max(12px, env(safe-area-inset-top)); left: max(12px, env(safe-area-inset-left)); display: flex; flex-wrap: wrap; gap: 9px 10px; max-width: min(760px, calc(100vw - 90px)); pointer-events: none; }
+.tag { display: flex; align-items: center; gap: 7px; padding: 5px 11px; white-space: nowrap; font-size: 14px; }
+.tag:nth-child(odd) { transform: rotate(-.8deg); } .tag:nth-child(even) { transform: rotate(.7deg); }
+.tag b { font: 700 19px/1 var(--brush); }
+.tag .soft { color: var(--ink-soft); font-size: 13px; }
+.tag svg { width: 22px; height: 22px; }
+#hClock { font: 700 22px/1 var(--brush); font-variant-numeric: tabular-nums; min-width: 66px; justify-content: center; }
+.bar { display: block; width: 84px; height: 9px; background: var(--page-2); border-radius: 2px 5px 3px 4px; overflow: hidden; box-shadow: inset 0 0 0 1px rgb(74 44 34 / .45); }
+.bar i { display: block; height: 100%; background: #7d9a4a; transition: width .3s; }
+
+/* the weather table: a card on the right (folds away to a tab on smaller screens) */
+#panelToggle { position: fixed; z-index: 11; top: max(12px, env(safe-area-inset-top)); right: max(12px, env(safe-area-inset-right)); font: 700 15px/1 var(--brush); color: var(--ink); border: 0; padding: 9px 12px; cursor: pointer; }
+#panel { position: fixed; z-index: 10; top: calc(max(12px, env(safe-area-inset-top)) + 46px); right: max(12px, env(safe-area-inset-right)); width: 292px; max-height: calc(100dvh - 210px); overflow: auto; padding: 16px 16px 14px; transform: rotate(.4deg); display: none; }
+#panel.open { display: block; }
+#panel h2 { margin: 0 0 8px; font: 700 21px/1.1 var(--brush); letter-spacing: .06em; }
+#panel h3 { margin: 14px 0 7px; font-size: 13px; font-weight: 600; color: var(--ink-soft); letter-spacing: .08em; }
+.wxnow { display: flex; gap: 10px; align-items: center; }
+.wxnow svg { width: 44px; height: 44px; flex: none; }
+.wxnow b { font: 700 24px/1 var(--brush); }
+.wxnow div { font-size: 13px; color: var(--ink-soft); }
+dl.meters { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 10px 0 0; font-size: 14px; }
+dl.meters dt { color: var(--ink-soft); } dl.meters dd { margin: 0; font-variant-numeric: tabular-nums; }
+.forecast { margin-top: 10px; padding: 7px 10px; background: rgb(90 58 40 / .08); font-size: 14px; display: flex; gap: 8px; align-items: center; border-radius: 2px; }
+.forecast svg { width: 24px; height: 24px; flex: none; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 3px; border: 0; font: inherit; font-size: 13.5px; padding: 4px 9px 4px 6px; background: var(--page-2); color: var(--ink); border-radius: 3px 5px 3px 4px; cursor: pointer; min-height: 32px; box-shadow: 0 0 0 1px rgb(74 44 34 / .35), 1px 2px 0 rgb(74 44 34 / .25); }
+.chip svg { width: 19px; height: 19px; }
+.chip.on { background: var(--accent); color: var(--core); box-shadow: 0 0 0 1px rgb(74 44 34 / .7); transform: translateY(1px); }
+.row2 { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; }
+select { font: inherit; font-size: 15px; padding: 4px 8px; background: var(--page-2); color: var(--ink); border: 0; border-radius: 3px; box-shadow: 0 0 0 1px rgb(74 44 34 / .35); }
+
+/* buttons press like card */
+.btn { font: 600 14px/1 var(--serif); letter-spacing: .08em; color: var(--ink); background: var(--paper), var(--page); border: 0; border-radius: 3px 4px 3px 5px; padding: .7em 1.1em; cursor: pointer; min-height: 36px;
+       box-shadow: var(--cut), 1px 2px 0 var(--edge), var(--contact); transition: transform .08s, box-shadow .08s; }
+.btn:hover { transform: translateY(-1px); }
+.btn:active { transform: translate(1px, 2px); box-shadow: var(--cut), 1px 1px 1px rgb(74 44 34 / .45); }
+.btn.primary { background: var(--accent); color: var(--core); }
+.btn.small { font-size: 13px; padding: .55em .85em; min-height: 32px; }
+.btn:disabled { opacity: .45; box-shadow: none; transform: none; cursor: not-allowed; }
+.slot:focus-visible, .chip:focus-visible, .btn:focus-visible, #panelToggle:focus-visible, select:focus-visible { outline: 2px dashed var(--ink); outline-offset: 3px; }
+
+/* the dock: the tool cards along the bottom, the tool's line and the bag */
+#dock { position: fixed; z-index: 10; left: 50%; bottom: max(12px, env(safe-area-inset-bottom)); transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 20px); }
+#toolbar { display: flex; gap: 7px; flex-wrap: wrap; justify-content: center; }
+.slot { position: relative; width: 54px; height: 54px; border: 0; background: var(--paper), var(--page); border-radius: 3px 5px 4px 5px; cursor: pointer; padding: 0; display: grid; place-items: center; color: var(--ink); font: inherit;
+        box-shadow: var(--cut), 1px 2px 0 var(--edge), var(--contact); transition: transform .12s; }
+.slot canvas { width: 38px; height: 38px; pointer-events: none; }
+.slot .key { position: absolute; top: 1px; left: 5px; font-size: 11px; color: var(--ink-soft); }
+.slot .cnt { position: absolute; bottom: 1px; right: 5px; font-size: 12px; font-weight: 700; font-style: italic; }
+.slot.on { transform: translateY(-7px) rotate(-3deg); box-shadow: var(--cut), 0 0 0 3px var(--accent), 2px 6px 0 rgb(40 24 14 / .35); }
+.slot.off { opacity: .5; }
+.line { padding: 4px 12px; font-size: 13.5px; color: var(--ink); text-align: center; max-width: min(640px, calc(100vw - 24px)); }
+.line b { font-weight: 700; }
+#bag .p { display: inline-block; padding: 0 7px; margin: 0 2px; background: rgb(90 58 40 / .09); border-radius: 2px; font-variant-numeric: tabular-nums; }
+#helpBtn { position: fixed; z-index: 10; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); width: 40px; height: 40px; padding: 0; font: 700 20px/1 var(--brush); }
+
+/* toasts: slips of paper above the dock */
+#toasts { position: fixed; z-index: 20; left: 50%; bottom: 150px; transform: translateX(-50%); display: flex; flex-direction: column; gap: 6px; align-items: center; pointer-events: none; width: max-content; max-width: 88vw; }
+.toast { padding: 6px 14px; font-size: 14px; text-align: center; animation: pop .25s ease-out; }
+.toast:nth-child(even) { transform: rotate(-1deg); }
+@keyframes pop { from { transform: translateY(8px) scale(.92); opacity: 0; } }
+#pauseBadge { position: fixed; z-index: 12; top: 70px; left: 50%; transform: translateX(-50%) rotate(-2deg); background: var(--accent); color: var(--core); font: 700 19px/1 var(--brush); padding: 8px 16px; box-shadow: var(--cut), var(--contact); }
+#hint { position: fixed; z-index: 9; left: 50%; top: 66px; transform: translateX(-50%); font: 500 14px/1.3 var(--serif); letter-spacing: .14em; color: rgba(255,240,214,.86); text-shadow: 0 1px 3px rgba(40,22,10,.85), 0 0 12px rgba(40,22,10,.5); pointer-events: none; white-space: nowrap; transition: opacity 1.4s; }
+#hint.gone { opacity: 0; }
+
+/* sheets: a sheet of paper slides up over the farm */
+.backdrop { position: fixed; inset: 0; z-index: 50; background: rgb(28 16 8 / .38); display: grid; place-items: center; padding: 16px; }
+.sheet { position: relative; width: min(480px, 100%); max-height: 86dvh; overflow: auto; padding: 24px 22px 20px; background: var(--paper), var(--page); border-radius: 3px 6px 4px 5px;
+         box-shadow: var(--cut), 1px 2px 0 var(--edge), var(--contact), 10px 16px 26px rgb(20 10 4 / .4); animation: sheet-in .55s cubic-bezier(.65,0,.35,1) both; }
+.sheet::before { content: ''; position: absolute; inset: 7px; border: 1px solid rgb(90 58 40 / .5); outline: 1px solid rgb(90 58 40 / .22); outline-offset: 3px; pointer-events: none; border-radius: 2px; }
+@keyframes sheet-in { from { transform: translateY(70vh) rotate(-4deg); } to { transform: none; } }
+.sheet h2 { margin: 0 0 6px; font: 700 27px/1.15 var(--brush); letter-spacing: .06em; }
+.sheet p { margin: 6px 0; font-size: 15px; }
+.sheet .sub { color: var(--ink-soft); font-size: 14px; }
+.list { margin: 12px 0; }
+.item { display: grid; grid-template-columns: 44px minmax(0,1fr) auto; gap: 12px; align-items: center; padding: 9px 0; border-bottom: 1px dashed rgb(90 58 40 / .3); }
+.item canvas { width: 40px; height: 40px; display: block; }
+.item .nm { font-weight: 700; } .item .ds { font-size: 13px; color: var(--ink-soft); }
+.item .act { display: flex; gap: 6px; }
+.sheet .foot { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 16px; }
+.big { font: 700 32px/1 var(--brush); color: var(--accent); }
+.howto { margin: 8px 0 0; padding-left: 18px; font-size: 14.5px; line-height: 1.75; }
+kbd { font: 600 12px/1 var(--serif); background: var(--page-2); padding: 2px 5px; border-radius: 3px; box-shadow: 0 0 0 1px rgb(74 44 34 / .35), 0 1px 0 rgb(74 44 34 / .3); }
+
+@media (max-width: 640px) {
+  .tag { font-size: 12.5px; padding: 4px 8px; } .tag b { font-size: 16px; } #hClock { font-size: 18px; min-width: 54px; } .tag .soft { font-size: 12px; } .bar { width: 56px; }
+  #hud { gap: 6px; max-width: calc(100vw - 80px); }
+  .slot { width: 44px; height: 44px; } .slot canvas { width: 30px; height: 30px; } #toolbar { gap: 5px; }
+  #itemInfo { display: none; } .line { font-size: 12.5px; }
+  #toasts { bottom: 128px; } #hint { top: 104px; font-size: 12px; letter-spacing: .06em; white-space: normal; width: 86vw; text-align: center; }
+  #panel { width: calc(100vw - 24px); }
+  #helpBtn { bottom: auto; top: calc(max(12px, env(safe-area-inset-top)) + 46px); left: auto; right: max(12px, env(safe-area-inset-right)); }
+}
+@media (prefers-reduced-motion: reduce) { .toast, .sheet { animation: none; } .slot, .btn { transition: none; } #hint { transition: none; } }
+</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js", "papercraft/": "./" } }</script>
+</head>
+<body>
+<div id="hud" class="ui" aria-live="off">
+  <div class="tag card"><b id="hDate">春 · 第1天</b><span class="soft" id="hWeek">周一 · 第1年</span></div>
+  <div class="tag card" id="hClock">06:00</div>
+  <div class="tag card"><span id="hWxIcon"></span><span id="hWx">晴</span><span class="soft" id="hTemp">16°C</span></div>
+  <div class="tag card"><span class="soft">纸币</span><b id="hGold">250</b></div>
+  <div class="tag card"><span class="soft">体力</span><i class="bar"><i id="hEnergy" style="width:100%"></i></i><span class="soft" id="hEnergyN">120/120</span></div>
+</div>
+<button id="panelToggle" class="card ui" type="button" aria-expanded="false" aria-controls="panel">天气台</button>
+<aside id="panel" class="card ui">
+  <h2>天气台</h2>
+  <div class="wxnow"><span id="wxBigIcon"></span><span><b id="wxName">晴</b><div id="wxLine">今天全天晴</div></span></div>
+  <dl class="meters">
+    <dt>气温</dt><dd id="mTemp">16°C</dd>
+    <dt>风力</dt><dd id="mWind">1 级</dd>
+    <dt>积雪</dt><dd id="mSnow">无</dd>
+    <dt>地面</dt><dd id="mWet">干燥</dd>
+  </dl>
+  <div class="forecast" id="forecast"></div>
+  <h3>手动换天气（试玩用）</h3>
+  <div class="chips" id="wxChips"></div>
+  <h3>时间</h3>
+  <div class="chips" id="speedChips"></div>
+  <h3>季节（试玩用，不合季的作物明早会枯萎）</h3>
+  <div class="row2">
+    <select id="seasonSel" aria-label="切换季节"><option value="0">春</option><option value="1">夏</option><option value="2">秋</option><option value="3">冬</option></select>
+    <button class="btn small" id="soundBtn" type="button">打开声音</button>
+    <button class="btn small" id="resetBtn" type="button">重新开始</button>
+  </div>
+</aside>
+<div id="dock" class="ui">
+  <div id="toolbar" role="toolbar" aria-label="工具栏"></div>
+  <div class="line card" id="itemInfo"></div>
+  <div class="line card" id="bag"></div>
+</div>
+<button id="helpBtn" class="btn ui" type="button" aria-label="怎么玩">？</button>
+<div id="toasts" class="ui" aria-live="polite"></div>
+<div id="pauseBadge" class="ui" hidden>时间暂停中</div>
+<div id="hint" class="ui">WASD / 方向键走动 · 空格干活 · 点地块走过去 · 1–9 换工具</div>
+<div class="backdrop" id="backdrop" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<script type="module" src="./game.js"></script>
+</body>
+</html>

@@ -1,0 +1,28 @@
+<!--
+  改造说明：纸间农场 · Paper Farm（立体纸模种田小游戏）
+  依赖：three.js 0.187（jsDelivr CDN，importmap 引入）。纸模的材质、折页、移轴镜头、天气小生命来自 papercraft
+  （github.com/xikhar/papercraft，MIT，协议见同目录 THIRD-PARTY.txt）。字体用系统宋体 / 楷体。
+  这个 index.html 是打包产物：可读的源码在同目录 src/（game.js 规则和界面、world.js 场景、builds.js 房子桥亭子、
+  farm-map.js 地图、harness.js 和 lib/ 是 papercraft 原样拷来的底座）。改源码后跑 sh tools/bundle.sh 重新生成本文件；
+  只拿到这一个文件的话，直接在下面的打包代码里搜同样的名字改也行。
+
+  怎么玩：WASD / 方向键走，空格（或 E）对面前那格用工具，也能直接点地块；1–9 换工具。翻地 → 播种 → 浇水 → 过几天收获 →
+  放进出货箱，夜里结账。一季 7 天，7 种天气（下雨下雪自动浇地）。进屋会把房子翻开，上炕睡觉、看墙上日历的预报。
+  池塘边走九曲桥进亭子能慢慢回体力。
+
+  改哪里（在文件里搜这些名字）：
+  - 作物：CROPS（name、season 哪一季、seed 种子价、sell 卖价、days 几天熟、regrow 收后几天再结）；长相在 CROP_LOOK
+  - 天气：WX（每种天气的暗度、雨雪雾风云、温度、waters 是否自动浇地）、WX_TABLE（每季各天气的权重）、BASE_TEMP
+  - 光：DAYS（清晨到夜里的时段）、M 和 W（白天各时段、各天气的灯光预设，混合由 H.mixMood 完成）
+  - 四季的配色和点缀：SEASONS（world.js 开头）；房子和种子铺的颜色：HOUSE、TIMBER
+  - 地图：COLS × ROWS 的格子、FARM 田的范围、POND 池塘、STREAM_T 小溪走向、HOME 起床的位置（farm-map.js）
+  - 亭子和九曲桥的位置：PAV、ZIGZAG；屋里各件家具的台词：HOUSE_SAY；稻草人的话：SCARE
+  - 开局：newState()（金币、体力、种子）；存档 key：SAVE_KEY
+
+  别改坏：
+  - 格子坐标 (x, y) 和世界坐标 (x, z) 只能用 tileX / tileZ / toTile 互转；T 是一格的边长，改了要同时检查房子、桥、亭子的尺寸
+  - 走得上去的地方（桥面、九曲桥、亭子台基、屋里地板）都登记在 walk field 里；新加能走的结构要 walk.add，挡路的要 walk.block
+  - 换季靠「存档 + 重载页面」重建整片场景；存档同时写 localStorage 和 window.name（沙盒 iframe 里 localStorage 会抛错）
+  - 纸片只绕折痕转（立起来、倒下去），不要缩放或淡入；天气只改灯光和阴影颜色，不要在画面上盖一层滤色
+  - 调试：URL 加 ?fresh（新档）?nosave ?season=0-3 ?hour=18 ?wx=rain|storm|fog|snow…；window.paperFarm 能 act、step、setHour
+-->
