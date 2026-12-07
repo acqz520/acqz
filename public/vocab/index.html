@@ -45,6 +45,7 @@
   --mark: #54470f; --shadow: 0, 0, 0; color-scheme: dark;
 }
 * { box-sizing: border-box; }
+html, body { margin: 0; }   /* the site copy has no wrapper reset */
 html { min-height: 100%; }
 body {
   min-height: 100%;
@@ -305,46 +306,69 @@ td.m { color: var(--muted); }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 /* ---------- terminal skin: one deliberately dark look, used whatever the system theme ---------- */
-body.term { --t-bg: #1d1f21; --t-fg: #c5c8c6; --t-dim: #6b6f73; --t-faint: #45484b; --t-green: #8fbf73; --t-blue: #81a2be; --t-yellow: #e0c27a; --t-red: #cc6666; --t-cyan: #8abeb7; --t-line: #303336;
-  background: #111214; background-image: none; color: var(--t-fg); padding-block: 0; color-scheme: dark; }
+body.term {
+  --t-bg: #1e2127; --t-fg: #c8ccd4; --t-bright: #eceff4; --t-dim: #6b7280; --t-faint: #3e4451;
+  --t-green: #98c379; --t-blue: #61afef; --t-yellow: #e5c07b; --t-red: #e06c75; --t-cyan: #56b6c2; --t-magenta: #c678dd;
+  --t-line: #2c313a;
+  background: var(--t-bg); background-image: none; color: var(--t-fg); color-scheme: dark;
+  padding: 0; padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px);
+}
+body.term ::selection { background: #3e4451; }
 body.term .wrap { max-width: none; gap: 0; }
 body.term .bar, body.term .credit { display: none; }
 body.term #view-study > :not(#term) { display: none !important; }
-#term { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; font-family: var(--font-code); font-size: 13.5px; line-height: 1.6; background: var(--t-bg); color: var(--t-fg); }
-.t-bar { display: flex; align-items: center; gap: 10px; padding: 7px 12px; background: #2a2c2f; color: #9a9da1; font-size: 12px; border-bottom: 1px solid #000; }
-.t-dots { display: flex; gap: 7px; }
-.t-dots i { width: 11px; height: 11px; border-radius: 50%; background: #4a4d50; display: block; }
-.t-bar .t-title { flex: 1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.t-skin { all: unset; cursor: pointer; width: 45px; text-align: right; color: #75797d; font-size: 14px; line-height: 1; }
-.t-skin:hover, .t-skin:focus-visible { color: #c5c8c6; }
-@media (pointer: coarse) { .t-skin { font-size: 18px; padding: 4px 0; } }
-.t-screen { flex: 1; padding: 12px 16px 20px; overflow-wrap: anywhere; }
+#term { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; font-family: var(--font-code); font-size: 14px; line-height: 1.6; background: var(--t-bg); color: var(--t-fg); }
+.t-bar {
+  position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 14px;
+  background: linear-gradient(#2e323a, #282c33); color: #9da5b4; font-family: var(--font-ui); font-size: 12.5px; font-weight: 500;
+  border-bottom: 1px solid #15171b;
+}
+.t-dots { display: flex; gap: 8px; }
+.t-dots i { width: 12px; height: 12px; border-radius: 50%; display: block; background: #4b5059; box-shadow: inset 0 0 0 .5px rgba(0,0,0,.35); transition: background .2s ease; }
+body.term.focused .t-dots i:nth-child(1) { background: #ff5f57; }
+body.term.focused .t-dots i:nth-child(2) { background: #febc2e; }
+body.term.focused .t-dots i:nth-child(3) { background: #28c840; }
+.t-bar .t-title { position: absolute; left: 90px; right: 90px; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+body.term:not(.focused) .t-bar .t-title { color: #6b7280; }
+.t-skin { all: unset; cursor: pointer; margin-left: auto; color: #6b7280; font-size: 14px; line-height: 1; padding: 2px 4px; }
+.t-skin:hover, .t-skin:focus-visible { color: var(--t-fg); }
+@media (pointer: coarse) { .t-skin { font-size: 18px; padding: 4px 2px; } }
+.t-screen { flex: 1; padding: 10px 16px 24px; overflow-wrap: anywhere; }
 .t-screen .ln { white-space: pre-wrap; min-height: 1.6em; }
-.t-screen .old { color: var(--t-dim); }
+.t-screen .old, .t-screen .old * { color: var(--t-dim); }
 .t-screen .kv { display: grid; grid-template-columns: 13ch minmax(0, 1fr); }
 .t-screen .kv > .v { white-space: pre-wrap; min-width: 0; }
-.t-prompt { color: var(--t-green); }
-.t-path { color: var(--t-blue); }
+.t-prompt { color: var(--t-green); font-weight: 700; }
+.t-path { color: var(--t-cyan); font-weight: 700; }
+.t-git { color: var(--t-blue); font-weight: 700; }
+.t-branch { color: var(--t-red); font-weight: 700; }
+.t-cmd { color: var(--t-bright); }
 .t-dim { color: var(--t-dim); }
-.t-key { color: var(--t-cyan); }
-.t-word { color: #e6e6e6; font-weight: 700; }
+.t-key { color: var(--t-magenta); }
+.t-word { color: var(--t-bright); font-weight: 700; }
+.t-val { color: var(--t-bright); }
 .t-warn { color: var(--t-yellow); }
 .t-err { color: var(--t-red); }
 .t-ok { color: var(--t-green); }
 .t-zh { font-family: "PingFang SC", "Hiragino Sans GB", var(--font-code); }
-.t-btn { all: unset; cursor: pointer; color: var(--t-cyan); }
-.t-btn:hover, .t-btn:focus-visible { background: var(--t-line); outline: none; }
+.t-btn { all: unset; cursor: pointer; color: var(--t-cyan); border-radius: 2px; }
+.t-btn:hover, .t-btn:focus-visible { background: var(--t-line); color: var(--t-bright); outline: none; }
 @media (pointer: coarse) {
   .reveal kbd, .known kbd, .keys kbd { display: none; }
   .t-btn { padding: 6px 4px; margin: -2px 0; display: inline-block; }
   .t-screen .ln:has(> .t-btn) { line-height: 2.4; }
 }
-.t-cursor { display: inline-block; width: .6em; height: 1.15em; background: var(--t-fg); vertical-align: -2px; animation: blink 1.1s steps(1) infinite; }
+@media (max-width: 560px) { #term { font-size: 13px; } .t-screen { padding: 8px 12px 20px; } }
+.t-cursor { display: inline-block; width: .62em; height: 1.2em; background: #aeb6c2; vertical-align: -3px; animation: blink 1.1s steps(1) infinite; }
+body.term:not(.focused) .t-cursor { background: transparent; box-shadow: inset 0 0 0 1px #aeb6c2; animation: none; }
 @keyframes blink { 50% { opacity: 0; } }
-.t-status { display: flex; gap: 14px; align-items: center; padding: 2px 10px; background: #4e6b3f; color: #e8eee3; font-size: 12px; white-space: nowrap; overflow: hidden; }
-.t-status .t-win { background: #5f7f4d; padding: 0 6px; }
+.t-status {
+  display: flex; gap: 14px; align-items: center; padding: 3px 12px; background: #21252b; border-top: 1px solid #15171b;
+  color: #7f8794; font-size: 12px; white-space: nowrap; overflow: hidden;
+}
+.t-status .t-win { color: var(--t-green); }
 .t-status .t-fill { flex: 1; }
-#t-sync[data-s="error"] { color: #ffd2d2; }
+#t-sync[data-s="error"], #t-sync[data-s="denied"] { color: var(--t-red); }
 .t-hint-focus { color: var(--t-yellow); }
 /* settings page in terminal skin */
 body.term #view-words { background: var(--t-bg); min-height: 100vh; padding: 16px; gap: 14px; font-family: var(--font-code); font-size: 13px; }
@@ -9213,82 +9237,118 @@ function tl(parent, ...parts) {
 }
 const sp = (cls, text) => el("span", cls, text);
 function tbtn(text, fn) { const b = el("button", "t-btn", text); b.onclick = fn; return b; }
-function prompt(cmd) { return [sp("t-prompt", "➜ "), sp("t-path", "infra "), sp("t-dim", "git:(main) "), cmd]; }
+function prompt(cmd) {
+  return [sp("t-prompt", "➜  "), sp("t-path", "infra "), sp("t-git", "git:("), sp("t-branch", "main"), sp("t-git", ") "), cmd];
+}
 function pad(x, n) { x = String(x); return x + " ".repeat(Math.max(1, n - x.length)); }
 const G_NAME = { 1: "again", 2: "hard", 3: "good", 4: "easy", known: "known" };
 function ago(n) { return n <= 0 ? "<10m" : n + "d"; }
+// a believable first line, fixed for the page's life
+const LAST_LOGIN = (() => {
+  const d = new Date(Date.now() - (5 + Math.floor(Math.random() * 40)) * 60000);
+  const day = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()];
+  const mon = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][d.getMonth()];
+  const hms = [d.getHours(), d.getMinutes(), d.getSeconds()].map(x => String(x).padStart(2, "0")).join(":");
+  return "Last login: " + day + " " + mon + " " + String(d.getDate()).padStart(2, " ") + " " + hms + " on ttys00" + (1 + Math.floor(Math.random() * 6));
+})();
+const REDUCED_MOTION = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+let typedKey = null, typingTimer = null;
 function renderTerm() {
   const scr = $("t-screen"); scr.innerHTML = "";
+  clearInterval(typingTimer);
   const t = today();
-  // history: one line per card answered this session
-  for (const h of termLog.slice(-8)) {
+  tl(scr, sp("t-dim", LAST_LOGIN));
+  // history: each answered card leaves its command and kubectl's reply
+  for (const h of termLog.slice(-5)) {
     const w = byId.get(h.id); if (!w) continue;
-    const msg = h.g === "known" ? "word.vocab/" + w.w + " labeled (known=true)" : "word.vocab/" + w.w + " configured (" + G_NAME[h.g] + ", next " + ago(h.ivl) + ")";
-    tl(scr, sp("old", msg));
+    const cmd = h.g === "known" ? "kubectl label word " + w.w + " known=true" : "kubectl label word " + w.w + " review=" + G_NAME[h.g] + " --overwrite";
+    const out = h.g === "known" ? "word.vocab/" + w.w + " labeled" : "word.vocab/" + w.w + " labeled (next review: " + ago(h.ivl) + ")";
+    tl(scr, ...prompt(cmd)).classList.add("old");
+    tl(scr, out).classList.add("old");
   }
-  if (termLog.length) tl(scr, "");
+  // the current command types itself out once, then its output appears
+  const cmdSpan = sp("t-cmd", "");
+  let cmdText;
+  tl(scr, ...prompt(cmdSpan));
+  const out = el("div"); scr.append(out);
   if (!queue.length) {
-    tl(scr, ...prompt("kubectl get word --next -n vocab"));
-    tl(scr, "No resources found in vocab namespace.");
+    cmdText = "kubectl get word --next -n vocab";
+    tl(out, "No resources found in vocab namespace.");
     const next = Object.values(S.cards).filter(c => !c.known && c.due > t).sort((a, b) => a.due - b.due)[0];
     const unseen = allWords().some(w => !S.cards[w.id] && !isSkipped(w));
-    tl(scr, sp("t-hint-focus", "# 今天的卡都做完了" + (next ? "，下一批复习在 " + fmtDay(next.due) : "")));
-    if (unseen) tl(scr, sp("t-hint-focus", "# 还想学："), tbtn("按 m 再来 10 个新词", () => $("more").click()));
-    tl(scr, sp("t-dim", "# "), tbtn("z: undo", undo), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
+    tl(out, sp("t-hint-focus", "# 今天的卡都做完了" + (next ? "，下一批复习在 " + fmtDay(next.due) : "")));
+    if (unseen) tl(out, sp("t-hint-focus", "# 还想学："), tbtn("按 m 再来 10 个新词", () => $("more").click()));
+    tl(out, sp("t-dim", "# "), tbtn("z: undo", undo), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
   } else {
     const w = byId.get(queue[0]);
     const c = S.cards[w.id];
     const status = !c ? "New" : c.reps === 0 ? "Relearn" : "Review";
     const listen = S.settings.listen && canSpeak && !revealed;
     if (!revealed) {
-      tl(scr, ...prompt("kubectl get word --next -n vocab"));
+      cmdText = "kubectl get word --next -n vocab";
       const narrow = scr.clientWidth < 460;            // phones: tighter columns so each row stays on one line
       const W = narrow ? [16, 6, 9] : [22, 8, 10];
-      tl(scr, sp("t-dim", pad("NAME", W[0]) + pad("RANK", W[1]) + (narrow ? "STATUS" : pad("STATUS", W[2]) + "AGE")));
+      tl(out, sp("t-dim", pad("NAME", W[0]) + pad("RANK", W[1]) + (narrow ? "STATUS" : pad("STATUS", W[2]) + "AGE")));
       const name = listen ? "<redacted>" : w.w;
-      tl(scr, sp("t-word", pad(name, W[0])), pad(w.rank || "-", W[1]), sp(status === "New" ? "t-ok" : status === "Relearn" ? "t-err" : "t-warn", narrow ? status : pad(status, W[2])), narrow ? null : (c && c.reps > 0 ? c.ivl + "d" : "<none>"));
-      if (!listen && w.p) tl(scr, sp("t-dim", "  " + w.p));
-      tl(scr, "");
-      tl(scr, sp("t-dim", "# "), tbtn("space: describe", reveal), sp("t-dim", "   "), tbtn("k: known", () => rate("known")), sp("t-dim", "   "), tbtn("p: play", () => speak(w.w)), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
+      tl(out, sp("t-word", pad(name, W[0])), pad(w.rank || "-", W[1]), sp(status === "New" ? "t-ok" : status === "Relearn" ? "t-err" : "t-warn", narrow ? status : pad(status, W[2])), narrow ? null : (c && c.reps > 0 ? c.ivl + "d" : "<none>"));
+      if (!listen && w.p) tl(out, sp("t-dim", "  " + w.p));
+      tl(out, "");
+      tl(out, sp("t-dim", "# "), tbtn("space: describe", reveal), sp("t-dim", "   "), tbtn("k: known", () => rate("known")), sp("t-dim", "   "), tbtn("p: play", () => speak(w.w)), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
     } else {
-      tl(scr, ...prompt("kubectl describe word " + w.w + " -n vocab"));
+      cmdText = "kubectl describe word " + w.w + " -n vocab";
       const kv = (label, ...parts) => {
         const d = el("div", "ln kv");
         d.append(sp("t-key", label ? label + ":" : ""));
         const v = el("span", "v"); for (const x of parts) if (x != null) v.append(x);
-        d.append(v); scr.append(d);
+        d.append(v); out.append(d);
       };
-      const row = (k, ...v) => kv(k, ...v);
-      row("Name", sp("t-word", w.w));
-      if (w.p) row("Phonetic", w.p);
+      kv("Name", sp("t-word", w.w));
+      if (w.p) kv("Phonetic", w.p);
       const tags = (w.tag || "").split(" ").filter(x => TAG_NAMES[x] && !["zk", "gk"].includes(x)).map(x => TAG_NAMES[x]).join(" ");
-      if (w.rank) row("Rank", "#" + w.rank + (tags ? "  " : ""), sp("t-zh t-dim", tags));
-      const ss = senses(w.m || "");
+      if (w.rank) kv("Rank", "#" + w.rank + (tags ? "  " : ""), sp("t-zh t-dim", tags));
       let first = true;
-      for (const s of ss) {
+      for (const s of senses(w.m || "")) {
         const dom = s.pos && s.pos.startsWith("[") ? s.pos.slice(1, -1) : null;
         const label = dom ? (dom === "计" ? "Compute" : "") : (first ? "Meaning" : "");
         const prefix = dom ? (dom === "计" ? "" : (DOMAIN_NAMES[dom] || dom) + ": ") : (s.pos ? s.pos + ". " : "");
-        kv(label, sp("t-dim", prefix), sp("t-zh", s.text));
+        kv(label, sp("t-dim", prefix), sp(dom && dom !== "计" ? "t-zh" : "t-zh t-val", s.text));
         if (!dom) first = false;
       }
       if (w.e) {
-        row("Example", w.e);
+        kv("Example", sp("t-val", w.e));
         if (w.ez) kv("", sp("t-zh t-dim", w.ez + (w.ai ? "  (mt)" : "")));
       }
-      tl(scr, sp("t-key", "Events:"));
-      tl(scr, sp("t-dim", "  " + pad("KEY", 6) + pad("ACTION", 9) + "NEXT"));
+      tl(out, sp("t-key", "Events:"));
+      tl(out, sp("t-dim", "  " + pad("KEY", 6) + pad("ACTION", 9) + "NEXT"));
       for (const g of [1, 2, 3, 4]) {
         const n = schedule(c, g).ivl;
-        const line = tl(scr, "  ");
+        const line = tl(out, "  ");
         line.append(tbtn(pad("[" + g + "]", 6) + pad(G_NAME[g], 9) + ago(n), () => rate(g)));
       }
-      tl(scr, "");
-      tl(scr, sp("t-dim", "# "), tbtn("e: play example", () => speak(w.e)), sp("t-dim", "   "), tbtn("p: play word", () => speak(w.w)), sp("t-dim", "   "), tbtn("z: undo", undo), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
+      tl(out, "");
+      tl(out, sp("t-dim", "# "), tbtn("e: play example", () => speak(w.e)), sp("t-dim", "   "), tbtn("p: play word", () => speak(w.w)), sp("t-dim", "   "), tbtn("z: undo", undo), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
     }
   }
-  tl(scr, ...prompt(""), sp("t-cursor", ""));
-  if (!TOUCH && !document.hasFocus()) tl(scr, sp("t-hint-focus", "# 点一下这个窗口，快捷键才能用"));
+  tl(out, ...prompt(""), sp("t-cursor", ""));
+  if (!TOUCH && !document.hasFocus()) tl(out, sp("t-dim", "# click to focus"));
+  // type the command the first time this card/state is shown
+  const key = (queue[0] || "done") + ":" + revealed;
+  if (key !== typedKey && !REDUCED_MOTION) {
+    typedKey = key;
+    out.hidden = true;
+    const cur = sp("t-cursor", "");
+    cmdSpan.after(cur);
+    let i = 0;
+    const step = Math.max(1, Math.ceil(cmdText.length / 14));   // ~14 frames, about a quarter second
+    typingTimer = setInterval(() => {
+      i = Math.min(cmdText.length, i + step);
+      cmdSpan.textContent = cmdText.slice(0, i);
+      if (i >= cmdText.length) { clearInterval(typingTimer); cur.remove(); out.hidden = false; }
+    }, 18);
+  } else {
+    typedKey = key;
+    cmdSpan.textContent = cmdText;
+  }
   const rec = S.days[t] || { n: 0, r: 0 };
   const uniq = [...new Set(queue)];
   const nNew = uniq.filter(id => !S.cards[id]).length;
@@ -9297,8 +9357,10 @@ function renderTerm() {
 }
 function tickClock() { const d = new Date(); $("t-clock").textContent = String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); }
 setInterval(tickClock, 30000);
-window.addEventListener("focus", () => { if (isTerm() && !$("view-study").hidden) renderTerm(); });
-window.addEventListener("blur", () => { if (isTerm() && !$("view-study").hidden) renderTerm(); });
+function syncFocus() { document.body.classList.toggle("focused", TOUCH || document.hasFocus()); }
+window.addEventListener("focus", () => { syncFocus(); if (isTerm() && !$("view-study").hidden) renderTerm(); });
+window.addEventListener("blur", () => { syncFocus(); if (isTerm() && !$("view-study").hidden) renderTerm(); });
+syncFocus();
 
 /* ---------- wiring ---------- */
 function showTab(name) {
