@@ -1,0 +1,60 @@
+---
+import Layout from "@/layouts/Layout.astro";
+import Header from "@/components/Header.astro";
+import Breadcrumb from "@/components/Breadcrumb.astro";
+import Main from "@/components/Main.astro";
+import Footer from "@/components/Footer.astro";
+import config from "@/config";
+import { tools } from "@/data/tools";
+
+const title = "Tools";
+const description =
+  "Small tools I use every day. Each one opens in its own page.";
+---
+
+<Layout title={`${title} | ${config.site.title}`} {description}>
+  <Header />
+
+  <Breadcrumb />
+
+  <Main pageTitle={title} pageDesc={description}>
+    <ul>
+      {
+        tools.map(tool => (
+          <li class="border-border my-6 border-b pb-6 last:border-b-0">
+            <a
+              href={tool.url}
+              class:list={[
+                "text-accent inline-block text-lg font-medium",
+                "decoration-dashed underline-offset-4 hover:underline",
+                "focus-visible:no-underline focus-visible:underline-offset-0",
+              ]}
+            >
+              <h2>
+                {tool.title}
+                {tool.subtitle && (
+                  <span class="text-muted-foreground ms-2 text-base font-normal">
+                    {tool.subtitle}
+                  </span>
+                )}
+              </h2>
+            </a>
+            <p class="mt-1">{tool.description}</p>
+            {tool.note && (
+              <p class="text-muted-foreground mt-2 text-sm">{tool.note}</p>
+            )}
+            <ul class="mt-3 flex flex-wrap gap-2">
+              {tool.tags.map(tag => (
+                <li class="border-border text-muted-foreground rounded border px-2 py-0.5 text-xs">
+                  {tag}
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))
+      }
+    </ul>
+  </Main>
+
+  <Footer />
+</Layout>
