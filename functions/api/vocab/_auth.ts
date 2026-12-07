@@ -1,4 +1,4 @@
-import { json, type Ctx } from "../_shared";
+import { json, visitorId, type Ctx, type Env } from "../_shared";
 
 /**
  * The word cards have one owner. A request is let in when it carries either
@@ -69,14 +69,65 @@ const SCHEMA = [
 ];
 let schemaReady = false;
 
+/**
+ * Wrong passwords are counted per caller (hashed IP) per day. After FAIL_LIMIT the caller is
+ * refused until the next day, even with the right password, so a short passphrase cannot be
+ * guessed by trying many. Requests that carry no credential at all are not counted.
+ */
+const FAIL_LIMIT = 30;
+let failTableReady = false;
+
+async function failKey(env: Env, request: Request) {
+  if (!failTableReady) {
+    await env.DB.prepare(
+      "CREATE TABLE IF NOT EXISTS vocab_auth_fail (day TEXT NOT NULL, visitor TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, visitor))"
+    ).run();
+    failTableReady = true;
+  }
+  return [new Date().toISOString().slice(0, 10), await visitorId(request)];
+}
+
+export async function isLockedOut(env: Env, request: Request) {
+  const [day, visitor] = await failKey(env, request);
+  const row = await env.DB.prepare(
+    "SELECT n FROM vocab_auth_fail WHERE day = ? AND visitor = ?"
+  )
+    .bind(day, visitor)
+    .first<{ n: number }>();
+  return (row?.n ?? 0) >= FAIL_LIMIT;
+}
+
+export async function recordFailure(env: Env, request: Request) {
+  const [day, visitor] = await failKey(env, request);
+  await env.DB.prepare(
+    `INSERT INTO vocab_auth_fail (day, visitor, n) VALUES (?, ?, 1)
+     ON CONFLICT(day, visitor) DO UPDATE SET n = n + 1`
+  )
+    .bind(day, visitor)
+    .run();
+  await new Promise(r => setTimeout(r, 800)); // slow every wrong guess down
+}
+
+function carriesCredential(request: Request) {
+  return (
+    (request.headers.get("authorization") ?? "").startsWith("Bearer ") ||
+    (request.headers.get("cookie") ?? "").includes(`${SESSION_COOKIE}=`)
+  );
+}
+
 export async function denied({
   request,
   env,
 }: Ctx): Promise<Response | null> {
   const expected = env.VOCAB_TOKEN;
   if (!expected) return json({ error: "sync is not set up" }, 503);
-  if (!(await isOwner(request, expected)))
+  const tried = carriesCredential(request);
+  if (tried && (await isLockedOut(env, request)))
+    return json({ error: "too many wrong passwords, try tomorrow" }, 429);
+  if (!(await isOwner(request, expected))) {
+    if (tried) await recordFailure(env, request);
     return json({ error: "wrong passphrase" }, 401);
+  }
   if (!schemaReady) {
     await env.DB.batch(SCHEMA.map(sql => env.DB.prepare(sql)));
     schemaReady = true;

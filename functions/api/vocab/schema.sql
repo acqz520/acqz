@@ -18,3 +18,11 @@ CREATE TABLE IF NOT EXISTS vocab_meta (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS vocab_meta_updated ON vocab_meta (updated_at);
+
+-- Wrong-password counter: per hashed caller per UTC day; 30 wrong tries lock the caller out until tomorrow.
+CREATE TABLE IF NOT EXISTS vocab_auth_fail (
+  day     TEXT NOT NULL,
+  visitor TEXT NOT NULL,
+  n       INTEGER NOT NULL,
+  PRIMARY KEY (day, visitor)
+);

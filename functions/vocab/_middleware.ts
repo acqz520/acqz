@@ -2,7 +2,9 @@ import type { Env } from "../api/_shared";
 import {
   SESSION_COOKIE,
   SESSION_MAX_AGE,
+  isLockedOut,
   isOwner,
+  recordFailure,
   sessionValue,
 } from "../api/vocab/_auth";
 
@@ -83,6 +85,8 @@ export async function onRequest({ request, env, next }: Ctx) {
   const url = new URL(request.url);
 
   if (url.pathname === "/vocab/login" && request.method === "POST") {
+    if (await isLockedOut(env, request))
+      return loginPage("too many wrong passwords, try again tomorrow", 429);
     const form = await request.formData().catch(() => null);
     const given = String(form?.get("passphrase") ?? "");
     const ok = await isOwner(
@@ -90,7 +94,7 @@ export async function onRequest({ request, env, next }: Ctx) {
       secret
     );
     if (!ok) {
-      await new Promise(r => setTimeout(r, 800)); // slow down guessing
+      await recordFailure(env, request); // counts the attempt and slows it down
       return loginPage("wrong password");
     }
     return new Response(null, {
