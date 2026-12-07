@@ -317,7 +317,13 @@ body.term ::selection { background: #3e4451; }
 body.term .wrap { max-width: none; gap: 0; }
 body.term .bar, body.term .credit { display: none; }
 body.term #view-study > :not(#term) { display: none !important; }
-#term { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; font-family: var(--font-code); font-size: 14px; line-height: 1.6; background: var(--t-bg); color: var(--t-fg); }
+#term {
+  position: fixed; inset: 0; z-index: 1; display: flex; flex-direction: column; height: 100vh; height: 100dvh;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  font-family: var(--font-code); font-size: 14px; line-height: 1.6; background: var(--t-bg); color: var(--t-fg);
+}
+/* while the terminal is on screen the page itself never scrolls or bounces */
+html.term-lock, html.term-lock body { height: 100%; overflow: hidden; overscroll-behavior: none; }
 .t-bar {
   position: relative; display: flex; align-items: center; gap: 10px; padding: 8px 14px;
   background: linear-gradient(#2e323a, #282c33); color: #9da5b4; font-family: var(--font-ui); font-size: 12.5px; font-weight: 500;
@@ -333,7 +339,7 @@ body.term:not(.focused) .t-bar .t-title { color: #6b7280; }
 .t-skin { all: unset; cursor: pointer; margin-left: auto; color: #6b7280; font-size: 14px; line-height: 1; padding: 2px 4px; }
 .t-skin:hover, .t-skin:focus-visible { color: var(--t-fg); }
 @media (pointer: coarse) { .t-skin { font-size: 18px; padding: 4px 2px; } }
-.t-screen { flex: 1; padding: 10px 16px 24px; overflow-wrap: anywhere; }
+.t-screen { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding: 10px 16px 24px; overflow-wrap: anywhere; }
 .t-screen .ln { white-space: pre-wrap; min-height: 1.6em; }
 .t-screen .old, .t-screen .old * { color: var(--t-dim); }
 .t-screen .kv { display: grid; grid-template-columns: 13ch minmax(0, 1fr); }
@@ -9223,6 +9229,7 @@ function isTerm() { return deviceSkin === "term"; }
 function applySkin() {
   document.body.classList.toggle("term", isTerm());
   $("term").hidden = !isTerm();
+  document.documentElement.classList.toggle("term-lock", isTerm() && !$("view-study").hidden);
   document.title = isTerm() ? "zsh" : "词卡复习本";
 }
 function tl(parent, ...parts) {
@@ -9343,12 +9350,13 @@ function renderTerm() {
     typingTimer = setInterval(() => {
       i = Math.min(cmdText.length, i + step);
       cmdSpan.textContent = cmdText.slice(0, i);
-      if (i >= cmdText.length) { clearInterval(typingTimer); cur.remove(); out.hidden = false; }
+      if (i >= cmdText.length) { clearInterval(typingTimer); cur.remove(); out.hidden = false; scr.scrollTop = scr.scrollHeight; }
     }, 18);
   } else {
     typedKey = key;
     cmdSpan.textContent = cmdText;
   }
+  scr.scrollTop = scr.scrollHeight;
   const rec = S.days[t] || { n: 0, r: 0 };
   const uniq = [...new Set(queue)];
   const nNew = uniq.filter(id => !S.cards[id]).length;
