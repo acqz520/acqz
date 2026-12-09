@@ -1,0 +1,23 @@
+<!--
+  改造说明：微观世界 · Micro World（一万四千年的立体书）
+  依赖：three.js 0.187（jsDelivr CDN，importmap 引入）。纸模的材质、折页、移轴镜头、小生命来自 papercraft
+  （github.com/xikhar/papercraft，MIT，协议见同目录 THIRD-PARTY.txt）。字体用系统宋体。
+  这个 index.html 是打包产物：可读的源码在同目录 src/（scene.js 是整个世界和时间推进，harness.js 和 lib/ 是 papercraft
+  原样拷来的底座）。改源码后跑 sh tools/bundle.sh 重新生成本文件；只拿到这一个文件的话，直接在下面的打包代码里搜同样的名字改也行。
+
+  怎么看：11 个时代从左到右排在一张纸上，时间一走，每个时代的房子、地标、人和动物按顺序从纸面上折起来，
+  镜头跟着往右走，约 18 秒一个昼夜。底部时间轴点时代标签跳转，能暂停、0.5–4 倍速、跟随 / 拉远；拖动左右翻看，滚轮远近，空格暂停。
+
+  改哪里（在文件里搜这些名字）：
+  - 时代：ERAS（时代名）、NAMES（地名）、ERA_Y（每个时代起始年份）、TECH（发明和年份，会翻出小卡片）
+  - 节奏：DUR（每个时代几秒）、OPEN（开场几秒）、DAYLEN（一个昼夜几秒）
+  - 布局：EX（时代在 x 轴上的位置）、roadZ（大路走向）、WONDER（各时代地标位置）、CNT 和 SP（每个时代房子数量和间距）
+  - 房子：BUILD（每个时代用哪种房子），各种房子是 tent、roundHut、mudHouse、villa、halfTimber、rowhouse、glassTower、greenTower 等函数
+  - 颜色：C（总调色板）、ZONE（每个时代地面的底色）；光：createHarness 里的 light 和 moods（day / dusk / night）
+  - 夜里的灯：LAMPS；调试：window.MW.go(秒) 跳到任意时刻
+
+  别改坏：
+  - 纸片只绕折痕转（立起来、倒下去），不要缩放或淡入；昼夜只改灯光和阴影颜色，不要在画面上盖一层滤色
+  - 每个时代的东西是到时代快开始时才建（JOBS / runJobs），一次全建会让首屏卡好几秒
+  - 立起来的时刻都排在事件表里（rise → at → due），往回跳时间靠 rewind 把纸片放平再重排
+-->

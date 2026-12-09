@@ -192,7 +192,8 @@ def covers(works, force):
         shots = []
         for w in todo:
             png = Path(tmp) / f'{w["slug"]}.png'
-            url = f'http://127.0.0.1:{port}/works/{w["slug"]}/index.html'
+            # 作品可在 work.json 里用 coverQuery（如 "?scene=3&clean"）指定封面拍哪个画面。
+            url = f'http://127.0.0.1:{port}/works/{w["slug"]}/index.html{w.get("coverQuery", "")}'
             if use_playwright:
                 # 真实时间等开场动画播完；作品可在 work.json 里用 coverWait（毫秒）调等待时长。
                 shots.append({"url": url, "out": str(png), "wait": int(w.get("coverWait", 5000))})

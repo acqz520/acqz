@@ -21,3 +21,5 @@ ink-garden
 stamp-loupe
 paper-farm
 ash-dig
+micro-world
+stickman-workday

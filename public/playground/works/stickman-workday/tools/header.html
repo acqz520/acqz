@@ -1,0 +1,24 @@
+<!--
+  改造说明：打工人的一天 · A Workday（89.5 秒火柴人动画短片）
+  依赖：无。纯 canvas 2D 绘制，音效全部用 WebAudio 现场合成，没有图片、字体文件和音频文件。字体用系统黑体。
+  这个 index.html 是打包产物：可读的源码在同目录 src/（stickman.js 是火柴人骨骼、动作、表情、道具、镜头、转场、音效和播放器；
+  film.js 是这部片子的十场戏；storyboard.md 是分镜表）。改源码后跑 python3 tools/bundle.py 重新生成本文件；
+  只拿到这一个文件的话，直接在下面的代码里搜同样的名字改也行。
+
+  怎么看：点播放（声音要点一下页面才会响），进度条能拖，下面的章节按钮跳到每一场。
+  键盘：空格播放 / 暂停，← → 逐帧（按住 Shift 一次一秒），1–9 跳到第几场，M 静音。
+  URL：?scene=lunch 或 ?scene=6 直接从某一场开始，&at=2 再往后 2 秒；?t=30 跳到第 30 秒；?clean 隐藏进度条。
+
+  改哪里（在文件里搜这些名字）：
+  - 场次：文件末尾 SM.film({ scenes: [...] }) 里每一场的 id、title、dur（秒）、draw（画这场的函数 s1…s10、sEnd）、
+    keys（关键拍）、sfx（[秒, 音效名, 音量, 时长]）、subs（字幕）、out（转场：whip / iris / fade）
+  - 台词和通知：MSG（被 @ 那场的消息）、WEEK（结尾翻周几）；黑话气泡在 s4 里
+  - 主角和配角的样子：HERO（红领带）、BOSS（蓝领带）、GREY；颜色总表 PAL；地面高度 GY、人物身高 HH
+  - 音效：SFX（alarm、slap、thud、snore、ding、type、boing、door……都是合成出来的，可以照着加新的）
+  - 动作：POSE（站、坐、躺、扑等姿势）、walk、run、typing、nod；表情和拟声：emote、sfxText、bubble
+
+  别改坏：
+  - 每场的 draw(ctx, t) 只依赖场内时间 t，不要存跨帧状态，否则拖进度条和倒放会错
+  - 动作靠关键帧 + 插值（key、tween、spring、E 里的缓动），关节角度有范围，别让肘和膝反折、手臂穿过脸
+  - 改了 dur 要同时检查 keys、sfx、subs 的时间都还落在这一场里面
+-->

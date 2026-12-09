@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>微观世界 · 立体书</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #d6cba9; font-family: 'Songti SC', 'STSong', Georgia, serif; color: #3a2614; }
+  canvas { display: block; touch-action: none; cursor: grab; }
+  canvas:active { cursor: grabbing; }
+  /* 纸片界面：奶油卡纸、细深褐描边、往右下落的暖色短投影，一点点歪 */
+  .card { position: fixed; z-index: 5; background: #f6eedb; border-radius: 3px; box-shadow: 0 1px 0 rgba(255,250,235,.9) inset, 2px 3px 0 rgba(120,72,30,.18), 4px 8px 16px rgba(90,50,20,.18);
+          outline: 1px solid rgba(90,56,30,.35); outline-offset: -1px; }
+  .card::after { content: ''; position: absolute; inset: 0; border-radius: 3px; pointer-events: none; opacity: .5; mix-blend-mode: multiply;
+                 background-image: radial-gradient(rgba(120,90,50,.10) 1px, transparent 1.2px); background-size: 5px 5px; }
+  #hud { left: 22px; top: 20px; padding: 12px 18px 12px; transform: rotate(-.6deg); min-width: 230px; }
+  #hud .t { font-size: 13px; letter-spacing: .3em; color: #8a5a3a; }
+  #year { font-size: 30px; font-weight: 700; margin: 2px 0 2px; letter-spacing: .02em; }
+  #era { font-size: 15px; color: #a8432e; }
+  #log { z-index: 5; right: 22px; top: 20px; width: 230px; margin: 0; padding: 0; list-style: none; position: fixed; }
+  #log li { background: #f6eedb; margin: 0 0 6px; padding: 5px 11px; font-size: 12.5px; border-radius: 2px; transform: rotate(.4deg);
+            box-shadow: 2px 3px 0 rgba(120,72,30,.16), 3px 6px 12px rgba(90,50,20,.14); outline: 1px solid rgba(90,56,30,.28); outline-offset: -1px; animation: flap .5s cubic-bezier(.3,1.6,.5,1) both; transform-origin: top center; }
+  #log li:nth-child(n+3) { opacity: .7; }
+  #log li.big { background: #3a2614; color: #f6eedb; }
+  #log time { display: block; font-size: 11px; color: #a07a52; }
+  #log li.big time { color: #e0b04a; }
+  @keyframes flap { from { transform: perspective(400px) rotateX(-85deg); } to { transform: perspective(400px) rotateX(0) rotate(.4deg); } }
+  #dock { left: 50%; bottom: 18px; transform: translateX(-50%); padding: 10px 14px 10px; width: min(980px, calc(100% - 44px)); box-sizing: border-box; }
+  #tl { display: flex; gap: 3px; }
+  #tl button { flex: 1; position: relative; border: 0; background: #e6d9bc; height: 30px; padding: 0; font: inherit; font-size: 12.5px; color: #5a3a22; cursor: pointer; overflow: hidden; border-radius: 2px 2px 0 0;
+               box-shadow: inset 0 -2px 0 rgba(90,56,30,.15); }
+  #tl button i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #d9a441; opacity: .55; }
+  #tl button span { position: relative; }
+  #tl button.cur { background: #f1e3c0; color: #a8432e; font-weight: 700; box-shadow: inset 0 -3px 0 #a8432e; }
+  #tl button:hover { background: #efe3c6; }
+  .row { display: flex; align-items: center; gap: 8px; margin-top: 9px; flex-wrap: wrap; }
+  .row button { font: inherit; font-size: 13px; border: 1px solid rgba(90,56,30,.4); background: #f6eedb; color: #3a2614; padding: 4px 11px; border-radius: 2px; cursor: pointer; box-shadow: 1px 2px 0 rgba(120,72,30,.15); }
+  .row button.on { background: #3a2614; color: #f6eedb; border-color: #3a2614; }
+  .row button:active { transform: translateY(1px); box-shadow: none; }
+  #speeds { display: flex; gap: 0; }
+  #speeds button { border-radius: 0; margin-left: -1px; }
+  .hint { font-size: 12px; color: #8a6a4a; }
+  .sp { flex: 1; }
+  #done { position: fixed; z-index: 6; inset: 0; display: none; place-items: center; pointer-events: none; }
+  #done.on { display: grid; }
+  #done .card { position: relative; pointer-events: auto; padding: 20px 26px; max-width: 380px; text-align: center; transform: rotate(-.8deg); animation: flap .7s cubic-bezier(.3,1.5,.5,1) both; }
+  #done b { font-size: 24px; display: block; margin-bottom: 8px; }
+  #done p { font-size: 14.5px; line-height: 1.7; margin: 0 0 12px; }
+  #load { position: fixed; z-index: 9; inset: 0; display: grid; place-items: center; font-size: 18px; letter-spacing: .2em; color: #8a5a3a; background: #d6cba9; }
+</style>
+<script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js", "papercraft/": "./" } }</script>
+</head>
+<body>
+<div id="load">正在裁纸、上色、折页……</div>
+<div id="hud" class="card"><div class="t">微观世界 · 立体书</div><div id="year">公元前 12,000 年</div><div id="era">原始时代 · 篝火营地</div></div>
+<ul id="log"></ul>
+<div id="dock" class="card">
+  <div id="tl"></div>
+  <div class="row">
+    <button id="play">暂停</button>
+    <div id="speeds"><button data-s="0.5">0.5×</button><button data-s="1">1×</button><button data-s="2">2×</button><button data-s="4">4×</button></div>
+    <button id="follow">跟随时代</button><button id="pano">拉远</button>
+    <span class="hint">拖动左右翻看 · 滚轮远近 · 空格暂停 · 点时代标签跳转</span><span class="sp"></span>
+    <button id="again">重新开始</button>
+  </div>
+</div>
+<div id="done"><div class="card"><b>抵达 2025 年</b><p>一万四千年的历史，从篝火营地到智能之城，一页一页从纸面上立了起来。拖动看看走过的每个时代。</p><button id="goOn" class="row" style="font:inherit;border:1px solid rgba(90,56,30,.4);background:#3a2614;color:#f6eedb;padding:5px 16px;cursor:pointer">继续看</button></div></div>
+<script type="module" src="./scene.js"></script>
+</body>
+</html>
