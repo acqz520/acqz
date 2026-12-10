@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<title>联机测试</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<!--
+  联机测试页：测两台设备之间能不能直连（WebRTC），以及延迟、抖动、丢包。
+  配对走同站的 /api/rtc（functions/api/rtc.ts，存在 D1 里，房间 10 分钟过期）：
+  开房的一方把带全部 ICE 候选的 offer 存上去，另一方取走、回一个 answer，之后数据不再经过网站。
+  测延迟用一条不重传、不保序的数据通道（和对战时发操作的方式一样），双方各自每 33ms 发一个 64 字节的包、对方原样弹回。
+  只用 STUN，不用中转（TURN）：连不上就说明这对网络需要中转服务器。
+-->
+<style>
+  :root { color-scheme: dark; --bg:#14161a; --card:#1d2026; --line:#2b3039; --text:#e7e2d9; --dim:#8d929c; --acc:#f0a85a; --ok:#7fd48a; --mid:#f2c94c; --bad:#ef6b5b; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--text); }
+  body { font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+         padding: max(28px, env(safe-area-inset-top)) 18px max(40px, env(safe-area-inset-bottom)); }
+  main { max-width: 620px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+  header h1 { margin: 0; font-size: 26px; letter-spacing: .08em; }
+  header p { margin: 8px 0 0; color: var(--dim); }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px 20px 22px; }
+  section h2 { margin: 0 0 14px; font-size: 13px; font-weight: 600; letter-spacing: .24em; color: var(--acc); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .kv { display: grid; grid-template-columns: 7.5em 1fr; gap: 8px 14px; }
+  .kv dt { color: var(--dim); }
+  .kv dd { margin: 0; }
+  select, input, button { font: inherit; color: var(--text); }
+  select, input { background: #15171b; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; }
+  input.code { width: 8.5em; text-transform: lowercase; letter-spacing: .3em; font-family: ui-monospace, "SF Mono", Menlo, monospace; }
+  button { background: #2a2f38; border: 1px solid #3a404b; border-radius: 9px; padding: 10px 16px; cursor: pointer; }
+  button.primary { background: var(--acc); border-color: var(--acc); color: #1c1308; font-weight: 600; }
+  button:disabled { opacity: .45; cursor: default; }
+  .muted { color: var(--dim); font-size: 13px; }
+  .big { font: 600 40px/1.1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing: .28em; margin: 6px 0 12px; }
+  .link { word-break: break-all; font-size: 13px; color: var(--dim); margin-bottom: 12px; }
+  .ok { color: var(--ok); } .mid { color: var(--mid); } .bad { color: var(--bad); }
+  .steps { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+  .steps li::before { content: "○"; display: inline-block; width: 1.6em; color: var(--dim); }
+  .steps li.done::before { content: "●"; color: var(--ok); }
+  .steps li.fail::before { content: "×"; color: var(--bad); }
+  .steps li.now::before { content: "◐"; color: var(--acc); }
+  .nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-bottom: 14px; }
+  .nums div { background: #15171b; border-radius: 10px; padding: 10px 8px; text-align: center; }
+  .nums b { display: block; font-size: 22px; font-variant-numeric: tabular-nums; }
+  .nums span { font-size: 12px; color: var(--dim); }
+  canvas { width: 100%; height: 150px; display: block; background: #15171b; border-radius: 10px; }
+  .bar { height: 4px; background: #15171b; border-radius: 2px; margin: 12px 0 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 0; background: var(--acc); transition: width .3s linear; }
+  .verdict { font-size: 20px; font-weight: 600; margin: 14px 0 4px; }
+  textarea { width: 100%; min-height: 170px; background: #15171b; color: var(--text); border: 1px solid var(--line); border-radius: 10px;
+             padding: 12px; font: 13px/1.6 ui-monospace, "SF Mono", Menlo, monospace; resize: vertical; margin-bottom: 12px; }
+  [hidden] { display: none !important; }
+  @media (max-width: 480px) { .nums { grid-template-columns: repeat(2, 1fr); } .big { font-size: 34px; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>联机测试</h1>
+    <p>两台设备各开这个页面，一台开房、一台加入，测能不能直连、延迟多少。大约一分钟。</p>
+  </header>
+
+  <section>
+    <h2>本机网络</h2>
+    <div class="row" style="margin-bottom:14px">
+      <span>我现在用的是</span>
+      <select id="net">
+        <option value="">请选择</option>
+        <option>家里 WiFi</option>
+        <option>公司网络</option>
+        <option>手机流量</option>
+        <option>手机热点</option>
+        <option>其他</option>
+      </select>
+    </div>
+    <dl class="kv">
+      <dt>打洞服务器</dt><dd id="stun">探测中…</dd>
+      <dt>公网映射</dt><dd id="nat">探测中…</dd>
+    </dl>
+  </section>
+
+  <section id="pair">
+    <h2>配对</h2>
+    <div id="pairChoose">
+      <div class="row" style="margin-bottom:12px">
+        <button class="primary" id="host">开一个房间</button>
+        <span class="muted">把房间号发给另一台设备</span>
+      </div>
+      <div class="row">
+        <input class="code" id="code" maxlength="6" placeholder="房间号" autocomplete="off" inputmode="latin">
+        <button id="join">加入</button>
+      </div>
+    </div>
+    <div id="pairHost" hidden>
+      <div class="muted">房间号</div>
+      <div class="big" id="roomCode">------</div>
+      <div class="link" id="roomLink"></div>
+      <div class="row"><button id="copyLink">复制链接</button><button id="shareLink" hidden>发送给…</button><span class="muted" id="hostWait">等对方加入（10 分钟内有效）</span></div>
+    </div>
+    <div id="pairMsg" class="muted" style="margin-top:12px"></div>
+  </section>
+
+  <section id="connSec" hidden>
+    <h2>连接</h2>
+    <ul class="steps" id="steps"></ul>
+    <dl class="kv" id="connInfo" style="margin-top:14px" hidden>
+      <dt>线路</dt><dd id="path"></dd>
+      <dt>用时</dt><dd id="took"></dd>
+      <dt>对方</dt><dd id="peer">—</dd>
+    </dl>
+  </section>
+
+  <section id="pingSec" hidden>
+    <h2>延迟（往返）</h2>
+    <div class="nums">
+      <div><b id="nMed">—</b><span>中位 ms</span></div>
+      <div><b id="nP95">—</b><span>最差 5% ms</span></div>
+      <div><b id="nJit">—</b><span>抖动 ms</span></div>
+      <div><b id="nLoss">—</b><span>丢包</span></div>
+    </div>
+    <canvas id="chart" width="1160" height="300"></canvas>
+    <div class="bar"><i id="prog"></i></div>
+    <div class="muted" id="pingNote">每秒 30 个包，测 30 秒</div>
+    <div class="verdict" id="verdict"></div>
+    <div class="muted" id="verdictNote"></div>
+    <div class="row" style="margin-top:14px"><button id="again" hidden>再测一次</button></div>
+  </section>
+
+  <section id="repSec" hidden>
+    <h2>结果</h2>
+    <textarea id="report" readonly></textarea>
+    <div class="row"><button class="primary" id="copyRep">复制结果</button><span class="muted">发给我就行，里面没有 IP 地址</span></div>
+  </section>
+</main>
+
+<script>
+(() => {
+'use strict';
+const $ = id => document.getElementById(id);
+const API = '/api/rtc';
+const STUN = [
+  { name: 'Cloudflare', url: 'stun:stun.cloudflare.com:3478' },
+  { name: 'B站', url: 'stun:stun.chat.bilibili.com:3478' },
+  { name: 'Google', url: 'stun:stun.l.google.com:19302' },
+];
+const ICE = { iceServers: STUN.map(s => ({ urls: s.url })) };
+const TEST_S = 30, HZ = 30, CONNECT_TIMEOUT = 25000;
+
+const me = { net: '', device: deviceName(), stun: null, nat: null };
+let peer = null, pc = null, ctl = null, fast = null, role = null, room = null, tConnStart = 0, pathInfo = null, pingRes = null, peerRes = null, failed = null;
+
+// ---------------------------------------------------------------- 本机网络
+const netSel = $('net');
+netSel.value = localStorage.getItem('net-test-net') || '';
+me.net = netSel.value;
+netSel.addEventListener('change', () => { me.net = netSel.value; localStorage.setItem('net-test-net', me.net); sendHello(); render(); });
+
+function deviceName() {
+  const u = navigator.userAgent;
+  const mobile = /iPhone|iPad|Android|Mobile/i.test(u) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(u));
+  const b = /MicroMessenger/.test(u) ? '微信' : /EdgA?\//.test(u) ? 'Edge' : /Firefox|FxiOS/.test(u) ? 'Firefox' : /CriOS|Chrome/.test(u) ? 'Chrome' : /Safari/.test(u) ? 'Safari' : '浏览器';
+  return (mobile ? '手机 ' : '电脑 ') + b;
+}
+function parseCand(s) {
+  // "candidate:842163049 1 udp 1677729535 203.0.113.7 51234 typ srflx raddr 0.0.0.0 rport 0 ..."
+  const p = s.replace(/^a=/, '').split(' ');
+  return { proto: (p[2] || '').toLowerCase(), ip: p[4], port: p[5], type: p[7] };
+}
+function waitGather(c, ms) {
+  if (c.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(r => { const t = setTimeout(r, ms); c.addEventListener('icegatheringstatechange', () => { if (c.iceGatheringState === 'complete') { clearTimeout(t); r(); } }); });
+}
+async function probe() {
+  // 每个服务器单独问一次，看哪些连得上
+  const reach = await Promise.all(STUN.map(async s => {
+    const c = new RTCPeerConnection({ iceServers: [{ urls: s.url }] });
+    let ok = false;
+    c.onicecandidate = e => { if (e.candidate && e.candidate.candidate && parseCand(e.candidate.candidate).type === 'srflx') ok = true; };
+    c.createDataChannel('p');
+    await c.setLocalDescription(await c.createOffer());
+    await waitGather(c, 5000); c.close();
+    return { name: s.name, ok };
+  }));
+  me.stun = reach;
+  // 同一个本地端口问多个服务器：同一个公网 IP 下端口都一样 = 映射稳定（容易直连），端口各不相同 = 对称型（基本只能中转）。
+  // 开了代理 / VPN 分流时，国内、国外服务器看到的是不同的出口 IP，这时比不了，单独说
+  const c = new RTCPeerConnection(ICE), ports = new Map();
+  c.onicecandidate = e => { if (!e.candidate || !e.candidate.candidate) return; const k = parseCand(e.candidate.candidate); if (k.type === 'srflx' && k.proto === 'udp' && k.ip && !k.ip.includes(':')) { if (!ports.has(k.ip)) ports.set(k.ip, new Set()); ports.get(k.ip).add(k.port); } };
+  c.createDataChannel('p');
+  await c.setLocalDescription(await c.createOffer());
+  await waitGather(c, 5000); c.close();
+  const nOk = reach.filter(r => r.ok).length;
+  const sym = [...ports.values()].some(p => p.size > 1);
+  me.nat = nOk === 0 ? 'none' : sym ? 'symmetric' : ports.size > 1 ? 'split' : nOk >= 2 ? 'stable' : 'unknown';
+  render(); sendHello();
+}
+const NAT_TEXT = {
+  none: ['拿不到公网地址（打洞服务器都连不上），跨网直连基本不可能', 'bad'],
+  symmetric: ['会变（对称型），跨网直连很难，多半要中转', 'bad'],
+  stable: ['稳定，跨网直连的条件好', 'ok'],
+  unknown: ['只有一个服务器能连上，判断不了', 'mid'],
+  split: ['有不止一个出口（像是开了代理或 VPN），判断不准；测之前最好先关掉', 'mid'],
+};
+function stunText(list) { return list ? list.map(r => `${r.name} ${r.ok ? '✓' : '×'}`).join('　') : '探测中…'; }
+
+// ---------------------------------------------------------------- 配对
+const code = $('code');
+code.addEventListener('input', () => { code.value = code.value.toLowerCase().replace(/[^a-z0-9]/g, ''); });
+code.addEventListener('keydown', e => { if (e.key === 'Enter') $('join').click(); });
+$('host').onclick = () => startHost();
+$('join').onclick = () => { if (/^[a-z0-9]{6}$/.test(code.value)) startGuest(code.value); else msg('房间号是 6 位字母或数字', 'bad'); };
+$('copyLink').onclick = () => copy($('roomLink').textContent, $('copyLink'));
+$('copyRep').onclick = () => copy($('report').value, $('copyRep'));
+if (navigator.share) { $('shareLink').hidden = false; $('shareLink').onclick = () => navigator.share({ title: '联机测试', text: '房间号 ' + room, url: $('roomLink').textContent }).catch(() => {}); }
+
+function msg(t, cls = '') { $('pairMsg').textContent = t; $('pairMsg').className = cls || 'muted'; }
+async function copy(text, btn) {
+  try { await navigator.clipboard.writeText(text); } catch { const t = document.createElement('textarea'); t.value = text; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); }
+  const o = btn.textContent; btn.textContent = '已复制'; setTimeout(() => btn.textContent = o, 1400);
+}
+async function api(method, body, query) {
+  const r = await fetch(API + (query ? '?' + new URLSearchParams(query) : ''), method === 'POST' ? { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {});
+  let j = {}; try { j = await r.json(); } catch {}
+  return { status: r.status, ...j };
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+function lockPair() { $('host').disabled = $('join').disabled = code.disabled = true; }
+
+const STEPS = { gather: '收集本机地址', signal: '交换连接信息', ice: '打通线路', open: '打开数据通道' };
+function step(k, st) {
+  let li = $('steps').querySelector(`[data-k="${k}"]`);
+  if (!li) { li = document.createElement('li'); li.dataset.k = k; li.textContent = STEPS[k]; $('steps').append(li); }
+  li.className = st;
+}
+function newPC() {
+  pc = new RTCPeerConnection(ICE);
+  pc.ondatachannel = e => bindChannel(e.channel);
+  pc.onconnectionstatechange = () => {
+    if (pc.connectionState === 'connected') onConnected();
+    if (pc.connectionState === 'failed') fail('线路没打通：两边的网络之间直连不了，需要中转服务器');
+  };
+  $('connSec').hidden = false;
+}
+async function startHost() {
+  lockPair(); role = 'host'; newPC();
+  bindChannel(pc.createDataChannel('ctl'));
+  bindChannel(pc.createDataChannel('fast', { ordered: false, maxRetransmits: 0 }));
+  step('gather', 'now');
+  await pc.setLocalDescription(await pc.createOffer());
+  await waitGather(pc, 5000); step('gather', 'done');
+  step('signal', 'now');
+  for (let i = 0; i < 5; i++) {
+    room = Array.from(crypto.getRandomValues(new Uint8Array(6)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
+    const r = await api('POST', { room, kind: 'offer', sdp: pc.localDescription.sdp });
+    if (r.ok) break;
+    if (r.status !== 409) { fail('开房失败（' + (r.error || r.status) + '）'); return; }
+  }
+  $('pairChoose').hidden = true; $('pairHost').hidden = false;
+  $('roomCode').textContent = room;
+  $('roomLink').textContent = location.origin + location.pathname + '?r=' + room;
+  const until = Date.now() + 10 * 60_000;
+  while (Date.now() < until && !failed) {
+    const r = await api('GET', null, { room, kind: 'answer' }).catch(() => ({}));
+    if (r.sdp) {
+      $('hostWait').textContent = '对方已加入';
+      step('signal', 'done'); step('ice', 'now'); tConnStart = performance.now(); armTimeout();
+      await pc.setRemoteDescription({ type: 'answer', sdp: r.sdp });
+      return;
+    }
+    await sleep(1000);
+  }
+  if (!failed) fail('10 分钟内没人加入，房间已过期，刷新页面重开');
+}
+async function startGuest(c) {
+  lockPair(); role = 'guest'; room = c; code.value = c;
+  msg('正在找房间 ' + c + '…');
+  const r = await api('GET', null, { room, kind: 'offer' }).catch(() => ({}));
+  if (!r.sdp) { msg('没找到这个房间：号码不对，或者已经过期（10 分钟）', 'bad'); $('host').disabled = $('join').disabled = code.disabled = false; return; }
+  msg('');
+  newPC();
+  step('gather', 'now');
+  await pc.setRemoteDescription({ type: 'offer', sdp: r.sdp });
+  await pc.setLocalDescription(await pc.createAnswer());
+  await waitGather(pc, 5000); step('gather', 'done');
+  step('signal', 'now');
+  const a = await api('POST', { room, kind: 'answer', sdp: pc.localDescription.sdp });
+  if (!a.ok) { fail(a.status === 409 ? '这个房间已经有人加入了' : '加入失败（' + (a.error || a.status) + '）'); return; }
+  step('signal', 'done'); step('ice', 'now'); tConnStart = performance.now(); armTimeout();
+  $('pairChoose').hidden = true; msg('已加入房间 ' + room);
+}
+function armTimeout() { setTimeout(() => { if (!pathInfo && !failed) fail(`${CONNECT_TIMEOUT / 1000} 秒内没打通：两边的网络之间直连不了，需要中转服务器`); }, CONNECT_TIMEOUT); }
+function fail(t) {
+  if (failed || pathInfo) return;
+  failed = t;
+  for (const li of $('steps').querySelectorAll('li.now')) li.className = 'fail';
+  msg(t, 'bad'); $('hostWait').textContent = '';
+  render();
+}
+
+// ---------------------------------------------------------------- 连接
+async function onConnected() {
+  if (pathInfo) return;
+  step('ice', 'done');
+  const took = (performance.now() - tConnStart) / 1000;
+  // 选中的那一对候选：看两边各是什么类型
+  let pair = null, cands = {};
+  for (let i = 0; i < 10 && !pair; i++) {
+    const st = await pc.getStats();
+    let selId = null;
+    st.forEach(s => { if (s.type === 'transport' && s.selectedCandidatePairId) selId = s.selectedCandidatePairId; cands[s.id] = s; });
+    pair = selId ? cands[selId] : null;
+    if (!pair) st.forEach(s => { if (s.type === 'candidate-pair' && s.state === 'succeeded' && (s.nominated || s.selected)) pair = s; });
+    if (!pair) await sleep(200);
+  }
+  const L = pair && cands[pair.localCandidateId], R = pair && cands[pair.remoteCandidateId];
+  const lt = L ? L.candidateType : '?', rt = R ? R.candidateType : '?', proto = L ? (L.protocol || '').toUpperCase() : '';
+  const kind = lt === 'relay' || rt === 'relay' ? 'relay' : lt === 'host' && rt === 'host' ? 'lan' : 'p2p';
+  pathInfo = { kind, lt, rt, proto, took };
+  $('connInfo').hidden = false;
+  render();
+}
+const PATH_TEXT = { lan: ['同一个局域网（或同一台设备）直连', 'ok'], p2p: ['跨网直连（打洞成功）', 'ok'], relay: ['经中转服务器', 'mid'] };
+
+function bindChannel(ch) {
+  if (ch.label === 'ctl') {
+    ctl = ch;
+    ch.onopen = () => { sendHello(); maybeStart(); };
+    ch.onmessage = e => {
+      const m = JSON.parse(e.data);
+      if (m.hello) { peer = m.hello; render(); }
+      if (m.result) { peerRes = m.result; render(); }
+      if (m.again && !running) startPing(false);
+    };
+  } else {
+    fast = ch; ch.binaryType = 'arraybuffer';
+    ch.onopen = maybeStart;
+    ch.onmessage = e => onFast(e.data);
+  }
+}
+function sendHello() { if (ctl && ctl.readyState === 'open') ctl.send(JSON.stringify({ hello: { net: me.net, device: me.device, stun: me.stun, nat: me.nat } })); }
+function maybeStart() {
+  if (ctl && fast && ctl.readyState === 'open' && fast.readyState === 'open' && !pingRes && !running) { step('open', 'done'); startPing(false); }
+}
+
+// ---------------------------------------------------------------- 测延迟
+let running = false, sent = 0, rtts = [], times = [], pendT = new Map(), t0 = 0, timer = 0;
+function startPing(tellPeer) {
+  running = true; sent = 0; rtts = []; times = []; pendT.clear(); pingRes = null; peerRes = null;
+  $('pingSec').hidden = false; $('again').hidden = true; $('verdict').textContent = ''; $('verdictNote').textContent = '';
+  if (tellPeer && ctl.readyState === 'open') ctl.send(JSON.stringify({ again: true }));
+  t0 = performance.now();
+  timer = setInterval(tick, 1000 / HZ);
+  render();
+}
+function tick() {
+  const now = performance.now(), el = (now - t0) / 1000;
+  if (el >= TEST_S) {
+    clearInterval(timer);
+    setTimeout(finishPing, 1500); // 等最后一批回来
+    return;
+  }
+  if (fast.readyState !== 'open') return;
+  const b = new ArrayBuffer(64), v = new DataView(b);
+  v.setUint8(0, 0); v.setUint32(1, sent); v.setFloat64(5, now);
+  pendT.set(sent, now); sent++;
+  try { fast.send(b); } catch {}
+  $('prog').style.width = Math.min(100, el / TEST_S * 100) + '%';
+}
+function onFast(d) {
+  const v = new DataView(d);
+  if (v.getUint8(0) === 0) { v.setUint8(0, 1); try { fast.send(d); } catch {} return; }
+  const seq = v.getUint32(1), t = v.getFloat64(5);
+  if (!pendT.has(seq)) return;
+  pendT.delete(seq);
+  const rtt = performance.now() - t;
+  rtts.push(rtt); times.push((t - t0) / 1000);
+  if (rtts.length % 6 === 0) { showNums(stats()); draw(); }
+}
+function stats() {
+  if (!rtts.length) return null;
+  const s = [...rtts].sort((a, b) => a - b), q = p => s[Math.min(s.length - 1, Math.floor(p * s.length))];
+  let jit = 0; for (let i = 1; i < rtts.length; i++) jit += Math.abs(rtts[i] - rtts[i - 1]);
+  return { n: sent, got: rtts.length, med: q(.5), p95: q(.95), max: s[s.length - 1], jit: rtts.length > 1 ? jit / (rtts.length - 1) : 0,
+           loss: sent ? Math.max(0, 1 - rtts.length / sent) : 0, spikes: rtts.filter(r => r > 250).length };
+}
+function showNums(s) {
+  if (!s) return;
+  $('nMed').textContent = Math.round(s.med); $('nP95').textContent = Math.round(s.p95);
+  $('nJit').textContent = Math.round(s.jit); $('nLoss').textContent = (s.loss * 100).toFixed(1) + '%';
+}
+function grade(s) {
+  if (!s) return ['bad', '没收到任何回包'];
+  if (s.med < 60 && s.p95 < 110 && s.loss < .02) return ['ok', '很顺：可以直接做联机，手感接近单机'];
+  if (s.med < 120 && s.p95 < 220 && s.loss < .06) return ['mid', '能玩：对手动作会晚一点点，打起来基本不影响'];
+  return ['bad', '会卡：延迟或丢包偏大，对战会明显慢半拍'];
+}
+function finishPing() {
+  running = false;
+  pingRes = stats();
+  showNums(pingRes); draw();
+  $('prog').style.width = '100%';
+  const [cls, text] = grade(pingRes);
+  $('verdict').textContent = text.split('：')[0]; $('verdict').className = 'verdict ' + cls;
+  $('verdictNote').textContent = text.split('：')[1] || '';
+  $('again').hidden = false;
+  if (ctl && ctl.readyState === 'open') ctl.send(JSON.stringify({ result: pingRes }));
+  render();
+}
+$('again').onclick = () => { if (!running && fast && fast.readyState === 'open') startPing(true); };
+
+function draw() {
+  const c = $('chart'), g = c.getContext('2d'), W = c.width, H = c.height, top = 300;
+  g.clearRect(0, 0, W, H);
+  g.font = '22px -apple-system, sans-serif'; g.textBaseline = 'middle';
+  for (const ms of [50, 100, 200]) {
+    const y = H - ms / top * H;
+    g.strokeStyle = '#2b3039'; g.lineWidth = 2; g.beginPath(); g.moveTo(54, y); g.lineTo(W, y); g.stroke();
+    g.fillStyle = '#5d636e'; g.fillText(ms, 6, y);
+  }
+  for (let i = 0; i < rtts.length; i++) {
+    const r = rtts[i], x = 54 + times[i] / TEST_S * (W - 60), y = H - Math.min(r, top - 4) / top * H;
+    g.fillStyle = r < 60 ? '#7fd48a' : r < 120 ? '#f2c94c' : '#ef6b5b';
+    g.fillRect(x - 2, y - 2, 4, 4);
+  }
+}
+
+// ---------------------------------------------------------------- 汇总
+function sideLine(p) {
+  if (!p) return '—';
+  const NAT_SHORT = { none: '拿不到', symmetric: '会变（对称型）', stable: '稳定', unknown: '判断不了', split: '多出口（开了代理？）' };
+  return [p.net || '没选网络', p.device, '公网映射' + (NAT_SHORT[p.nat] || '探测中'), '打洞服务器 ' + stunText(p.stun)].join(' · ');
+}
+function resLine(s) {
+  if (!s) return '';
+  return `中位 ${Math.round(s.med)}ms，最差 5% ${Math.round(s.p95)}ms，最大 ${Math.round(s.max)}ms，抖动 ${Math.round(s.jit)}ms，丢包 ${(s.loss * 100).toFixed(1)}%（${s.got}/${s.n}），超过 250ms ${s.spikes} 次`;
+}
+function render() {
+  $('stun').textContent = stunText(me.stun);
+  if (me.nat) { const [t, cls] = NAT_TEXT[me.nat]; $('nat').textContent = t; $('nat').className = cls; }
+  if (pathInfo) {
+    const [t, cls] = PATH_TEXT[pathInfo.kind];
+    $('path').textContent = `${t}　${pathInfo.lt} ↔ ${pathInfo.rt}${pathInfo.proto ? ' · ' + pathInfo.proto : ''}`; $('path').className = cls;
+    $('took').textContent = pathInfo.took.toFixed(1) + ' 秒';
+  }
+  $('peer').textContent = peer ? [peer.net || '没选网络', peer.device].join(' · ') : '—';
+  const show = failed || pingRes;
+  $('repSec').hidden = !show;
+  if (!show) return;
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  const lines = [
+    `联机测试 ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}（${role === 'host' ? '开房方' : '加入方'}）`,
+    `我方：${sideLine(me)}`,
+    `对方：${sideLine(peer)}`,
+  ];
+  if (failed) lines.push(`连接：失败，${failed}`);
+  else {
+    lines.push(`连接：${PATH_TEXT[pathInfo.kind][0]}（${pathInfo.lt} ↔ ${pathInfo.rt}${pathInfo.proto ? '，' + pathInfo.proto : ''}），用时 ${pathInfo.took.toFixed(1)} 秒`);
+    lines.push(`我方测到：${resLine(pingRes)}`);
+    if (peerRes) lines.push(`对方测到：${resLine(peerRes)}`);
+    lines.push(`结论：${grade(pingRes)[1]}`);
+  }
+  const rep = $('report'); rep.value = lines.join('\n'); rep.style.height = 'auto'; rep.style.height = rep.scrollHeight + 4 + 'px';
+}
+
+// ---------------------------------------------------------------- 启动
+if (!window.RTCPeerConnection) { $('stun').textContent = '这个浏览器不支持 WebRTC，换 Chrome / Safari 试试'; $('host').disabled = $('join').disabled = true; return; }
+probe().catch(e => { $('stun').textContent = '探测出错：' + e.message; });
+const qr = new URLSearchParams(location.search).get('r');
+if (qr && /^[a-z0-9]{6}$/.test(qr)) startGuest(qr);
+window.__net = { get pc() { return pc; }, get pathInfo() { return pathInfo; }, get pingRes() { return pingRes; }, get peerRes() { return peerRes; }, get failed() { return failed; }, me };
+})();
+</script>
+</body>
+</html>
