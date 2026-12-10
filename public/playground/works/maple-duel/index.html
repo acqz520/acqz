@@ -10,7 +10,7 @@
   火烧被缠住的人（或藤打着火的人）=燃藤，旋风卷到被缠住的人=扯断（不掀飞）。
   右键护盾挡正面，刚举盾的一瞬间挨打会把法术弹回去；Q 冲击波，滚轮调镜头远近；空格二段跳，Shift 闪身（闪身那一下不吃法术）。
   两个大术（耗一条「气」，打人挨打都攒）：G 焚天阵，吟唱 2.4 秒，对手脚下的大阵跟着挪、最后定住、火柱升起整片炸开；
-  V 积雷唤雨，吟唱 3 秒后暴雨六秒，雷一道道劈对手周围，雨里的人淋湿后更容易冻结。吟唱时站定，挨一下就断。
+  V 积雷唤雨，吟唱 3 秒后暴雨六秒，雷一道道劈对手周围，雨里的人淋湿后更容易冻结；B 地爆天星，吟唱 1.6 秒，黑核升空把方块、石头连人拽上去裹成球再砸下来。吟唱时站定，挨一下就断。
   三位对手一个比一个难，每位先赢两局算过关。手机上是摇杆加按钮，自动瞄准。
 
   改哪里（在文件里搜这些名字）：
@@ -18,7 +18,7 @@
     霜息叠冰缓的速度 chillRate 和冻结时长 freeze、旋风 gale 的追踪 turn 和掀飞力度 lift、藤缚 vine 的定身时长 root……）
   - 元素反应：ELEM（灼烧时长和每秒伤害、融化倍率、碎冰和过载的额外伤害）；反应的规则都在 elemHit，旋风在 spawnGale / stepGale
   - 大术：SPELL.array / SPELL.storm（吟唱时长 chant、半径 r、伤害 dmg、雷的频率 rate 和警告时长 warn），气的涨法在 QI；
-    吟唱流程 startChant / breakChant / finishChant，焚天阵 castArray，雷雨 castStorm / stepStorm / strike，天色 updateWeather，雨 buildRain
+    吟唱流程 startChant / breakChant / finishChant，焚天阵 castArray，雷雨 castStorm / stepStorm / strike，地爆天星 castTensei / stepTensei / landTensei，天色 updateWeather，雨 buildRain
   - 自由探索：村子图纸在 buildVillage（house / tower / gate / pen / crates / logs / well / lantern），料的血量和颜色在 MATS、形状在 GEO / GEOS、贴图在 TEX；
     打方块 hitBlock / blastBlocks，枫树 treeHit / blastTrees / toppleTree / stepTrees，
     支撑和坍塌 checkSupport / dropBlocks / stepChunks（SUPPORT 是横向最多撑几格），火 ignite / stepFires，人和方块碰撞 collideBlocks，视角 freeCamera
@@ -114,7 +114,7 @@
   .bar.qi .fill{background:linear-gradient(180deg,#ffe6a8,#e09a3a)!important}
   .bar.qi.full .fill{box-shadow:0 0 10px rgba(255,210,120,.9);animation:qi 1.2s ease-in-out infinite}
   .st .wet{color:#bcd6ea}.st .chant{color:#ffd98a;background:rgba(120,80,30,.4)}
-  .fl.rx.dim{color:#d8d0c8}
+  .fl.rx.dim{color:#d8d0c8}.fl.rx.gravity{color:#cdb0ff}
 
   #reticle{position:fixed;left:0;top:0;width:56px;height:56px;margin:-28px 0 0 -28px;pointer-events:none;opacity:0;transition:opacity .3s;filter:drop-shadow(0 0 1.5px rgba(0,0,0,.9)) drop-shadow(0 0 4px rgba(0,0,0,.45))}
   body.playing.mouse #reticle{opacity:1}
@@ -248,6 +248,7 @@
   <div class="sl" id="sDash"><kbd>Shift</kbd><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M4 7h5M4 17h5"/></svg><span>闪身</span><i class="cd"></i></div>
   <div class="sl big" id="sArray"><kbd>G</kbd><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4M12 8l3.5 6h-7z"/></svg><span>焚天阵</span><i class="cd"></i></div>
   <div class="sl big" id="sStorm"><kbd>V</kbd><svg viewBox="0 0 24 24"><path d="M7 15a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.6 1.2A3.5 3.5 0 0 1 17 15H7z"/><path d="M13 15l-2.5 4h3L11 23"/><path d="M7 18l-1 2M18 18l-1 2"/></svg><span>积雷唤雨</span><i class="cd"></i></div>
+  <div class="sl big" id="sTensei"><kbd>B</kbd><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M19 5l-3 3M5 19l3-3M19 19l-3-3"/></svg><span>地爆天星</span><i class="cd"></i></div>
 </div>
 
 <div id="mark"><i></i><i></i><i></i><i></i></div>
@@ -268,7 +269,7 @@
     <button data-t="wall">石墙</button><button data-t="frost">霜息</button><button data-t="blast">冲击</button>
     <button data-t="ward">护盾</button><button data-t="dash">闪身</button><button data-t="jump">跳</button>
     <button data-t="gale">旋风</button><button data-t="vine">藤缚</button><button data-t="array" class="big">焚天阵</button>
-    <button data-t="fire" style="grid-column:span 2;width:100%;border-radius:31px">雷击 · 按住蓄火</button><button data-t="storm" class="big">唤雨</button>
+    <button data-t="fire" style="grid-column:span 2;width:100%;border-radius:31px">雷击 · 按住蓄火</button><button data-t="storm" class="big">唤雨</button><button data-t="tensei" class="big">天星</button>
   </div>
 </div>
 
@@ -317,10 +318,13 @@ const SPELL = {
   array: { qi: 100, chant: 2.4, r: 7, dmg: 46, kb: 15, track: 4.2, lock: .55, pillars: 6, boom: .4 },
   // 积雷唤雨：吟唱时天色压下来、下雨；放出后 dur 秒内每秒 rate 道雷劈对手周围，落地前 warn 秒地上先亮圈；雨里的人「淋湿」，更容易冻结、火很快熄
   storm: { qi: 100, chant: 3, dur: 6, rate: 1.15, r: 2.4, dmg: 9, warn: .55, kb: 5, wet: 2.5, stun: .4 },
+  // 地爆天星：吟唱 chant 秒，黑核 rise 秒飞到目标上空 h 米；gather 秒内把 r 米内的方块、石头拽上去裹成球（每秒 rate 块，拉力 pull），人也被吸（pullW），吸到球面就困住、每半秒挤 crush；停 hold 秒后整颗砸下来，砸中 dmg、击退 kb
+  tensei: { qi: 100, chant: 1.6, r: 8, h: 10, rise: .55, gather: 2.4, hold: .7, rate: 60, pull: 38, pullW: 15, crush: 4, dmg: 44, kb: 14 },
   move:  { speed: 6.4, dash: 19, dashT: .17, dashCd: .85, jump: 7.6, jump2: 6.8, up: 11 },
 };
 // 气：打人涨 dealt×、挨打涨 taken×、每秒自然涨 regen，涨满一条才能放一次大术
 const QI_MAX = 100, QI = { dealt: .5, taken: .38, regen: 1.6 };
+const BIG = { array: ['焚天阵', 'fire'], storm: ['积雷唤雨', 'volt'], tensei: ['地爆天星', 'gravity'] }; // 三个大术的名字和飘字颜色
 let noQi = false; // 大术自己打出的伤害不回气
 
 const PLAYER_LOOK = { name: '你', title: '游方巫师', robe: 0x2d4a8c, trim: 0xf3cf8a, hat: 0x1f3266, orb: 0x9fe8ff, skin: 0xf0c8a4 };
@@ -333,9 +337,9 @@ const RIVALS = [
     ai: { react: .42, ward: .42, dodge: .42, parry: .2, lead: .6, err: .8, rate: 1.05, maxCharge: .8, spells: ['bolt', 'fire', 'frost', 'wall', 'gale', 'storm'], want: 9, aggro: .7 } },
   { name: '赤枭', title: '枫原之主', line: '看得见你的每一发，会先把你冻住再烧化、缠住再点燃，还能原样弹回你的法术；气满了就念焚天阵，听见吟唱要么打断它要么跑。',
     robe: 0x8e2430, trim: 0xf0b84d, hat: 0x5a121b, orb: 0xffb24a, skin: 0xeec3a0,
-    ai: { react: .3, ward: .48, dodge: .4, parry: .45, lead: .85, err: .62, rate: 1.12, maxCharge: 1, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale', 'vine', 'array', 'storm'], want: 8, aggro: .9 } },
+    ai: { react: .3, ward: .48, dodge: .4, parry: .45, lead: .85, err: .62, rate: 1.12, maxCharge: 1, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale', 'vine', 'array', 'storm', 'tensei'], want: 8, aggro: .9 } },
 ];
-const DEMO_AI = { react: .34, ward: .45, dodge: .45, parry: .3, lead: .7, err: .6, rate: 1.25, maxCharge: .9, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale', 'vine', 'array', 'storm'], want: 9, aggro: .85 };
+const DEMO_AI = { react: .34, ward: .45, dodge: .45, parry: .3, lead: .7, err: .6, rate: 1.25, maxCharge: .9, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale', 'vine', 'array', 'storm', 'tensei'], want: 9, aggro: .85 };
 
 // 元素状态和反应：火留灼烧，冰叠冰缓到冻结，藤缚把人定在原地；火遇冰=融化，雷遇冻结=碎冰，雷遇灼烧=过载，冰遇灼烧=熄灭，
 // 旋风吞火球=火旋风，火遇藤（或藤打着火的人）=燃藤，旋风卷到被缠住的人=扯断藤、不掀飞
@@ -1015,12 +1019,12 @@ function makeWiz(id, look) {
     hp: HP_MAX, hpShow: HP_MAX, mana: MANA_MAX, manaDelay: 0, onGround: true, jumps: 0,
     dashT: 0, dashCd: 0, dashDir: new V3(), stunT: 0, slowT: 0, hitT: 0, castAnim: 0, wardLock: 0,
     ward: { on: false, t: 0, flash: 0 }, charging: false, chargeT: 0, frosting: false,
-    cd: { bolt: 0, fire: 0, wall: 0, blast: 0, gale: 0, vine: 0 }, rooted: 0, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, dmgAcc: 0, dmgAccT: 0,
+    cd: { bolt: 0, fire: 0, wall: 0, blast: 0, gale: 0, vine: 0 }, rooted: 0, held: 0, crushT: 0, heldRel: new V3(), burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, dmgAcc: 0, dmgAccT: 0,
     qi: 0, chant: null, wet: 0,
     intent: blankIntent(), ai: null, foe: null, visYaw: 0, wins: 0,
   };
 }
-function blankIntent() { return { mx: 0, mz: 0, jump: false, dash: false, up: false, fire: false, ward: false, frost: false, wall: false, blast: false, gale: false, vine: false, array: false, storm: false, aim: new V3() }; }
+function blankIntent() { return { mx: 0, mz: 0, jump: false, dash: false, up: false, fire: false, ward: false, frost: false, wall: false, blast: false, gale: false, vine: false, array: false, storm: false, tensei: false, aim: new V3() }; }
 const chest = (w, out = new V3()) => out.set(w.pos.x, w.pos.y + 1.05, w.pos.z);
 function orbPos(w, out = new V3()) {
   const l = ORB_LOCAL, c = Math.cos(w.yaw), s = Math.sin(w.yaw);
@@ -1345,11 +1349,12 @@ function startChant(w, kind) {
   const S = SPELL[kind]; w.qi -= S.qi; w.charging = false; w.frosting = false; w.ward.on = false;
   if (w === P) sfx.chargeStop();
   const C = w.chant = { kind, t: 0, dur: S.chant, pos: (state === 'free' ? free.center : w.foe.pos).clone().setY(0), locked: false, fx: {} };
-  const hex = kind === 'array' ? 0xff9a3a : 0x9fd0ff;
+  const hex = kind === 'array' ? 0xff9a3a : kind === 'tensei' ? 0xb08cff : 0x9fd0ff;
   C.fx.small = runeDisc(hex, 1.6); C.fx.small2 = runeDisc(hex, 1.05);
   if (kind === 'array') { C.fx.big = runeDisc(0xff7a2a, SPELL.array.r); C.fx.big2 = runeDisc(0xffc060, SPELL.array.r * .62); }
+  else if (kind === 'tensei') { C.fx.orb = darkOrb(); C.fx.mark = runeDisc(0xb08cff, SPELL.tensei.r); C.fx.mark2 = runeDisc(0xd8c8ff, SPELL.tensei.r * .55); }
   else { weather.want = 1; C.fx.circle = staffCircle(w, 0x9fd0ff); cloudAt(C.pos, 22); }
-  rxText(w, kind === 'array' ? '焚天阵' : '积雷唤雨', kind === 'array' ? 'fire' : 'volt');
+  rxText(w, BIG[kind][0], BIG[kind][1]);
   sfx.chantStart(w, kind);
 }
 function breakChant(w, byHit) {
@@ -1362,8 +1367,9 @@ function breakChant(w, byHit) {
 }
 function finishChant(w) {
   const C = w.chant; w.chant = null;
+  const orb = C.fx.orb; delete C.fx.orb; // 黑球不淡出，直接当核心放出去
   for (const k in C.fx) fadeOut(C.fx[k], k === 'big' || k === 'big2' ? .9 : .3);
-  if (C.kind === 'array') castArray(w, C.pos); else castStorm(w);
+  if (C.kind === 'array') castArray(w, C.pos); else if (C.kind === 'tensei') castTensei(w, C.pos, orb); else castStorm(w);
   w.castAnim = .5; w.castKind = 'blast';
   sfx.chantStop(w);
 }
@@ -1383,6 +1389,15 @@ function updateChantFx(w, dt, t) {
     big.material.opacity = grow * (.4 + k * .5) * (lock ? .7 + Math.sin(t * 28) * .3 : pulse); big2.material.opacity = grow * (.3 + k * .5) * (2 - pulse);
     if (Math.random() < .5 + k) { const a = rnd(6.28), rr = r * rnd(.9, 1); fx.emit(C.pos.x + Math.cos(a) * rr, .1, C.pos.z + Math.sin(a) * rr, 0, rnd(1, 2.5 + k * 4), 0, rnd(.4, .8), .22, .05, 0xffa040, .9, 1); }
   }
+  if (C.fx.orb) {
+    // 杖尖凝黑球，越凝越大；地上的碎屑被吸向杖尖；目标脚下紫阵跟着对手
+    const o = C.fx.orb; orbPos(w, o.position); o.position.y += .35; o.scale.setScalar(.08 + k * .42 * (1 + Math.sin(t * 14) * .08));
+    o.userData.orb.rim.material.opacity = .3 + k * .4;
+    if (Math.random() < .3 + k) { const a = rnd(6.28), rr = rnd(1, 2.5); dust.emit(w.pos.x + Math.cos(a) * rr, .15, w.pos.z + Math.sin(a) * rr, -Math.cos(a) * 1.2, rnd(1, 2.5), -Math.sin(a) * 1.2, rnd(.5, .8), .12, .05, 0xb08cff, .9, 1, -3); }
+    if (Math.random() < k * .5) { const a = rnd(6.28), rr = rnd(.6, 2); arcFx(o.position, new V3(w.pos.x + Math.cos(a) * rr, .1, w.pos.z + Math.sin(a) * rr), 0xb08cff, .1); }
+    const mk = C.fx.mark, mk2 = C.fx.mark2; mk.position.set(C.pos.x, .07, C.pos.z); mk2.position.set(C.pos.x, .08, C.pos.z); mk.rotation.z += dt * .7; mk2.rotation.z -= dt * 1.1;
+    mk.material.opacity = on * (.3 + k * .5) * pulse; mk2.material.opacity = on * (.25 + k * .5) * (2 - pulse);
+  }
   if (C.fx.circle) {
     updateStaffCircle(w, C.fx.circle, dt, k, pulse);
     // 乌云跟着目标汇聚，里面先滚着闷雷，快念完时云里开始打闪
@@ -1390,7 +1405,7 @@ function updateChantFx(w, dt, t) {
       if (Math.random() < dt * (.6 + k * 4)) { cloudFlash(.25 + k * .5); if (k > .35) { const a = rnd(6.28), rr = rnd(2, 9); lightning(_c.set(stormCloud.position.x + rnd(-3, 3), 12.5, stormCloud.position.z + rnd(-3, 3)), new V3(stormCloud.position.x + Math.cos(a) * rr, rnd(8, 11.5), stormCloud.position.z + Math.sin(a) * rr), .14, .05, 2); if (k > .7) sfx.warn(C.pos); } } }
   }
   // 施法者周围往上飘的火星 / 电光
-  const hex = C.kind === 'array' ? 0xffb060 : 0xbfe0ff;
+  const hex = C.kind === 'array' ? 0xffb060 : C.kind === 'tensei' ? 0xb08cff : 0xbfe0ff;
   for (let i = 0; i < 2; i++) { const a = rnd(6.28), rr = rnd(.8, 1.5); fx.emit(w.pos.x + Math.cos(a) * rr, .1, w.pos.z + Math.sin(a) * rr, -Math.cos(a) * .4, rnd(1.5, 3), -Math.sin(a) * .4, rnd(.5, .9), .18, .04, hex, .9, 1); }
   if (C.kind === 'storm' && Math.random() < .25) { const c = chest(w); arcFx(c.clone().add(new V3(rnd(-.6, .6), rnd(-.5, 1), rnd(-.6, .6))), c.clone().add(new V3(rnd(-1.2, 1.2), rnd(-.8, 1.4), rnd(-1.2, 1.2))), 0xbfe0ff, .1); }
 }
@@ -1936,16 +1951,18 @@ function playerIntentFree() {
   free.center.copy(it.aim).setY(0);
   aimScr.set(innerWidth / 2, innerHeight / 2, 1); aimLocked = false; foeScr.z = 0;
 }
+let freeSky = 0; // 地爆天星在天上时，自由视角自动抬一点头
 function freeCamera() {
+  freeSky = damp(freeSky, tensei.on && tensei.phase !== 'fall' ? 1 : 0, 2.5, 1 / 60);
   const cy = free.yaw, cp = free.pitch, cpc = Math.cos(cp);
   const f = _a.set(Math.sin(cy) * cpc, -Math.sin(cp), Math.cos(cy) * cpc), rt = _b.set(Math.cos(cy), 0, -Math.sin(cy));
-  const tall = camera.aspect < 1, back = ((tall ? 6.4 : 5.2) + (storm.on ? 1.2 : 0) + (P.chant ? .8 : 0)) * camUser.free;
+  const tall = camera.aspect < 1, back = ((tall ? 6.4 : 5.2) + (storm.on ? 1.2 : 0) + (P.chant ? .8 : 0) + freeSky * 1.2) * camUser.free;
   const target = _c.copy(P.pos).addScaledVector(rt, tall ? .35 : .7); target.y += 1.35;
   const want = target.clone().addScaledVector(f, -back);
   const hv = voxelRay(target, want);
   if (hv) want.copy(target).addScaledVector(f, -Math.max(1.1, back * hv.t - .45));
   want.y = Math.max(want.y, hgt(want.x, want.z) + .35);
-  camS.pos.copy(want); camS.look.copy(target).addScaledVector(f, 12);
+  camS.pos.copy(want); camS.look.copy(target).addScaledVector(f, 12); camS.look.y += freeSky * 8; // 天星在天上时看点抬高，镜头位置不动
 }
 function startFree() {
   state = 'free'; paused = false; timeScale = 1; rivalIdx = 0; setLooks(); resetRound();
@@ -2170,6 +2187,146 @@ function stepMeteors(dt) {
   }
 }
 
+/* ============================================================ 大术：地爆天星 */
+// 黑色的核心从杖尖飞到目标上空，把周围的方块、石头连人一起拽上去裹成一颗球；困在球面上的人每半秒被挤一下；
+// 裹够了停一拍，整颗球砸回地上：范围里的人吃伤害往外飞，方块压碎，石头四散
+const ROCK_N = LOW ? 220 : 420;
+const rocksMesh = (() => { const m = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: .95 }), ROCK_N); m.castShadow = true; m.frustumCulled = false; m.count = 0; for (let i = 0; i < ROCK_N; i++) m.setColorAt(i, new THREE.Color(1, 1, 1)); scene.add(m); return m; })();
+const ROCK_COLS = [0x7d7368, 0x8a8178, 0x6a6058, 0x5c5048, 0x7a6a56];
+const tensei = { on: false, phase: '', t: 0, center: new V3(), core: null, rocks: [], owner: null, cand: [], vy: 0, spin: 0, sr: 1.3, spawnAcc: 0, from: new V3(), ground: 0 };
+// 杖上凝的黑球：黑芯 + 紫边 + 光晕；吟唱时越凝越大，放出去就是核心
+function darkOrb() {
+  const g = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0x06030c, transparent: true })); core.renderOrder = 5;
+  const rim = new THREE.Mesh(new THREE.SphereGeometry(1.12, 24, 16), new THREE.MeshBasicMaterial({ color: 0x7a4cff, transparent: true, opacity: .55, blending: THREE.AdditiveBlending, side: THREE.BackSide, depthWrite: false }));
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0x6a3cff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .5 })); halo.scale.setScalar(4.5);
+  g.add(core, rim, halo); g.userData.orb = { core, rim, halo }; g.scale.setScalar(.01); scene.add(g); return g;
+}
+function groundAt(x, z) { return village.built ? topAt(x, z) : hgt(x, z); }
+function castTensei(w, pos, orb) {
+  const S = SPELL.tensei, T = tensei;
+  if (T.on) endTensei(true);
+  T.on = true; T.phase = 'rise'; T.t = 0; T.owner = w; T.center.set(pos.x, 0, pos.z); T.core = orb || darkOrb(); T.rocks.length = 0; T.vy = 0; T.spin = 0; T.sr = 1.3; T.spawnAcc = 0;
+  orbPos(w, T.from); T.from.y += .4; T.core.position.copy(T.from); T.core.scale.setScalar(.45);
+  T.ground = groundAt(pos.x, pos.z);
+  // 先把要拽的方块排好：离中心近的先走；村子里没有的（对战场地）就从地里拔石头
+  T.cand = [];
+  if (village.built) { for (const b of blocks) { if (b.dead || b.chunk) continue; const d = Math.hypot(b.x + .5 - pos.x, b.z + .5 - pos.z); if (d < S.r) T.cand.push([d + Math.random() * 2, b]); } T.cand.sort((a, b) => a[0] - b[0]); }
+  sfx.arrayRise(pos); floater(pos.clone().setY(T.ground + 2.5), '地爆天星', 'rx gravity');
+  w.castAnim = .6; w.castKind = 'blast';
+}
+function addRock(p, s, col) {
+  const T = tensei; if (T.rocks.length >= ROCK_N) return null;
+  const r = { p: p.clone(), v: new V3(rnd(-1, 1), rnd(3, 7), rnd(-1, 1)), s, col: new THREE.Color(col), e: new THREE.Euler(rnd(6.28), rnd(6.28), rnd(6.28)), av: new V3(rnd(-3, 3), rnd(-3, 3), rnd(-3, 3)), stuck: false, rel: null };
+  T.rocks.push(r); return r;
+}
+// 把一块方块从村子里拽出来：格子清掉、实例藏起来、建筑要重算支撑，然后变成一块往核心飞的石头
+function liftBlock(b) {
+  b.dead = true; { const gi = gidx(b.x, b.y, b.z); if (gi >= 0 && grid[gi] === b.i) grid[gi] = -1; } hideBlock(b); if (b.fire > 0) b.fire = 0;
+  village.broken++; village.dirty.add(b.bid);
+  const c = bc(b, _c), r = addRock(c, .96, b.col.getHex()); if (r) { r.e.set(0, b.yaw, 0); r.av.multiplyScalar(.5); }
+  for (let i = 0; i < 3; i++) dust.emit(c.x + rnd(-.4, .4), c.y + rnd(-.4, .4), c.z + rnd(-.4, .4), rnd(-1, 1), rnd(1, 3), rnd(-1, 1), rnd(.5, .9), .4, 1.1, b.mat === 'wood' ? 0x7a5a3a : 0xb8aa98, .4, 1.6, -.6);
+}
+function groundRock(T, S) {
+  const a = rnd(6.28), rr = Math.sqrt(Math.random()) * S.r * .9, x = T.center.x + Math.cos(a) * rr, z = T.center.z + Math.sin(a) * rr, y = groundAt(x, z);
+  const s = rnd(.45, 1.1); addRock(_c.set(x, y + s * .5, z), s, ROCK_COLS[Math.floor(Math.random() * ROCK_COLS.length)]);
+  for (let i = 0; i < 4; i++) dust.emit(x + rnd(-.5, .5), y + .2, z + rnd(-.5, .5), rnd(-1.5, 1.5), rnd(1, 3), rnd(-1.5, 1.5), rnd(.6, 1.1), .5, 1.6, 0x8a7a60, .45, 1.5, -.5);
+  for (let i = 0; i < 2; i++) debrisEmit(x, y + .3, z, rnd(-2, 2), rnd(4, 9), rnd(-2, 2), ROCK_EARTH, rnd(.1, .22), rnd(1, 2));
+}
+const ROCK_EARTH = new THREE.Color(0x6a5a48);
+function stepTensei(dt) {
+  const T = tensei; if (!T.on) return; const S = SPELL.tensei; T.t += dt;
+  const core = T.core.position;
+  if (T.phase === 'rise') {
+    const k = Math.min(1, T.t / S.rise), e = k * k * (3 - 2 * k);
+    core.lerpVectors(T.from, _a.set(T.center.x, T.ground + S.h, T.center.z), e); core.y += Math.sin(k * Math.PI) * 2;
+    T.core.scale.setScalar(.45 + e * .5);
+    if (k >= 1) { T.phase = 'gather'; T.t = 0; shake(.5, core); flashScreen(.18, 0x9a7cff); sfx.chantLock(core); ringFx(T.center.clone().setY(T.ground + .1), S.r, 0x9a7cff); blastTrees(T.center, S.r, 60, 'blast'); }
+    return;
+  }
+  const sr = T.sr;
+  if (T.phase === 'gather') {
+    T.spin += dt * .5;
+    // 往上拽：先拆村子里的方块，拆完了就从地里拔石头
+    T.spawnAcc += dt * S.rate * Math.min(1, .3 + T.t);
+    while (T.spawnAcc >= 1) { T.spawnAcc -= 1; let done = false;
+      while (T.cand.length) { const b = T.cand.shift()[1]; if (!b.dead && !b.chunk) { liftBlock(b); done = true; break; } }
+      if (!done) groundRock(T, S); }
+    T.sr = 1.3 + T.rocks.length * .011;
+    // 地上的土往上飘、核心往石头上打闪
+    for (let i = 0; i < 3; i++) { const a = rnd(6.28), rr = rnd(1, S.r); dust.emit(T.center.x + Math.cos(a) * rr, T.ground + .2, T.center.z + Math.sin(a) * rr, 0, rnd(2, 5), 0, rnd(.8, 1.4), .35, .9, 0x8a7a60, .35, .6, -4); }
+    if (Math.random() < dt * 9 && T.rocks.length) { const r = T.rocks[Math.floor(Math.random() * T.rocks.length)]; arcFx(core, r.p, 0xb08cff, .1); }
+    if (T.t >= S.gather) { T.phase = 'hold'; T.t = 0; sfx.chantLock(core); }
+  } else if (T.phase === 'hold') {
+    T.spin += dt * .8; shake(.12);
+    if (Math.random() < dt * 20) sparks(core.clone().add(new V3(rnd(-sr, sr), rnd(-sr, sr), rnd(-sr, sr))), 0xb08cff, 4, 4);
+    if (T.t >= S.hold) { T.phase = 'fall'; T.t = 0; T.vy = 0; sfx.warn(core); }
+  } else if (T.phase === 'fall') {
+    T.vy -= GRAV * 1.3 * dt; core.y += T.vy * dt; T.spin += dt * .3;
+    if (core.y - sr * .8 <= T.ground) { landTensei(); return; }
+  }
+  // 石头：没粘上的往核心飞，粘上的跟着核心转
+  tmpQ.setFromAxisAngle(UP, T.spin); tmpQ2.copy(tmpQ).invert();
+  for (const r of T.rocks) {
+    if (r.stuck) { if (r.sl < 1) { r.sl = Math.min(1, r.sl + dt * 2.5); const k = r.sl * r.sl * (3 - 2 * r.sl); r.p.copy(r.rel0).lerp(r.rel, k).setLength(sr - r.s * .25); } else r.p.copy(r.rel); r.p.applyQuaternion(tmpQ).add(core); continue; }
+    const d = _a.copy(core).sub(r.p), l = d.length(); d.divideScalar(l || 1);
+    r.v.addScaledVector(d, S.pull * dt); r.v.multiplyScalar(Math.exp(-dt * 2.2)); r.p.addScaledVector(r.v, dt);
+    r.e.x += r.av.x * dt; r.e.y += r.av.y * dt; r.e.z += r.av.z * dt;
+    if (l < sr + r.s * .6 || (T.phase !== 'gather' && l < sr + 2)) { r.stuck = true; r.rel0 = r.p.clone().sub(core).setLength(sr - r.s * .25).applyQuaternion(tmpQ2); r.rel = r.rel0.clone().multiplyScalar(.5).add(new V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).setLength(sr)).setLength(sr - r.s * .25); r.sl = 0; /* 贴上后顺着球面滑到随机位置，整颗球都裹满 */ if (Math.random() < .3) sfx.brick(r.p, .4); }
+  }
+  // 人：范围里的被往核心吸，吸到球面上就困住；困住的每半秒挤一下
+  for (const w of [P, E]) {
+    if (w === T.owner || w.dead) continue;
+    const c = chest(w, _b), d = _a.copy(core).sub(c), l = d.length(); d.divideScalar(l || 1);
+    const dxz = Math.hypot(w.pos.x - T.center.x, w.pos.z - T.center.z);
+    if (w.held > 0) {
+      if (T.phase === 'fall' && core.y - sr <= T.ground + 2.2) { w.held = 0; continue; } // 砸地前一刻甩出来，落地时一起吃伤害
+      w.held = .2; w.pos.copy(w.heldRel).applyQuaternion(tmpQ).add(core); w.vel.set(0, 0, 0); w.onGround = false;
+      w.crushT += dt; if (w.crushT >= .5) { w.crushT = 0; noQi = true; hurt(w, S.crush, null, T.owner, true); noQi = false; rxText(w, '挤压', 'gravity'); sfx.thud(w.pos); }
+      continue;
+    }
+    if (T.phase !== 'gather' || dxz > S.r + 1.5) continue;
+    const f = 1 - .5 * Math.min(1, dxz / S.r);
+    if (w.rooted > 0 && dxz < S.r * .7) { w.rooted = 0; rxText(w, '扯断', 'wood'); for (let i = 0; i < 16; i++) dust.emit(w.pos.x, rnd(.1, 1), w.pos.z, rnd(-3, 3), rnd(2, 5), rnd(-3, 3), rnd(.6, 1), .14, .1, 0x5cb83a, 1, 1, 6); } // 引力把藤条扯断
+    w.vel.addScaledVector(d, S.pullW * f * dt); if (d.y > .2) { w.vel.y += (GRAV * f + S.pullW * .5 * f) * dt; w.onGround = false; } // 靠近中心时重力被抵消，人被拽上天；边缘只是脚下发飘
+    if (l < sr + 1.1) { w.held = .2; w.heldRel = c.clone().sub(core).setLength(sr + .5).sub(new V3(0, .9, 0)).applyQuaternion(tmpQ2); w.crushT = 0; rxText(w, '困住', 'gravity'); sfx.root(w.pos); if (w.chant) breakChant(w, true); }
+  }
+}
+function landTensei() {
+  const T = tensei, S = SPELL.tensei, sr = T.sr, c = new V3(T.center.x, T.ground, T.center.z);
+  noQi = true;
+  for (const w of [P, E]) { if (w === T.owner || w.dead) continue; w.held = 0; const ch = chest(w, _b), d = Math.hypot(ch.x - c.x, ch.z - c.z); if (d > sr + S.r * .6) continue;
+    const f = d < sr + 1 ? 1 : 1 - .6 * (d - sr - 1) / (S.r * .6), dir = _a.set(ch.x - c.x, 0, ch.z - c.z); if (dir.lengthSq() < 1e-3) dir.set(rnd(-1, 1), 0, rnd(-1, 1)); dir.normalize();
+    if (w.ward.on) absorbWard(w, S.dmg * f * .5, c);
+    hurt(w, S.dmg * f * (w.ward.on ? .5 : 1), dir.multiplyScalar(S.kb * f).setY(S.kb * .5 * f), T.owner); w.stunT = Math.max(w.stunT, .5); }
+  noQi = false;
+  blastBlocks(c.clone().setY(T.ground + 1), sr + 2.5, 90, 'crush', T.owner);
+  for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(c.x, 0, c.z)) < sr + 3 + wl.hw) damageWall(wl, 100);
+  for (const r of T.rocks) { const d = _a.copy(r.p).sub(c).setY(0), l = d.length() || 1; d.divideScalar(l); debrisEmit(r.p.x, Math.max(T.ground + .3, r.p.y), r.p.z, d.x * rnd(3, 10), rnd(2, 9), d.z * rnd(3, 10), r.col, Math.min(.42, r.s * .45), rnd(1.5, 3)); }
+  for (let i = 0; i < 70; i++) { const a = rnd(6.28), rr = rnd(.5, sr + 3); dust.emit(c.x + Math.cos(a) * rr, T.ground + .3, c.z + Math.sin(a) * rr, Math.cos(a) * rnd(2, 7), rnd(.5, 3), Math.sin(a) * rnd(2, 7), rnd(1.2, 2.2), .8, 3.5, 0x9a8a74, .55, 1.6, -.2); }
+  ringFx(c.clone().setY(T.ground + .1), sr + 3, 0xb08cff); scorch(c, sr + 1); sparks(c.clone().setY(T.ground + 1), 0xb08cff, 30, 9);
+  flash.position.set(c.x, T.ground + 3, c.z); flash.color.set(0x9a7cff); flash.intensity = 140; flashScreen(.4, 0xb8a4ff);
+  sfx.crash(c, 1); sfx.boom(c, 1.6); shake(1.2); hitstop(.12); floater(c.clone().setY(T.ground + 3), '天星落', 'rx gravity');
+  endTensei(false);
+}
+function endTensei(quiet) {
+  const T = tensei; if (!T.on) return; T.on = false; T.phase = '';
+  for (const w of [P, E]) w.held = 0;
+  if (T.core) { if (quiet) scene.remove(T.core); else fadeOut(T.core, .4); T.core = null; }
+  T.rocks.length = 0; rocksMesh.count = 0; rocksMesh.instanceMatrix.needsUpdate = true;
+}
+// 每帧画：石头的实例矩阵、核心的脉动和紫光
+function updateTensei(rdt) {
+  const T = tensei, m = rocksMesh;
+  if (!T.on) { if (m.count) { m.count = 0; m.instanceMatrix.needsUpdate = true; } return; }
+  const t = clockU.value, o = T.core.userData.orb, pulse = 1 + Math.sin(t * 7) * .08;
+  if (T.phase !== 'rise') { T.core.scale.setScalar(T.sr * .55); flash.position.copy(T.core.position); flash.color.set(0x8a62ff); flash.intensity = Math.max(flash.intensity, 25); }
+  o.halo.scale.setScalar((3 + T.sr) * pulse / T.core.scale.x); o.rim.material.opacity = .4 + Math.sin(t * 11) * .2;
+  tmpQ2.setFromAxisAngle(UP, T.spin);
+  for (let i = 0; i < T.rocks.length; i++) { const r = T.rocks[i]; tmpQ.setFromEuler(r.e); if (r.stuck) tmpQ.premultiply(tmpQ2); tmpS.setScalar(r.s); tmpM.compose(r.p, tmpQ, tmpS); m.setMatrixAt(i, tmpM); m.setColorAt(i, r.col); }
+  m.count = T.rocks.length; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+}
+
 /* ============================================================ 自由探索：枫树也能打 */
 // 每棵树记着它在哪个 InstancedMesh 的第几个；打它会晃、掉叶子，打够了朝着受力方向倒下；火会把树冠烧光，只剩黑树干；雨能灭
 function treeHit(t, dmg, kind, dir) {
@@ -2277,20 +2434,21 @@ function stepWizard(w, it, dt) {
   }
   if (w.rooted > 0) { w.rooted -= dt; it.jump = false; it.dash = false; }
   if (w.frozen > 0) { w.frozen -= dt; const aim = it.aim; it = blankIntent(); it.aim.copy(aim); w.ward.on = false; w.charging = false; w.dashT = 0; }
+  if (w.held > 0) { w.held -= dt; const aim = it.aim; it = blankIntent(); it.aim.copy(aim); w.ward.on = false; w.charging = false; w.frosting = false; w.dashT = 0; } // 被地爆天星困在球上
   if (w.dead) { it = blankIntent(); }
   // 大术：气满、站在地上、没举盾时开始吟唱；吟唱期间什么都不能做，被冻住就断
-  if (!w.chant && !w.dead && w.onGround && !w.ward.on && w.frozen <= 0 && w.stunT <= 0) {
-    if (it.array && w.qi >= S.array.qi) startChant(w, 'array'); else if (it.storm && w.qi >= S.storm.qi) startChant(w, 'storm');
-    else if ((it.array || it.storm) && w === P) { sfx.fizzle(); floater(chest(w).add(new V3(0, 1.3, 0)), '气不够', 'blk'); }
+  if (!w.chant && !w.dead && w.onGround && !w.ward.on && w.frozen <= 0 && w.held <= 0 && w.stunT <= 0) {
+    if (it.array && w.qi >= S.array.qi) startChant(w, 'array'); else if (it.storm && w.qi >= S.storm.qi) startChant(w, 'storm'); else if (it.tensei && w.qi >= S.tensei.qi) startChant(w, 'tensei');
+    else if ((it.array || it.storm || it.tensei) && w === P) { sfx.fizzle(); floater(chest(w).add(new V3(0, 1.3, 0)), '气不够', 'blk'); }
   }
   if (w.chant) {
     const C = w.chant; C.t += dt;
     const aim = it.aim; it = blankIntent(); it.aim.copy(aim);
     w.charging = false; w.frosting = false; w.ward.on = false;
-    if (w.frozen > 0 || w.dead) breakChant(w, false);
+    if (w.frozen > 0 || w.dead || w.held > 0) breakChant(w, false);
     else {
-      if (C.kind === 'array') { // 大阵跟着对手挪，最后 lock 秒定住
-        if (C.t < C.dur - S.array.lock) { const tg = state === 'free' ? free.center : foe.pos, to = _a.set(tg.x - C.pos.x, 0, tg.z - C.pos.z), l = to.length(), mv = S.array.track * dt; if (l > mv) to.multiplyScalar(mv / l); C.pos.add(to); }
+      if (C.kind === 'array' || C.kind === 'tensei') { // 大阵跟着对手挪，焚天阵最后 lock 秒定住，地爆天星一直跟
+        if (C.kind === 'tensei' || C.t < C.dur - S.array.lock) { const tg = state === 'free' ? free.center : foe.pos, to = _a.set(tg.x - C.pos.x, 0, tg.z - C.pos.z), l = to.length(), mv = (C.kind === 'tensei' ? 7 : S.array.track) * dt; if (l > mv) to.multiplyScalar(mv / l); C.pos.add(to); }
         else if (!C.locked) { C.locked = true; sfx.chantLock(C.pos); }
       }
       if (C.t >= C.dur) finishChant(w);
@@ -2515,7 +2673,7 @@ function blockProj(p, w) {
 function makeAI(cfg) { return { cfg, t: 0, strafe: 1, strafeT: 0, mzBias: 0, castCd: 1, mode: null, modeEnd: 0, chargeGoal: 0, queue: [], seen: new WeakSet(), wardFrom: -1, wardUntil: -1, dashSide: 0, err: new V3(), jumpT: 0 }; }
 function aiIntent(w, dt) {
   const A = w.ai, cfg = A.cfg, foe = w.foe, it = w.intent;
-  it.jump = it.dash = it.wall = it.blast = it.up = it.gale = it.vine = it.array = it.storm = false;
+  it.jump = it.dash = it.wall = it.blast = it.up = it.gale = it.vine = it.array = it.storm = it.tensei = false;
   A.t += dt;
   if (w.dead || foe.dead) { it.mx = it.mz = 0; it.fire = it.ward = it.frost = false; return; }
   if (w.chant) { it.mx = it.mz = 0; it.fire = it.ward = it.frost = false; A.mode = null; return; }
@@ -2527,6 +2685,11 @@ function aiIntent(w, dt) {
     if (dd < SPELL.array.r + 1.5 && C.t > C.dur - SPELL.array.lock - cfg.react * .8 && !A.fled) { A.fled = C; if (Math.random() < cfg.dodge + .35) { it.dash = true; w.dashCd = Math.min(w.dashCd, 0); } }
     if (A.fled === C) { const ax = w.pos.x - C.pos.x, az = w.pos.z - C.pos.z, l = Math.hypot(ax, az) || 1; it.mx = (ax * w.right.x + az * w.right.z) / l * 1.5; it.mz = (ax * w.fwd.x + az * w.fwd.z) / l * 1.5; it.mx = clamp(it.mx, -1, 1); it.mz = clamp(it.mz, -1, 1); }
   } else A.fled = null;
+  // 对手放了地爆天星在吸：往外跑，能闪就闪
+  if (tensei.on && tensei.phase === 'gather' && tensei.owner === foe && w.held <= 0 && w.rooted <= 0 && w.frozen <= 0) {
+    const ax = w.pos.x - tensei.center.x, az = w.pos.z - tensei.center.z, l = Math.hypot(ax, az) || 1;
+    if (l < SPELL.tensei.r + 1) { it.mx = clamp((ax * w.right.x + az * w.right.z) / l * 1.5, -1, 1); it.mz = clamp((ax * w.fwd.x + az * w.fwd.z) / l * 1.5, -1, 1); if (w.dashCd <= 0 && Math.random() < dt * 2.5) it.dash = true; }
+  }
   for (const wn of storm.warns) {
     if (storm.owner !== foe || wn.seen || w.rooted > 0) continue;
     if (Math.hypot(w.pos.x - wn.pos.x, w.pos.z - wn.pos.z) < SPELL.storm.r + .8 && wn.t > cfg.react * .5) { wn.seen = true; if (Math.random() < cfg.dodge + .3 && w.dashCd <= 0) { it.dash = true; it.mx = Math.random() < .5 ? -1 : 1; it.mz = 0; A.strafeT = .3; } }
@@ -2589,6 +2752,7 @@ function aiIntent(w, dt) {
       const held = foe.rooted > 0 || foe.frozen > 0;
       if (has('array') && w.qi >= SPELL.array.qi && w.onGround && (held || (d > 6 && Math.random() < .35))) opts.push(['array', held ? 8 : 2.5]);
       if (has('storm') && w.qi >= SPELL.storm.qi && w.onGround && d > 5) opts.push(['storm', held ? 1 : 3]);
+      if (has('tensei') && w.qi >= SPELL.tensei.qi && w.onGround && d < 14) opts.push(['tensei', held ? 2 : 3.5]);
       // 会凑元素反应：对手冰缓/冻结就上火，冻住了就雷击碎冰，着火了就雷击过载，被缠住就点火（燃藤），着火了就甩藤；对手在吟唱就用雷击打断
       for (const o of opts) {
         if (o[0] === 'bolt' && foe.chant) o[1] *= 5;
@@ -2608,6 +2772,7 @@ function aiIntent(w, dt) {
       else if (ch === 'vine') { it.vine = true; A.castCd = .5; }
       else if (ch === 'array') { it.array = true; A.castCd = 1; }
       else if (ch === 'storm') { it.storm = true; A.castCd = 1; }
+      else if (ch === 'tensei') { it.tensei = true; A.castCd = 1; }
       else A.castCd = .3;
     }
   }
@@ -2666,12 +2831,12 @@ function readInputs(it) {
   it.jump = Ed('Space'); it.dash = Ed('ShiftLeft') || Ed('ShiftRight'); it.up = K('Space');
   it.fire = mouse.l; it.ward = mouse.r; it.frost = K('KeyE');
   it.wall = Ed('KeyF'); it.blast = Ed('KeyQ'); it.gale = Ed('KeyR'); it.vine = Ed('KeyT');
-  it.array = Ed('KeyG'); it.storm = Ed('KeyV');
+  it.array = Ed('KeyG'); it.storm = Ed('KeyV'); it.tensei = Ed('KeyB');
   if (touch.on) {
     if (Math.abs(touch.mx) + Math.abs(touch.mz) > .1) { it.mx = touch.mx; it.mz = touch.mz; }
     const b = touch.btn; it.fire = it.fire || !!b.fire; it.ward = it.ward || !!b.ward; it.frost = it.frost || !!b.frost;
-    if (b.jumpE) it.jump = true; if (b.dashE) it.dash = true; if (b.wallE) it.wall = true; if (b.blastE) it.blast = true; if (b.galeE) it.gale = true; if (b.vineE) it.vine = true; if (b.arrayE) it.array = true; if (b.stormE) it.storm = true;
-    b.jumpE = b.dashE = b.wallE = b.blastE = b.galeE = b.vineE = b.arrayE = b.stormE = false;
+    if (b.jumpE) it.jump = true; if (b.dashE) it.dash = true; if (b.wallE) it.wall = true; if (b.blastE) it.blast = true; if (b.galeE) it.gale = true; if (b.vineE) it.vine = true; if (b.arrayE) it.array = true; if (b.tenseiE) it.tensei = true; if (b.stormE) it.storm = true;
+    b.jumpE = b.dashE = b.wallE = b.blastE = b.galeE = b.vineE = b.arrayE = b.stormE = b.tenseiE = false;
   }
   edges.clear();
 }
@@ -2802,7 +2967,7 @@ const sfx = {
   // 吟唱：低沉的双音持续声，越念越高；每 .6 秒一声磬
   chantStart: (w, kind) => {
     if (!AC || muted) return; sfx.chantStop(w);
-    const base = kind === 'array' ? 55 : 49, g = AC.createGain(), f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700; g.gain.value = 0;
+    const base = kind === 'array' ? 55 : kind === 'tensei' ? 41 : 49, g = AC.createGain(), f = AC.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 700; g.gain.value = 0;
     const os = [1, 1.5, 2.01].map((m, i) => { const o = AC.createOscillator(); o.type = i ? 'triangle' : 'sawtooth'; o.frequency.value = base * m; o.connect(f); o.start(); return o; });
     f.connect(g); g.connect(master); g.gain.setTargetAtTime(.07, AC.currentTime, .3);
     const t0 = AC.currentTime, dur = SPELL[kind].chant;
@@ -2868,11 +3033,11 @@ function updateCamera(dt) {
     const f = P.fwd, rt = P.right, d = Math.hypot(E.pos.x - P.pos.x, E.pos.z - P.pos.z);
     // 竖屏视野窄，镜头退远、抬高，人物少往旁边偏
     // 雷雨、吟唱时镜头退远一点，整个战场一起看
-    const wide = (storm.on ? 1 : 0) + (P.chant || E.chant ? .6 : 0);
+    const wide = (storm.on ? 1 : 0) + (tensei.on ? .9 : 0) + (P.chant || E.chant ? .6 : 0);
     const z = camUser.zoom, tall = camera.aspect < 1, back = ((tall ? 8.6 : 6.6) + wide * 1.8) * z, side = tall ? 1.05 : 1.7, high = ((tall ? 4.4 : 3.8) + wide * .9) * Math.pow(z, 1.4);
     want.copy(P.pos).addScaledVector(f, -back - Math.min(d, 20) * .08).addScaledVector(rt, side); want.y = P.pos.y * .7 + high;
     look.copy(P.pos).addScaledVector(f, clamp(d * .55, 3, 8)).addScaledVector(rt, tall ? .3 : .5); look.y = lerp(P.pos.y + .9, E.pos.y + 1.1, .5) - (tall ? .5 : 0);
-    const sky = storm.on || (P.chant && P.chant.kind === 'storm') || (E.chant && E.chant.kind === 'storm'); if (sky) look.y += 2.4; // 乌云压下来时抬头看一眼天
+    const sky = storm.on || tensei.on || (P.chant && P.chant.kind === 'storm') || (E.chant && E.chant.kind === 'storm'); if (sky) look.y += 2.4; // 乌云压下来时抬头看一眼天
     if (state === 'ko' || state === 'over') { const loser = P.dead ? P : E; look.lerp(loser.pos.clone().setY(.8), .5); }
   }
   if (state === 'free') freeCamera();
@@ -2932,7 +3097,7 @@ function updateWizardVisual(w, dt, t) {
   { const o = m.orb.getWorldPosition(_a); _b.set(o.x - w.pos.x, 0, o.z - w.pos.z); if (_b.lengthSq() > 1e-4) _b.setLength(.7); o.add(_b); m.light.parent.worldToLocal(m.light.position.copy(o)); }
   m.orbMat.emissiveIntensity = 1.4 + c * 2;
   // 念积雷唤雨时手杖来回挥，越念越急
-  { const sw = w.chant && w.chant.kind === 'storm' ? Math.sin(t * (9 + chn * 6)) * (.1 + chn * .14) : 0; m.staff.rotation.z = m.staffRot0.z + sw; m.staff.rotation.x = m.staffRot0.x + sw * .5; }
+  { const sw = w.chant && w.chant.kind === 'storm' ? Math.sin(t * (9 + chn * 6)) * (.1 + chn * .14) : 0, up = w.chant && w.chant.kind === 'tensei' ? chn * .7 : 0; m.staff.rotation.z = m.staffRot0.z + sw - up; m.staff.rotation.x = m.staffRot0.x + sw * .5; }
   // 蓄火球：悬在杖尖上方、画得比真实弹体小，不往前伸——伸到身前正好把对手整个挡住
   if (w.charging && w.chargeT > SPELL.fire.minHold && !w.dead) {
     // 托在左手边、胸口高度：镜头在人物右后方，杖尖那一侧正好压在看对手的视线上
@@ -2980,12 +3145,12 @@ function resetRound() {
   for (const p of projs) scene.remove(p.mesh); projs.length = 0;
   for (const wl of walls) scene.remove(wl.mesh); walls.length = 0;
   for (const f of floaters) f.el.remove(); floaters.length = 0;
-  timers.length = 0; storm.on = false; weather.want = 0;
+  timers.length = 0; storm.on = false; weather.want = 0; endTensei(true);
   for (const wn of storm.warns) { scene.remove(wn.g); } storm.warns.length = 0;
   for (const w of [P, E]) {
     if (w.chant) breakChant(w, false);
     // 每局带 25 气开场，打着打着就能攒满一条
-    Object.assign(w, { hp: HP_MAX, hpShow: HP_MAX, mana: MANA_MAX, qi: 25, wet: 0, rooted: 0, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, charging: false, frosting: false, dashT: 0, dashCd: 0, slowT: 0, hitT: 0, stunT: 0, wardLock: 0, dmgAcc: 0 });
+    Object.assign(w, { hp: HP_MAX, hpShow: HP_MAX, mana: MANA_MAX, qi: 25, wet: 0, rooted: 0, held: 0, crushT: 0, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, charging: false, frosting: false, dashT: 0, dashCd: 0, slowT: 0, hitT: 0, stunT: 0, wardLock: 0, dmgAcc: 0 });
     w.ward.on = false; w.ward.flash = 0; for (const k in w.cd) w.cd[k] = 0; w.vel.set(0, 0, 0); w.intent = blankIntent();
     resetAnim(w.m);
   }
@@ -3081,7 +3246,7 @@ function showHelp(back = 'title') {
       <li><b>空格 / Shift</b><span>跳，空中能再跳一次；闪身那一下不吃法术，按住空格再按 Shift 往上闪</span></li>
       <li><b>F · Q · E · R · T</b><span>石墙挡在身前；冲击波推开近身的对手；按住 E 吐霜息，叠满冰缓会冻结；R 放旋风，追着对手跑、把人掀飞；T 甩出藤缚，缠住对手 1.4 秒走不动、闪不了，但还能施法举盾</span></li>
       <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风；火烧藤 = 燃藤（伤害 ×1.4，变烈焰）；旋风卷到被缠住的人 = 扯断藤，不掀飞</span></li>
-      <li><b>G · V 大术</b><span>打人、挨打都攒「气」（蓝条下面那条金的），攒满一条才能念。念的时候站定不能动，挨一下就断。G 焚天阵：对手脚下浮出大阵，跟着他挪，最后半秒定住，然后火柱升起、整片炸开——先缠住或冻住再念最稳；V 积雷唤雨：天色压下来、暴雨六秒，雷一道道劈对手周围，落地前地上先亮圈；雨里的人「淋湿」，霜息一吹就冻，火很快熄</span></li>
+      <li><b>G · V · B 大术</b><span>打人、挨打都攒「气」（蓝条下面那条金的），攒满一条才能念。念的时候站定不能动，挨一下就断。G 焚天阵：对手脚下浮出大阵，跟着他挪，最后半秒定住，然后火柱升起、整片炸开——先缠住或冻住再念最稳；V 积雷唤雨：天色压下来、暴雨六秒，雷一道道劈对手周围，落地前地上先亮圈；雨里的人「淋湿」，霜息一吹就冻，火很快熄；B 地爆天星：黑核飞到对手头顶，把周围的方块、石头连人一起拽上去裹成一颗球，困在球面上的人不停被挤，最后整颗球砸下来</span></li>
       <li><b>自由探索</b><span>没有对手，一座方块砌的村子随便拆：鼠标转视角（点一下画面锁定，Esc 暂停），准星在正中，瞄哪打哪。石头硬、木头脆还会着火，火顺着木头蔓延，下雨就灭；打掉承重的部分，上面整块塌下来。暂停菜单里能把村子重建</span></li>
       <li><b>手机</b><span>左下摇杆走路，右下按钮施法，自动瞄准；自由探索里在右半边拖动转视角</span></li>
     </ul>
@@ -3144,14 +3309,14 @@ function step(dt) {
     return stepWorld(dt);
   } else if (state === 'free') {
     playerIntentFree(); E.intent = blankIntent();
-    stepWizard(P, P.intent, dt); stepTimers(dt); stepStorm(dt); stepMeteors(dt); stepProjectiles(dt); stepVillage(dt);
+    stepWizard(P, P.intent, dt); stepTimers(dt); stepStorm(dt); stepMeteors(dt); stepTensei(dt); stepProjectiles(dt); stepVillage(dt);
     return;
   } else return;
   stepWorld(dt);
 }
 function stepWorld(dt) {
   stepWizard(P, P.intent, dt); stepWizard(E, E.intent, dt);
-  stepTimers(dt); stepStorm(dt); stepMeteors(dt);
+  stepTimers(dt); stepStorm(dt); stepMeteors(dt); stepTensei(dt);
   // 两人别重叠
   const dx = E.pos.x - P.pos.x, dz = E.pos.z - P.pos.z, d = Math.hypot(dx, dz);
   if (d < .95 && d > 1e-4 && Math.abs(E.pos.y - P.pos.y) < 1.6) { const k = (.95 - d) / 2 / d; P.pos.x -= dx * k; P.pos.z -= dz * k; E.pos.x += dx * k; E.pos.z += dz * k; }
@@ -3162,14 +3327,15 @@ const hud = {
   pHp: document.getElementById('pHp'), pTrail: document.getElementById('pTrail'), pMp: document.getElementById('pMp'),
   eHp: document.getElementById('eHp'), eTrail: document.getElementById('eTrail'), eMp: document.getElementById('eMp'),
   timer: document.getElementById('timer'), pSt: document.getElementById('pSt'), eSt: document.getElementById('eSt'), reticle: document.getElementById('reticle'), charge: document.getElementById('charge'), mark: document.getElementById('mark'),
-  slots: Object.fromEntries(['bolt', 'fire', 'ward', 'wall', 'blast', 'frost', 'vine', 'gale', 'dash', 'array', 'storm'].map(k => [k, document.getElementById('s' + k[0].toUpperCase() + k.slice(1))])),
+  slots: Object.fromEntries(['bolt', 'fire', 'ward', 'wall', 'blast', 'frost', 'vine', 'gale', 'dash', 'array', 'storm', 'tensei'].map(k => [k, document.getElementById('s' + k[0].toUpperCase() + k.slice(1))])),
   pQi: document.getElementById('pQi'), eQi: document.getElementById('eQi'), pQiBar: document.getElementById('pQiBar'), eQiBar: document.getElementById('eQiBar'),
-  tArray: document.querySelector('#tbtns [data-t=array]'), tStorm: document.querySelector('#tbtns [data-t=storm]'),
+  tArray: document.querySelector('#tbtns [data-t=array]'), tStorm: document.querySelector('#tbtns [data-t=storm]'), tTensei: document.querySelector('#tbtns [data-t=tensei]'),
   fStat: document.getElementById('fStat'),
 };
 function statusHTML(w) {
   let h = '';
-  if (w.chant) h += `<i class="chant">吟唱 ${w.chant.kind === 'array' ? '焚天阵' : '积雷唤雨'}</i>`;
+  if (w.chant) h += `<i class="chant">吟唱 ${BIG[w.chant.kind][0]}</i>`;
+  if (w.held > 0) h += '<i class="root">困住</i>';
   if (w.wet > 0) h += '<i class="wet">淋湿</i>';
   if (w.rooted > 0) h += '<i class="root">缠绕</i>';
   if (w.burn > 0) h += `<i class="burn">${w.burnHot ? '烈焰' : '灼烧'}</i>`;
@@ -3203,9 +3369,8 @@ function updateHUD(dt) {
   set(sl.vine, P.cd.vine / S.vine.cd, P.mana < S.vine.mana, false);
   set(sl.dash, Math.max(0, P.dashCd) / S.move.dashCd, false, P.dashT > 0);
   const ready = P.qi >= QI_MAX, ck = P.chant && P.chant.kind;
-  set(sl.array, 1 - P.qi / QI_MAX, !ready, ck === 'array'); set(sl.storm, 1 - P.qi / QI_MAX, !ready, ck === 'storm');
-  sl.array.classList.toggle('ready', ready && !P.chant); sl.storm.classList.toggle('ready', ready && !P.chant);
-  if (hud.tArray) { hud.tArray.classList.toggle('ready', ready && !P.chant); hud.tStorm.classList.toggle('ready', ready && !P.chant); }
+  for (const k of ['array', 'storm', 'tensei']) { set(sl[k], 1 - P.qi / QI_MAX, !ready, ck === k); sl[k].classList.toggle('ready', ready && !P.chant); }
+  if (hud.tArray) for (const el of [hud.tArray, hud.tStorm, hud.tTensei]) el.classList.toggle('ready', ready && !P.chant);
   if (state === 'free') { const h = `拆了 <b>${village.broken}</b> 块 · 塌了 <b>${village.fallen}</b> 块`; if (hud.fStat._h !== h) { hud.fStat.innerHTML = h; hud.fStat._h = h; } }
 }
 
@@ -3266,7 +3431,7 @@ function frame(now) {
   for (let i = arcs.length - 1; i >= 0; i--) { const a = arcs[i]; a.t += sdt || rdt; a.m.material.opacity = 1 - a.t / a.life; if (a.t >= a.life) { scene.remove(a.m); a.m.geometry.dispose(); a.m.material.dispose(); arcs.splice(i, 1); } }
   flash.intensity *= Math.exp(-rdt * 9);
   grade.uniforms.uFlash.value *= Math.exp(-rdt * 7);
-  updateChantFx(P, sdt, t); updateChantFx(E, sdt, t); updatePillars(sdt); updateDomes(sdt); updateFades(sdt); updateWarns(sdt); updateWeather(rdt); updateBolts(rdt); updateCloud(rdt);
+  updateChantFx(P, sdt, t); updateChantFx(E, sdt, t); updatePillars(sdt); updateDomes(sdt); updateFades(sdt); updateWarns(sdt); updateWeather(rdt); updateBolts(rdt); updateCloud(rdt); updateTensei(rdt);
   if (village.built) { updateChunks(); updateFires(rdt); updateTreeFx(rdt); } updateDebris(sdt);
   fx.update(sdt); dust.update(sdt);
   if (frostGain) frostGain.gain.setTargetAtTime((P.frosting || E.frosting) && !muted ? .06 : 0, AC.currentTime, .05);
@@ -3345,7 +3510,7 @@ warmUp();
 if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mute').style.display = 'none'; }
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; } };
+window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei };
 </script>
 </body>
 </html>
