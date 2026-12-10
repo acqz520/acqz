@@ -38,13 +38,14 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
 #hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);font-size:13px;color:#fffc;background:#12161c99;padding:4px 12px;border-radius:99px;white-space:nowrap}
 #joy{position:absolute;left:24px;bottom:28px;width:120px;height:120px;border-radius:50%;background:#ffffff14;border:1px solid #ffffff33;display:none;pointer-events:auto;touch-action:none}
 #joy i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:#ffffff55}
+#act{position:absolute;left:50%;bottom:52px;transform:translateX(-50%);width:auto;min-height:44px;padding:0 20px;font-size:15px;pointer-events:auto;display:none;box-shadow:0 6px 20px #0006}
 #pause{position:absolute;left:14px;top:14px;pointer-events:auto;width:auto;min-height:44px;padding:0 16px;font-size:14px;background:#12161cb3;color:#fff;border:1px solid #ffffff22}
 @media(max-width:600px){.card h1{font-size:28px}#map{width:84px;height:168px}#hint{display:none}}
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="hud"><div id="cross"></div><canvas id="map"></canvas><div id="hint">WASD 走动 · 鼠标看 · Shift 跑 · C 蹲下 · Esc 暂停</div><div id="joy"><i></i></div><button id="pause" type="button">暂停</button></div>
+<div id="hud"><div id="cross"></div><canvas id="map"></canvas><div id="hint">WASD 走动 · 鼠标看 · Shift 跑 · C 蹲下 · E 开门 · Esc 暂停</div><div id="joy"><i></i></div><button id="act" type="button"></button><button id="pause" type="button">暂停</button></div>
 <div class="veil" id="veil">
   <div class="card">
     <span class="tag">六人间 · 照手机扫描还原</span>
@@ -55,6 +56,7 @@ button:focus-visible{outline:3px solid #fff;outline-offset:2px}
       <b>鼠标</b><span>转头看（点开始后锁定鼠标，Esc 退出）</span>
       <b>Shift</b><span>跑</span>
       <b>C</b><span>蹲下看床底和桌下</span>
+      <b>E</b><span>走到阳台门前，开门 / 关门</span>
     </div>
     <button id="go" type="button" disabled>加载中…</button>
     <div class="bar"><i id="prog"></i></div>
@@ -70,7 +72,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 const $ = (id) => document.getElementById(id);
 const touch = matchMedia("(pointer: coarse)").matches;
 if (touch) {
-  $("keys").innerHTML = "<b>左下摇杆</b><span>走动</span><b>右半屏拖动</b><span>转头看</span><b>双击</b><span>蹲下 / 站起</span>";
+  $("keys").innerHTML = "<b>左下摇杆</b><span>走动</span><b>右半屏拖动</b><span>转头看</span><b>双击</b><span>蹲下 / 站起</span><b>门前的按钮</b><span>推开阳台门</span>";
   $("hint").textContent = "";
 }
 const canvas = $("view");
@@ -166,7 +168,10 @@ async function load() {
   meta = await (await fetch("scene.json")).json();
   grid = await (await fetch("grid.json")).json();
   const gltf = await loadModel("dorm.json", meta.modelBytes);
-  const maps = await Promise.all(meta.atlases.map((n) => tex(n + ".jpg")));
+  // 手机（或显卡不支持大贴图）用半尺寸图集，4096 的整套放进显存要五六百 MB
+  const small = matchMedia("(pointer: coarse)").matches || renderer.capabilities.maxTextureSize < (meta.size || 2048);
+  const sfx = small && (meta.size || 0) > 2048 ? "_m" : "";
+  const maps = await Promise.all(meta.atlases.map((n) => tex(n + sfx + ".jpg")));
   const pano = await new Promise((res) => texLoader.load("pano.jpg", (t) => {
     t.colorSpace = THREE.SRGBColorSpace;
     t.mapping = THREE.EquirectangularReflectionMapping;
@@ -175,7 +180,7 @@ async function load() {
   if (pano) { scene.background = pano; scene.backgroundRotation.y = meta.panoYaw ?? 0; }
   gltf.scene.traverse((o) => {
     if (!o.isMesh) return;
-    const k = meta.atlases.indexOf(o.name);
+    const k = meta.door && o.name === meta.door.name ? meta.door.atlas : meta.atlases.indexOf(o.name);
     if (k >= 0) {
       o.material = new THREE.MeshBasicMaterial({ map: maps[k], side: THREE.DoubleSide });
     } else if (meta.trans[o.name]) {
@@ -186,14 +191,52 @@ async function load() {
     }
   });
   scene.add(gltf.scene);
+  if (meta.door) {
+    // 阳台门扇单独导出：挂到铰链上转。Blender (x, y, z) → three (x, z, -y)
+    const d = meta.door;
+    door.pivot = new THREE.Object3D();
+    door.pivot.position.set(d.hinge[0], 0, -d.hinge[1]);
+    scene.add(door.pivot);
+    scene.updateMatrixWorld(true);
+    for (const n of [d.name, d.glass]) {
+      const o = n && gltf.scene.getObjectByName(n);
+      if (o) door.pivot.attach(o);
+    }
+    door.hx = d.hinge[0]; door.hy = d.hinge[1]; door.w = d.width;
+  }
   [P.x, P.y] = meta.spawn;
   P.yaw = meta.spawn[2] || 0;
   P.eye = meta.eye || 1.6;
+  const at = new URLSearchParams(location.search).get("at");      // 调试用：?at=x,y,朝向
+  if (at) { const v = at.split(",").map(Number); if (v.length >= 2 && v.every(isFinite)) [P.x, P.y, P.yaw = P.yaw] = v; }
   if (blocked(P.x, P.y)) findFree();
   drawMapBase();
   $("go").disabled = false;
   $("go").textContent = "开始";
   $("msg").textContent = "准备好了";
+}
+
+// ---------- 阳台门：往阳台那边推开 ----------
+const door = { pivot: null, a: 0, want: 0, hx: 0, hy: 0, w: 0 };
+const OPEN = 1.62;                              // 开到底大约 93°
+function doorSeg(a) {                           // 门扇当一条线段，a 是开的比例 0..1
+  const t = a * OPEN;
+  return [door.hx, door.hy, door.hx + Math.cos(t) * door.w, door.hy + Math.sin(t) * door.w];
+}
+function hitsDoor(x, y, a) {
+  if (!door.pivot) return false;
+  const [x0, y0, x1, y1] = doorSeg(a);
+  const vx = x1 - x0, vy = y1 - y0;
+  const u = Math.max(0, Math.min(1, ((x - x0) * vx + (y - y0) * vy) / (vx * vx + vy * vy)));
+  return Math.hypot(x - x0 - u * vx, y - y0 - u * vy) < R + 0.035;
+}
+function nearDoor() {
+  if (!door.pivot) return false;
+  const cx = door.hx + door.w / 2, cy = door.hy;
+  return Math.hypot(P.x - cx, P.y - cy) < 1.4;
+}
+function toggleDoor() {
+  if (nearDoor()) door.want = door.want ? 0 : 1;
 }
 
 // ---------- 碰撞：烘焙时导出的 4 厘米网格 ----------
@@ -203,6 +246,7 @@ function cell(i, j) {
   return grid.rows[j].charCodeAt(i) === 49;
 }
 function blocked(x, y) {
+  if (hitsDoor(x, y, door.a)) return true;
   const g = grid, r = R + g.res * 0.5;
   const i0 = Math.floor((x - R - g.x0) / g.res), i1 = Math.floor((x + R - g.x0) / g.res);
   const j0 = Math.floor((y - R - g.y0) / g.res), j1 = Math.floor((y + R - g.y0) / g.res);
@@ -243,7 +287,13 @@ function drawMap() {
   const s = Math.min((W - 12) / grid.nx, (H - 12) / grid.ny), ox = (W - grid.nx * s) / 2, oy = (H - grid.ny * s) / 2;
   mctx.imageSmoothingEnabled = false;
   mctx.drawImage(base, ox, oy, grid.nx * s, grid.ny * s);
-  const px = ox + ((P.x - grid.x0) / grid.res) * s, py = oy + (grid.ny - (P.y - grid.y0) / grid.res) * s;
+  const toMap = (x, y) => [ox + ((x - grid.x0) / grid.res) * s, oy + (grid.ny - (y - grid.y0) / grid.res) * s];
+  if (door.pivot) {
+    const [x0, y0, x1, y1] = doorSeg(door.a), a = toMap(x0, y0), b = toMap(x1, y1);
+    mctx.strokeStyle = "#e9e3d6"; mctx.lineWidth = 2;
+    mctx.beginPath(); mctx.moveTo(a[0], a[1]); mctx.lineTo(b[0], b[1]); mctx.stroke();
+  }
+  const [px, py] = toMap(P.x, P.y);
   const dx = -Math.sin(P.yaw), dy = Math.cos(P.yaw);
   mctx.fillStyle = "#d98e4a66";
   mctx.beginPath(); mctx.moveTo(px, py);
@@ -262,6 +312,7 @@ let running = false;
 addEventListener("keydown", (e) => {
   keys.add(e.code);
   if (e.code === "KeyC") P.crouch = !P.crouch;
+  if (e.code === "KeyE" && running) toggleDoor();
 });
 addEventListener("keyup", (e) => keys.delete(e.code));
 function look(dx, dy, k) {
@@ -327,6 +378,7 @@ function pause() {
 }
 $("go").addEventListener("click", start);
 $("pause").addEventListener("click", pause);
+$("act").addEventListener("click", toggleDoor);
 document.addEventListener("pointerlockchange", () => {
   if (!document.pointerLockElement && running && !touch) pause();
 });
@@ -351,6 +403,16 @@ function tick(now) {
     if (mx && !blocked(P.x + mx, P.y)) P.x += mx;
     if (my && !blocked(P.x, P.y + my)) P.y += my;
     P.bob += l > 0.05 ? dt * sp * 6 : 0;
+  }
+  if (door.pivot) {
+    const na = door.a + Math.sign(door.want - door.a) * Math.min(Math.abs(door.want - door.a), dt * 1.4);
+    if (!hitsDoor(P.x, P.y, na)) door.a = na;   // 人挡着就先停住，不把人夹进门里
+    door.pivot.rotation.y = door.a * OPEN;
+    const show = running && nearDoor();
+    const label = (door.want ? "关门" : "开门") + (touch ? "" : "（E）");
+    const act = $("act");
+    if (act.style.display !== (show ? "block" : "none")) act.style.display = show ? "block" : "none";
+    if (show && act.textContent !== label) act.textContent = label;
   }
   const target = P.crouch ? 1.05 : (meta?.eye || 1.6);
   P.eyeNow = (P.eyeNow ?? target) + (target - (P.eyeNow ?? target)) * Math.min(1, dt * 8);
