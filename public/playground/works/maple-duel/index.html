@@ -28,7 +28,7 @@
   - 你的配色：PLAYER_LOOK；对手的大脑：aiIntent
   - 场景：buildWorld（地形 hgt、草 makeGrassMaterial / tuftGeometry、花 flowerGeometry、枫树 placeMaples、芒草、石头、远山 RIDGES、符文圈）；
     天空颜色在 SKY；树叶颜色在 buildWorld 的 TPAL；落叶 leaves；光线 sun / hemi
-  - 画面：后期在「后期」一节（泛光 bloom、调色 grade：冷暖分色、暗角、颗粒）；QUALITY 是画质档位，帧率低时自动降档
+  - 画面：后期在「后期」一节（泛光 bloom、调色 grade：冷暖分色、暗角、颗粒）；QUALITY 是画质档位（只调像素比，抗锯齿是调色 pass 里的 FXAA），帧率低时自动降档；warmUp 在标题时预编译法术 shader
   - 人物造型：makeWizard（模型 assets/wizard.glb，对手的袍子颜色在 robeMaterial 里换，尖帽 makeHat）；动画在 WIZ_CLIPS / SHOT / wizAnim
   - 特效：explode、spawnBolt、spawnFire、makeWall、PSys（粒子）
   - 声音：sfx 里的各个函数；环境风声和远处的拨弦在 audioInit
@@ -366,11 +366,14 @@ const store = {
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 // 画质档位：帧率掉下来时先关 MSAA、泛光降到 1/4 分辨率，再一档档降渲染分辨率（最低 0.75 倍），稳了再慢慢升回去
-const PR_MAX = Math.min(devicePixelRatio, LOW ? 1.5 : 1.75);
-const QUALITY = [{ msaa: 4, bloom: 2 }, { msaa: 2, bloom: 4 }, { msaa: 0, bloom: 4 }];
-for (let pr = PR_MAX - .25; pr >= .75 - 1e-6; pr -= .25) QUALITY.push({ msaa: 0, bloom: 4, pr });
-let qLevel = LOW ? 2 : 0;
-renderer.setPixelRatio(PR_MAX);
+// 画质档位只调像素比：抗锯齿用并进调色 pass 的 FXAA，泛光固定四分之一分辨率。MSAA 4x 在 Retina 下一帧要 18ms，去掉后同样分辨率帧率翻倍
+const PR_MAX = Math.min(devicePixelRatio, LOW ? 1.5 : 2);
+const QUALITY = [];
+for (let pr = PR_MAX; pr >= .75 - 1e-6; pr -= .25) QUALITY.push({ pr });
+if (QUALITY.length === 0 || QUALITY[QUALITY.length - 1].pr > .75) QUALITY.push({ pr: .75 });
+const FIXQ = Q.has('q') ? +Q.get('q') : -1; // ?q=N 锁死画质档，测性能用
+let qLevel = FIXQ >= 0 ? Math.min(FIXQ, QUALITY.length - 1) : 0;
+renderer.setPixelRatio(QUALITY[qLevel].pr);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
@@ -394,19 +397,31 @@ const flash = new THREE.PointLight(0xffa050, 0, 22, 1.6);
 scene.add(flash);
 
 // 后期：场景 → 泛光 → 色调映射 → 调色（冷暖分色、暗角、颗粒）
-const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: LOW ? 0 : 4 }));
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType }));
 composer.addPass(new RenderPass(scene, camera));
 const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .42, .55, .88);
 const bloomSetSize = bloom.setSize.bind(bloom);
-bloom.setSize = (w, h) => bloomSetSize(Math.round(w * 2 / QUALITY[qLevel].bloom), Math.round(h * 2 / QUALITY[qLevel].bloom));
+bloom.setSize = (w, h) => bloomSetSize(Math.round(w / 2), Math.round(h / 2));
 composer.addPass(bloom);
 composer.addPass(new OutputPass());
 const grade = new ShaderPass({
   uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 }, uFlash: { value: 0 }, uFlashCol: { value: new THREE.Color(0xffffff) } },
   vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
   fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uTime, uFlash; uniform vec3 uFlashCol; varying vec2 vUv;
+    #define L(c) dot(c,vec3(.299,.587,.114))
+    vec3 fxaa(vec2 uv, vec2 px){
+      vec3 nw=texture2D(tDiffuse,uv+vec2(-1.,-1.)*px).rgb, ne=texture2D(tDiffuse,uv+vec2(1.,-1.)*px).rgb, sw=texture2D(tDiffuse,uv+vec2(-1.,1.)*px).rgb, se=texture2D(tDiffuse,uv+px).rgb, m=texture2D(tDiffuse,uv).rgb;
+      float lnw=L(nw), lne=L(ne), lsw=L(sw), lse=L(se), lm=L(m), lmin=min(lm,min(min(lnw,lne),min(lsw,lse))), lmax=max(lm,max(max(lnw,lne),max(lsw,lse)));
+      if (lmax-lmin < max(.04, lmax*.125)) return m;
+      vec2 dir=vec2(-((lnw+lne)-(lsw+lse)), (lnw+lsw)-(lne+lse));
+      float red=max((lnw+lne+lsw+lse)*.03125, 1./128.), rcp=1./(min(abs(dir.x),abs(dir.y))+red);
+      dir=clamp(dir*rcp,-8.,8.)*px;
+      vec3 a=.5*(texture2D(tDiffuse,uv+dir*(1./3.-.5)).rgb+texture2D(tDiffuse,uv+dir*(2./3.-.5)).rgb);
+      vec3 b=a*.5+.25*(texture2D(tDiffuse,uv-dir*.5).rgb+texture2D(tDiffuse,uv+dir*.5).rgb);
+      float lb=L(b); return (lb<lmin||lb>lmax)?a:b;
+    }
     void main(){
-      vec3 c=texture2D(tDiffuse,vUv).rgb;
+      vec3 c=fxaa(vUv,1./uRes);
       c=mix(c,uFlashCol,uFlash);
       float l=dot(c,vec3(.299,.587,.114));
       c=mix(c,c*vec3(.9,.95,1.12),(1.-smoothstep(.05,.5,l))*.55);
@@ -658,21 +673,26 @@ function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1, flower = false) {
   });
 }
 
-function scatterInstanced(geo, mat, count, place) {
-  const mesh = new THREE.InstancedMesh(geo, mat, count);
-  const rand = new Float32Array(count), cols = new Float32Array(count * 3), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new V3(), p = new V3(), cc = new THREE.Color();
-  let n = 0;
-  for (let i = 0; i < count * 3 && n < count; i++) {
-    const r = place(); if (!r) continue;
-    p.set(r.x, hgt(r.x, r.z) - .02, r.z); e.set(rnd(-.12, .12), rnd(6.28), rnd(-.12, .12)); q.setFromEuler(e);
-    s.set(r.w, r.h, r.w); m.compose(p, q, s); mesh.setMatrixAt(n, m); rand[n] = Math.random();
-    if (r.c !== undefined) { cc.setHex(r.c); cols[n * 3] = cc.r; cols[n * 3 + 1] = cc.g; cols[n * 3 + 2] = cc.b; }
-    n++;
+// 撒一片东西：按方位切成 sectors 个扇区，每个扇区一个 InstancedMesh 带自己的包围球，镜头背后的扇区就不画了（草是帧时间里最大的单项，整圈全画要 4ms）
+function scatterInstanced(geo, mat, count, place, sectors = 8) {
+  const items = [];
+  for (let i = 0; i < count * 3 && items.length < count; i++) { const r = place(); if (r) items.push(r); }
+  const buckets = Array.from({ length: sectors }, () => []);
+  for (const r of items) buckets[Math.floor((Math.atan2(r.z, r.x) / 6.2832 + .5) * sectors) % sectors].push(r);
+  const group = new THREE.Group(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new V3(), p = new V3(), cc = new THREE.Color();
+  for (const list of buckets) {
+    if (!list.length) continue;
+    const g = geo.clone(), n = list.length, rand = new Float32Array(n), cols = new Float32Array(n * 3), mesh = new THREE.InstancedMesh(g, mat, n);
+    list.forEach((r, i) => {
+      p.set(r.x, hgt(r.x, r.z) - .02, r.z); e.set(rnd(-.12, .12), rnd(6.28), rnd(-.12, .12)); q.setFromEuler(e);
+      sc.set(r.w, r.h, r.w); m.compose(p, q, sc); mesh.setMatrixAt(i, m); rand[i] = Math.random();
+      if (r.c !== undefined) { cc.setHex(r.c); cols[i * 3] = cc.r; cols[i * 3 + 1] = cc.g; cols[i * 3 + 2] = cc.b; }
+    });
+    g.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 1));
+    g.setAttribute('aCol', new THREE.InstancedBufferAttribute(cols, 3));
+    mesh.computeBoundingSphere(); mesh.boundingSphere.radius += 3; mesh.receiveShadow = true; group.add(mesh);
   }
-  mesh.count = n;
-  geo.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 1));
-  geo.setAttribute('aCol', new THREE.InstancedBufferAttribute(cols, 3));
-  mesh.frustumCulled = false; mesh.receiveShadow = true; scene.add(mesh); return mesh;
+  scene.add(group); return group;
 }
 
 function bladeGeometry(w, segs = 3, bend = 0) {
@@ -740,7 +760,7 @@ function buildWorld() {
   world.grassFar = scatterInstanced(tuftGeometry(4, .06, 2, .3, .3, rng), grassMat, farN, () => {
     const r = 33 + Math.sqrt(Math.random()) * 88, a = Math.random() * 6.28;
     return { x: Math.cos(a) * r, z: Math.sin(a) * r, w: rnd(1, 1.5), h: rnd(.55, 1.15) };
-  });
+  }, 12);
   // 芒草：细茎加几缕下垂的穗
   const plume = (() => {
     const gs = [bladeGeometry(.02, 4)];
@@ -1684,7 +1704,7 @@ function buildVillage() {
     });
     mesh.instanceColor.needsUpdate = true;
   }
-  village.built = true; village.broken = 0; village.fallen = 0;
+  village.built = true; village.broken = 0; village.fallen = 0; perfReset();
 }
 // 碎块：一池小方块，摔到地上弹一下再滚、最后缩没
 const debris = (() => {
@@ -2878,7 +2898,7 @@ function step(dt) {
   if (state === 'count') {
     stateT += dt;
     if (stateT > 1.5 && stateT - dt <= 1.5) { showBanner('斗', ''); sfx.count(1.5); }
-    if (stateT > 2.1) { hideBanner(); state = 'fight'; }
+    if (stateT > 2.1) { hideBanner(); state = 'fight'; perfReset(1); }
     P.intent = blankIntent(); E.intent = blankIntent(); P.intent.aim.copy(chest(E)); E.intent.aim.copy(chest(P));
   } else if (state === 'fight') {
     ladderT += dt; playerIntent(); aiIntent(E, dt);
@@ -2966,23 +2986,28 @@ function resize() {
 }
 addEventListener('resize', resize);
 
-let last = performance.now(), acc = 0, perfN = 0, perfT = 0, perfCool = 2, perfUp = 0, qBest = 0, qUpAt = -1e9;
+let last = performance.now(), acc = 0, perfN = 0, perfT = 0, perfCool = 2, perfUp = 0, qBest = 0;
+let perfDrops = 0, perfMin = 1, perfRef = 1 / 60;
+function perfReset(cool = 1.5) { perfN = 0; perfT = 0; perfDrops = 0; perfMin = 1; perfCool = Math.max(perfCool, cool); perfUp = 0; }
 function setQuality(l) {
-  qLevel = clamp(l, 0, QUALITY.length - 1); const q = QUALITY[qLevel];
-  for (const rt of [composer.renderTarget1, composer.renderTarget2]) if (rt.samples !== q.msaa) { rt.samples = q.msaa; rt.dispose(); }
-  renderer.setPixelRatio(q.pr || PR_MAX); resize();
+  qLevel = clamp(l, 0, QUALITY.length - 1);
+  renderer.setPixelRatio(QUALITY[qLevel].pr); resize();
 }
 function adaptRes(rdt) {
-  perfN++; perfT += rdt; perfCool -= rdt;
+  perfN++; perfT += rdt; perfCool -= rdt; perfMin = Math.min(perfMin, rdt); if (rdt > perfRef * 1.6) perfDrops++;
   if (perfT < 1.2) return;
-  const fps = perfN / perfT; perfN = 0; perfT = 0;
-  if (document.hidden || perfCool > 0) return;
-  // 升上去没撑住的档位记下来，之后不再往上试，免得来回跳
-  if (fps < 50 && qLevel < QUALITY.length - 1) { if (performance.now() - qUpAt < 5000) qBest = qLevel + 1; setQuality(qLevel + 1); perfCool = .8; perfUp = 0; }
-  else if (fps > 58.5 && qLevel > qBest && ++perfUp >= 4) { setQuality(qLevel - 1); qUpAt = performance.now(); perfCool = 2.5; perfUp = 0; }
+  // 标称帧间隔取窗口里最短的一帧（不短于 1/60），超过它 1.6 倍的算掉帧；掉帧比例是玩家真正感受到的卡
+  const fps = perfN / perfT, drops = perfDrops / perfN; perfRef = Math.max(1 / 60, perfMin); perfN = 0; perfT = 0; perfDrops = 0; perfMin = 1;
+  if (document.hidden || perfCool > 0 || FIXQ >= 0) return;
+  // 帧率掉到 50 以下或掉帧超过 12% 就降一档，并记住这档撑不住，之后不再往上试（换档要重建渲染目标，会卡一下，不能来回跳）；
+  // 连续约 20 秒干净（帧率够、几乎不掉帧）才往上试一档
+  if ((fps < 50 || drops > .12) && qLevel < QUALITY.length - 1) { qBest = Math.max(qBest, qLevel + 1); setQuality(qLevel + 1); perfCool = .8; perfUp = 0; }
+  else if (qLevel > qBest) { if (fps > 55 && drops < .02) { if (++perfUp >= 16) { setQuality(qLevel - 1); perfCool = 2.5; perfUp = 0; } } else perfUp = 0; }
 }
+const PERF = { sim: 0, draw: 0, n: 0, simMs: 0, drawMs: 0, simMax: 0, drawMax: 0, gapMax: 0, lastEnd: 0 }; // 每帧 JS 耗时的滚动平均，调性能用（__duel.perf）
 function frame(now) {
   requestAnimationFrame(frame);
+  const _t0 = performance.now(); if (PERF.lastEnd) PERF.gapMax = Math.max(PERF.gapMax, _t0 - PERF.lastEnd);
   let rdt = Math.min(.1, (now - last) / 1000); last = now;
   if (document.hidden) return;
   if (paused) rdt = 0;
@@ -3017,7 +3042,37 @@ function frame(now) {
   if (document.body.classList.contains('hud')) updateHUD(rdt);
   grade.uniforms.uTime.value = now / 1000;
   if (!paused && !Q.has('fixpr')) adaptRes(Math.min(.25, rdt || .016));
-  composer.render();
+  const _t1 = performance.now(); composer.render(); warmTick(); const _t2 = performance.now();
+  PERF.sim += _t1 - _t0; PERF.draw += _t2 - _t1; PERF.simMax = Math.max(PERF.simMax, _t1 - _t0); PERF.drawMax = Math.max(PERF.drawMax, _t2 - _t1); PERF.lastEnd = _t2;
+  if (++PERF.n >= 60) { PERF.simMs = PERF.sim / 60; PERF.drawMs = PERF.draw / 60; PERF.sim = PERF.draw = PERF.n = 0; }
+}
+
+/* ============================================================ 预热 shader */
+// 把法术、村子、碎块会用到的材质各放一个到镜头前（缩到看不见），渲染两帧让驱动把 shader 编好，再撤掉。
+// 材质本身留着不 dispose：three.js 在最后一个引用某 shader 程序的材质 dispose 时就把程序删了，下次同样的特效又要重编，Metal 下一次编译 0.7 秒，打架时每放一次旋风卡一下就是这么来的
+let warmFrames = 0, warmGroup = null; const PINNED = [];
+function warmUp() {
+  const g = new THREE.Group(); const add = o => { o.frustumCulled = false; o.castShadow = true; g.add(o); return o; };
+  const sph = new THREE.SphereGeometry(1, 8, 6), pl = new THREE.PlaneGeometry(1, 1), ring = new THREE.RingGeometry(.8, 1, 8), cyl = new THREE.CylinderGeometry(.3, .7, 1, 8, 1, true);
+  add(new THREE.Mesh(sph, new THREE.MeshBasicMaterial({ color: 0xffffff })));
+  add(new THREE.Mesh(ring, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })));
+  add(new THREE.Mesh(pl, new THREE.MeshBasicMaterial({ map: SOFT, color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, side: THREE.DoubleSide })));
+  add(new THREE.Mesh(pl, new THREE.MeshBasicMaterial({ map: GLOW, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
+  add(new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xffffff, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })));
+  add(new THREE.Mesh(WALL_GEO, new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1, emissive: 0x111111 })));
+  add(new THREE.Mesh(new THREE.IcosahedronGeometry(1, 1), new THREE.MeshStandardMaterial({ color: 0xd4f2ff, emissive: 0x4a8ab0, transparent: true, opacity: .8, roughness: .2 })));
+  add(new THREE.Mesh(cyl, GALE_SHELL_MAT(true))); add(new THREE.Mesh(cyl, GALE_SHELL_MAT(false)));
+  add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(), new V3(0, 1, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
+  for (const mat in MATS) { const m = new THREE.InstancedMesh(GEO.cube, blockMaterial(mat), 1); m.setColorAt(0, new THREE.Color(0xffffff)); m.setMatrixAt(0, new THREE.Matrix4()); add(m); }
+  const d = new THREE.InstancedMesh(GEO.cube, debris.mesh.material, 1); d.setColorAt(0, new THREE.Color(0xffffff)); d.setMatrixAt(0, new THREE.Matrix4()); add(d);
+  // 巫师身上平时藏着的东西（护盾、冰壳、藤缚、光球）也各画一遍
+  if (P) P.m.root.traverse(o => { if (!o.material || o.isSprite) return; add(new THREE.Mesh(o.geometry, o.material)); });
+  g.traverse(o => { if (o.material) PINNED.push(o.material); });
+  g.position.set(0, -80, 0); g.scale.setScalar(.01); scene.add(g); warmGroup = g; warmFrames = 2;
+}
+function warmTick() {
+  if (!warmGroup || --warmFrames > 0) return;
+  scene.remove(warmGroup); warmGroup = null;
 }
 
 /* ============================================================ 开场 */
@@ -3051,10 +3106,11 @@ await loadAssets();
 buildWorld();
 resize();
 startDemo();
+warmUp();
 if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mute').style.display = 'none'; }
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; } };
+window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF };
 </script>
 </body>
 </html>
