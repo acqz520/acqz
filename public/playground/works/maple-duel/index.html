@@ -18,8 +18,11 @@
   - 对手：RIVALS（名字、头衔、台词、配色，ai 里是反应时间 react、举盾概率 ward、闪避概率 dodge、弹反概率 parry、
     预判 lead、瞄准误差 err、出手频率 rate、火球最多蓄几成 maxCharge、会用的法术 spells、喜欢的距离 want）；WINS_NEEDED 几局制
   - 你的配色：PLAYER_LOOK；对手的大脑：aiIntent
-  - 场景：buildWorld（地形 hgt、枫树 makeMaple、芒草、石头、远山、符文圈）；天空颜色在 SKY；落叶 leaves；光线 sun / hemi
-  - 人物造型：makeWizard；特效：explode、spawnBolt、spawnFire、makeWall、PSys（粒子）
+  - 场景：buildWorld（地形 hgt、草 makeGrassMaterial / tuftGeometry、花 flowerGeometry、枫树 placeMaples、芒草、石头、远山 RIDGES、符文圈）；
+    天空颜色在 SKY；树叶颜色在 buildWorld 的 TPAL；落叶 leaves；光线 sun / hemi
+  - 画面：后期在「后期」一节（泛光 bloom、调色 grade：冷暖分色、暗角、颗粒）；QUALITY 是画质档位，帧率低时自动降档
+  - 人物造型：makeWizard（模型 assets/wizard.glb，对手的袍子颜色在 robeMaterial 里换，尖帽 makeHat）；动画在 WIZ_CLIPS / SHOT / wizAnim
+  - 特效：explode、spawnBolt、spawnFire、makeWall、PSys（粒子）
   - 声音：sfx 里的各个函数；环境风声和远处的拨弦在 audioInit
   - 文案：showTitle、showHelp、showRival、showMatchEnd、showFinal 里的卡片
 
@@ -27,7 +30,9 @@
   - 模拟按真实时间、固定步长 STEP 推进，不要改成按帧推进；页面切到后台会自动暂停
   - 你和 AI 走的是同一套规则：都只产出 intent（想往哪走、按了什么），再交给 stepWizard 执行，AI 不作弊；被冻结时 intent 会被清空
   - 新法术要同时加进 blankIntent、playerIntent（键盘和触屏）、w.cd、#spells 格子和 updateHUD，AI 要用就在 aiIntent 的 opts 里加权重
-  - 人物模型面朝本地 +z，右手在本地 -x；法杖顶端的位置 ORB_LOCAL 同时决定了出手点，改模型要一起改
+  - 人物模型面朝本地 +z，右手在本地 -x；出手点由 ORB_LOCAL 决定（模拟用），和模型里法杖的实际位置无关
+  - 模型从 assets/models.js 载入（试玩窗口的源是 null，fetch glb 会被 CORS 拦；本地双击打开也一样）。
+    换模型：把新 glb 放进 assets/，跑 python3 tools/pack-assets.py（--shrink 会把贴图缩小），署名和协议写进 THIRD-PARTY.txt
   - 最好成绩存在 localStorage 的 maple-duel-best，读写都包了 try/catch（试玩窗口是 sandbox="allow-scripts"，也拿不到鼠标锁定，所以用锁定对手的镜头）
   - 网址加 ?clean 只放两个 AI 对打的演示、不弹卡片不显示 HUD（展厅封面用）
 -->
@@ -122,6 +127,7 @@
   .panel .en{margin-top:14px;font:600 11px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.5em;margin-right:-.5em;color:var(--gold);opacity:.9}
   .panel .kicker{font-size:13px;letter-spacing:.4em;margin-right:-.4em;color:var(--gold);margin-bottom:16px}
   .panel p{margin-top:22px;line-height:1.95;font-size:15px;color:var(--dim)}
+  .panel p.credit{margin-top:18px;font-size:12px;line-height:1.6;color:rgba(244,236,224,.42)}
   .panel ul{list-style:none;text-align:left;margin:24px 0 0;padding:18px 20px;border-radius:12px;
     background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07)}
   .panel li{font-size:14px;line-height:1.7;color:var(--dim);display:flex;gap:14px}
@@ -216,13 +222,24 @@
   "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
 }}
 </script>
+<!-- 模型数据（巫师、枫树）：用普通脚本载入，试玩窗口和本地双击打开都能用；由 tools/pack-assets.py 从 assets/*.glb 生成 -->
+<script src="assets/models.js"></script>
 <script type="module">
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 
 /* ============================================================ 配置 */
 const Q = new URLSearchParams(location.search);
 const CLEAN = Q.has('clean');
+// 手机等触屏设备降一档：草更稀、不开 MSAA
+const LOW = matchMedia('(pointer:coarse)').matches || Q.has('low');
 const STEP = 1 / 120;
 const ARENA_R = 24;
 const GRAV = 22;
@@ -283,7 +300,12 @@ const store = {
 /* ============================================================ 渲染器 */
 const canvas = document.getElementById('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+// 画质档位：帧率掉下来时先关 MSAA、泛光降到 1/4 分辨率，再一档档降渲染分辨率（最低 0.75 倍），稳了再慢慢升回去
+const PR_MAX = Math.min(devicePixelRatio, LOW ? 1.5 : 1.75);
+const QUALITY = [{ msaa: 4, bloom: 2 }, { msaa: 2, bloom: 4 }, { msaa: 0, bloom: 4 }];
+for (let pr = PR_MAX - .25; pr >= .75 - 1e-6; pr -= .25) QUALITY.push({ msaa: 0, bloom: 4, pr });
+let qLevel = LOW ? 2 : 0;
+renderer.setPixelRatio(PR_MAX);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.08;
@@ -305,6 +327,33 @@ sun.shadow.bias = -.0004; sun.shadow.normalBias = .04;
 scene.add(sun, sun.target);
 const flash = new THREE.PointLight(0xffa050, 0, 22, 1.6);
 scene.add(flash);
+
+// 后期：场景 → 泛光 → 色调映射 → 调色（冷暖分色、暗角、颗粒）
+const composer = new EffectComposer(renderer, new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples: LOW ? 0 : 4 }));
+composer.addPass(new RenderPass(scene, camera));
+const bloom = new UnrealBloomPass(new THREE.Vector2(1, 1), .42, .55, .88);
+const bloomSetSize = bloom.setSize.bind(bloom);
+bloom.setSize = (w, h) => bloomSetSize(Math.round(w * 2 / QUALITY[qLevel].bloom), Math.round(h * 2 / QUALITY[qLevel].bloom));
+composer.addPass(bloom);
+composer.addPass(new OutputPass());
+const grade = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: { value: 0 } },
+  vertexShader: `varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
+  fragmentShader: `uniform sampler2D tDiffuse; uniform vec2 uRes; uniform float uTime; varying vec2 vUv;
+    void main(){
+      vec3 c=texture2D(tDiffuse,vUv).rgb;
+      float l=dot(c,vec3(.299,.587,.114));
+      c=mix(c,c*vec3(.9,.95,1.12),(1.-smoothstep(.05,.5,l))*.55);
+      c=mix(c,c*vec3(1.05,1.,.9),smoothstep(.55,1.,l)*.35);
+      c=mix(vec3(l),c,1.1);
+      vec2 q=vUv-.5; q.x*=uRes.x/uRes.y;
+      c*=mix(.68,1.,smoothstep(1.05,.3,length(q)));
+      float g=fract(sin(dot(floor(vUv*uRes)+fract(uTime*7.13)*97.,vec2(12.9898,78.233)))*43758.5453);
+      c+=(g-.5)*.022;
+      gl_FragColor=vec4(c,1.);
+    }`,
+});
+composer.addPass(grade);
 
 function glowTexture() {
   const c = document.createElement('canvas'); c.width = c.height = 64;
@@ -424,37 +473,59 @@ function colorize(geo, hex, jitter = 0, rng = Math.random) {
   g.setAttribute('color', new THREE.BufferAttribute(arr, 3)); return g;
 }
 
-function makeMaple(rng, x, z, s, pal, trunks, crowns) {
-  const y = hgt(x, z) - .2;
-  const t = new THREE.CylinderGeometry(.14 * s, .3 * s, 3.3 * s, 6, 1); t.translate(0, 1.65 * s, 0);
-  trunks.push(colorize(t, 0x5b3d2b, .2, rng).translate(x, y, z));
-  for (let b = 0; b < 2; b++) {
-    const bg = new THREE.CylinderGeometry(.05 * s, .1 * s, 1.5 * s, 5); bg.translate(0, .75 * s, 0);
-    bg.rotateZ((b ? 1 : -1) * (.6 + rng() * .3)); bg.rotateY(rng() * 6.28); bg.translate(0, 2.2 * s, 0);
-    trunks.push(colorize(bg, 0x5b3d2b, .2, rng).translate(x, y, z));
-  }
-  const k = 4 + Math.floor(rng() * 3), base = pal[Math.floor(rng() * pal.length)];
-  for (let i = 0; i < k; i++) {
-    const r = (1 + rng() * .7) * s, a = rng() * 6.28, d = i === 0 ? 0 : (.9 + rng() * .5) * s;
-    const g = new THREE.IcosahedronGeometry(r, 1); g.scale(1, .78, 1);
-    const p = g.attributes.position; for (let v = 0; v < p.count; v++) { const f = 1 + (hash2(p.getX(v) * 40 + i, p.getY(v) * 40 + p.getZ(v) * 17) - .5) * .25; p.setXYZ(v, p.getX(v) * f, p.getY(v) * f, p.getZ(v) * f); }
-    g.translate(Math.cos(a) * d, (3.5 + rng() * 1.1) * s - (i === 0 ? 0 : .4 * s), Math.sin(a) * d);
-    const hex = rng() < .7 ? base : pal[Math.floor(rng() * pal.length)];
-    crowns.push(colorize(g, hex, .28, rng).translate(x, y, z));
-  }
+// 枫树来自 Quaternius「Maple Trees」（CC0）：5 种树形，各自一个 InstancedMesh；叶色按实例染成红、橙、黄
+const sunV = { value: new V3() };
+function mapleMaterials() {
+  const leaf0 = ASSETS.maples.leafMat, bark0 = ASSETS.maples.barkMat;
+  const bark = bark0.clone(); bark.roughness = 1; bark.metalness = 0;
+  const leaf = new THREE.MeshStandardMaterial({ map: leaf0.map, side: THREE.DoubleSide, alphaTest: .42, alphaToCoverage: !LOW, roughness: .85 });
+  leaf.onBeforeCompile = sh => {
+    sh.uniforms.uTime = clockU; sh.uniforms.uSunV = sunV;
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'uniform float uTime;\nvoid main() {').replace('#include <begin_vertex>', `#include <begin_vertex>
+      { vec3 ip=vec3(instanceMatrix[3]); float h=max(position.y-1.5,0.);
+        transformed.x+=(sin(uTime*1.3+ip.x*.31+position.y*.7)*.6+sin(uTime*2.9+position.x*2.1+position.z*1.7)*.25)*.045*h;
+        transformed.z+=(cos(uTime*1.1+ip.z*.27+position.y*.6)*.6)*.035*h; }`);
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'uniform vec3 uSunV;\nvoid main() {')
+      .replace('#include <map_fragment>', `#include <map_fragment>
+      diffuseColor.rgb=vec3(dot(diffuseColor.rgb,vec3(.2126,.7152,.0722)))*3.4;`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+      totalEmissiveRadiance+=diffuseColor.rgb*pow(max(dot(-normalize(vViewPosition),uSunV),0.),5.)*.9+diffuseColor.rgb*.06;`);
+  };
+  return { bark, leaf };
 }
-
-function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1) {
+function placeMaples(list) {
+  const M = mapleMaterials(), mats4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), p = new V3(), col = new THREE.Color();
+  // 只有离场地近的树投影（阴影相机只罩住中间 ±34 米），远处的树不进阴影图，省一大半开销
+  for (const near of [true, false]) ASSETS.maples.trees.forEach((tr, vi) => {
+    const mine = list.filter(t => t.v === vi && (Math.hypot(t.x, t.z) < 52) === near); if (!mine.length) return;
+    const bark = new THREE.InstancedMesh(tr.bark, M.bark, mine.length), leaf = new THREE.InstancedMesh(tr.leaf, M.leaf, mine.length);
+    mine.forEach((t, i) => {
+      q.setFromAxisAngle(new V3(0, 1, 0), t.rot); sc.setScalar(t.s); p.set(t.x, hgt(t.x, t.z) - .15 - t.sink, t.z);
+      mats4.compose(p, q, sc); bark.setMatrixAt(i, mats4); leaf.setMatrixAt(i, mats4);
+      leaf.setColorAt(i, col.setHex(t.c));
+    });
+    for (const m of [bark, leaf]) { m.castShadow = near; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }
+  });
+}
+// 草、芒草、花共用一个着色器：风、角色推开、靠近镜头压低、接收太阳阴影、逆光透亮、成片的颜色变化
+function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1, flower = false) {
   return new THREE.ShaderMaterial({
-    side: THREE.DoubleSide, fog: true,
-    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, {
+    side: THREE.DoubleSide, fog: true, lights: true, defines: flower ? { FLOWER: 1 } : {},
+    uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, THREE.UniformsLib.lights, {
       uTime: { value: 0 }, uCam: { value: new V3() }, uP0: { value: new V3(0, -99, 0) }, uP1: { value: new V3(0, -99, 0) }, uLean: { value: lean },
       uBase: { value: new THREE.Color(base) }, uTipA: { value: new THREE.Color(tipA) }, uTipB: { value: new THREE.Color(tipB) }, uTipC: { value: new THREE.Color(tipC) },
       uSun: { value: SUN_DIR }, uSunCol: { value: new THREE.Color(0xffc690) },
     }]),
-    vertexShader: `attribute float aRand; uniform float uTime, uLean; uniform vec3 uP0, uP1, uCam;
-      varying float vH; varying float vR; varying float vLit;
+    vertexShader: `#include <common>
       #include <fog_pars_vertex>
+      #include <shadowmap_pars_vertex>
+      attribute float aRand; uniform float uTime, uLean; uniform vec3 uP0, uP1, uCam, uSun;
+      varying float vH; varying float vR; varying float vPatch; varying float vBack;
+      #ifdef FLOWER
+      attribute vec3 aCol; varying vec3 vCol;
+      #endif
+      float h21(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+      float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
       vec2 push(vec3 P, vec3 w){ vec2 d=w.xz-P.xz; float l=length(d)+1e-4; float f=(1.-smoothstep(0.,1.5,l))*step(P.y,1.2); return d/l*f; }
       void main(){
         vec4 wp=modelMatrix*instanceMatrix*vec4(position,1.);
@@ -462,20 +533,41 @@ function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1) {
         float near=smoothstep(1.8,5.,distance(root.xz,uCam.xz));
         wp.xyz=mix(root.xyz,wp.xyz,max(near,.08));
         float h=position.y; float b=h*h;
-        float wv=sin(uTime*1.5+wp.x*.21+wp.z*.13)*.55+sin(uTime*2.6+wp.x*.7+aRand*6.)*.18+sin(uTime*.45+wp.z*.05)*.35;
-        wp.x+=wv*.32*b*uLean; wp.z+=wv*.12*b*uLean;
+        float gust=n2(root.xz*.04-vec2(uTime*.35,uTime*.12));
+        float wv=sin(uTime*1.5+wp.x*.21+wp.z*.13)*.45+sin(uTime*2.6+wp.x*.7+aRand*6.)*.15+(gust-.4)*1.1;
+        wp.x+=wv*.32*b*uLean; wp.z+=wv*.14*b*uLean;
         vec2 p=push(uP0,wp.xyz)+push(uP1,wp.xyz);
         wp.xz+=p*.7*b; wp.y-=length(p)*.35*b;
-        vH=h; vR=aRand; vLit=.75+.25*sin(wp.x*.08+wp.z*.11);
+        vH=h; vR=aRand; vPatch=n2(root.xz*.05)*.65+n2(root.xz*.19+3.)*.35;
+        vBack=pow(max(dot(normalize(wp.xyz-cameraPosition),uSun),0.),3.)*(.6+gust*.8);
+        #ifdef FLOWER
+        vCol=aCol;
+        #endif
+        vec4 worldPosition=wp; vec3 transformedNormal=normalize(mat3(viewMatrix)*vec3(0.,1.,0.));
+        #include <shadowmap_vertex>
         vec4 mvPosition=viewMatrix*wp; gl_Position=projectionMatrix*mvPosition;
         #include <fog_vertex>
       }`,
-    fragmentShader: `uniform vec3 uBase,uTipA,uTipB,uTipC,uSunCol; varying float vH; varying float vR; varying float vLit;
+    fragmentShader: `#include <common>
+      #include <packing>
       #include <fog_pars_fragment>
+      #include <bsdfs>
+      #include <lights_pars_begin>
+      #include <shadowmap_pars_fragment>
+      #include <shadowmask_pars_fragment>
+      uniform vec3 uBase,uTipA,uTipB,uTipC,uSunCol; varying float vH; varying float vR; varying float vPatch; varying float vBack;
+      #ifdef FLOWER
+      varying vec3 vCol;
+      #endif
       void main(){
-        vec3 tip=mix(uTipA,uTipB,smoothstep(.25,.65,vR)); tip=mix(tip,uTipC,smoothstep(.8,.97,vR));
+        vec3 tip=mix(uTipA,uTipB,smoothstep(.3,.7,vR*.6+vPatch*.5)); tip=mix(tip,uTipC,smoothstep(.82,.97,vR)*.8+smoothstep(.6,.78,vPatch)*.35);
         vec3 c=mix(uBase,tip,smoothstep(0.,.95,vH));
-        c*=(.42+.7*vH)*vLit; c+=uSunCol*pow(vH,3.)*.18;
+        float sh=getShadowMask();
+        c*=(.36+.74*vH)*(.55+.45*sh)*(.82+.36*vPatch);
+        #ifdef FLOWER
+        if(vH>.955) c=vCol*(.55+.45*sh);
+        #endif
+        c+=uSunCol*(vH*vH*vBack*.75*sh+pow(vH,3.)*.1*sh);
         gl_FragColor=vec4(c,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
@@ -486,16 +578,19 @@ function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1) {
 
 function scatterInstanced(geo, mat, count, place) {
   const mesh = new THREE.InstancedMesh(geo, mat, count);
-  const rand = new Float32Array(count), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new V3(), p = new V3();
+  const rand = new Float32Array(count), cols = new Float32Array(count * 3), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), s = new V3(), p = new V3(), cc = new THREE.Color();
   let n = 0;
   for (let i = 0; i < count * 3 && n < count; i++) {
     const r = place(); if (!r) continue;
     p.set(r.x, hgt(r.x, r.z) - .02, r.z); e.set(rnd(-.12, .12), rnd(6.28), rnd(-.12, .12)); q.setFromEuler(e);
-    s.set(r.w, r.h, r.w); m.compose(p, q, s); mesh.setMatrixAt(n, m); rand[n] = Math.random(); n++;
+    s.set(r.w, r.h, r.w); m.compose(p, q, s); mesh.setMatrixAt(n, m); rand[n] = Math.random();
+    if (r.c !== undefined) { cc.setHex(r.c); cols[n * 3] = cc.r; cols[n * 3 + 1] = cc.g; cols[n * 3 + 2] = cc.b; }
+    n++;
   }
   mesh.count = n;
   geo.setAttribute('aRand', new THREE.InstancedBufferAttribute(rand, 1));
-  mesh.frustumCulled = false; scene.add(mesh); return mesh;
+  geo.setAttribute('aCol', new THREE.InstancedBufferAttribute(cols, 3));
+  mesh.frustumCulled = false; mesh.receiveShadow = true; scene.add(mesh); return mesh;
 }
 
 function bladeGeometry(w, segs = 3, bend = 0) {
@@ -504,6 +599,27 @@ function bladeGeometry(w, segs = 3, bend = 0) {
   for (let i = 0; i < segs; i++) { const a = i * 2; idx.push(a, a + 1, a + 2, a + 1, a + 3, a + 2); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); return g;
 }
+// 一簇草：几片长短、弯度不同的叶片拼在一起
+function tuftGeometry(n, w, segs, bend, spread, rng) {
+  const gs = [];
+  for (let i = 0; i < n; i++) {
+    const g = bladeGeometry(w * (.75 + rng() * .5), segs, bend * (.5 + rng()));
+    g.scale(1, .65 + rng() * .35, 1); g.rotateY(rng() * 6.28); g.translate((rng() - .5) * spread, 0, (rng() - .5) * spread); gs.push(g);
+  }
+  return mergeGeometries(gs);
+}
+// 花：细茎加一圈花瓣（y≥0.96 的部分用实例颜色）
+function flowerGeometry(petals, r, cup) {
+  const stalk = bladeGeometry(.014, 3, .06).toNonIndexed();
+  const pos = [];
+  for (let i = 0; i < petals; i++) {
+    const a = i / petals * 6.2832, a0 = a - .26, a1 = a + .26, rr = r * (.85 + (i % 2) * .2);
+    pos.push(0, .965, 0, Math.cos(a0) * rr * .55, .965 + cup * .5, Math.sin(a0) * rr * .55, Math.cos(a) * rr, .965 + cup, Math.sin(a) * rr);
+    pos.push(0, .965, 0, Math.cos(a) * rr, .965 + cup, Math.sin(a) * rr, Math.cos(a1) * rr * .55, .965 + cup * .5, Math.sin(a1) * rr * .55);
+  }
+  const head = new THREE.BufferGeometry(); head.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  return mergeGeometries([stalk, head]);
+}
 
 function buildWorld() {
   buildSky();
@@ -511,7 +627,7 @@ function buildWorld() {
   // 地面
   const gg = new THREE.PlaneGeometry(560, 560, 230, 230); gg.rotateX(-Math.PI / 2);
   const gp = gg.attributes.position, gc = new Float32Array(gp.count * 3);
-  const cOl = new THREE.Color(0x6f6a30), cAm = new THREE.Color(0xb88a3c), cRu = new THREE.Color(0x8a4c28), cEa = new THREE.Color(0x8a6a44), c = new THREE.Color();
+  const cOl = new THREE.Color(0x5a5326), cAm = new THREE.Color(0x8c6c30), cRu = new THREE.Color(0x70401f), cEa = new THREE.Color(0x6c5536), c = new THREE.Color();
   for (let i = 0; i < gp.count; i++) {
     const x = gp.getX(i), z = gp.getZ(i), y = hgt(x, z); gp.setY(i, y);
     const n = fbm(x * .045, z * .045), m = fbm(x * .16 + 9, z * .16 - 4), r = Math.hypot(x, z);
@@ -520,66 +636,107 @@ function buildWorld() {
     gc[i * 3] = c.r; gc[i * 3 + 1] = c.g; gc[i * 3 + 2] = c.b;
   }
   gg.setAttribute('color', new THREE.BufferAttribute(gc, 3)); gg.computeVertexNormals();
-  const ground = new THREE.Mesh(gg, new THREE.MeshLambertMaterial({ vertexColors: true }));
+  const groundMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  groundMat.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vGW;\nvoid main() {').replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vGW=(modelMatrix*vec4(transformed,1.)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('void main() {', `varying vec3 vGW;
+      float gh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+      float gn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
+      void main() {`).replace('#include <color_fragment>', `#include <color_fragment>
+      { float n=gn(vGW.xz*1.3)*.5+gn(vGW.xz*4.1)*.3+gn(vGW.xz*13.)*.2; diffuseColor.rgb*=.72+.5*n; }`);
+  };
+  const ground = new THREE.Mesh(gg, groundMat);
   ground.receiveShadow = true; scene.add(ground);
 
-  // 草和芒草
-  const grassMat = makeGrassMaterial(0x4a4320, 0xc89a46, 0xa7a24a, 0xd8643a);
-  world.grass = scatterInstanced(bladeGeometry(.055, 4, .28), grassMat, 85000, () => {
-    const r = Math.sqrt(Math.random()) * 105, a = Math.random() * 6.28; if (r < 2) return null;
-    const inA = r < ARENA_R + 1; return { x: Math.cos(a) * r, z: Math.sin(a) * r, w: rnd(.75, 1.25), h: inA ? rnd(.28, .58) : rnd(.45, 1.05) };
+  // 草：近处密的草簇，远处稀一些、高一些
+  const grassMat = makeGrassMaterial(0x40391b, 0xc89a46, 0x9ea04a, 0xd8643a);
+  const nearN = LOW ? 22000 : 48000, farN = LOW ? 20000 : 44000;
+  world.grass = scatterInstanced(tuftGeometry(5, .045, 3, .26, .16, rng), grassMat, nearN, () => {
+    const r = Math.sqrt(Math.random()) * 34, a = Math.random() * 6.28; if (r < 1) return null;
+    const inA = r < ARENA_R + 1; return { x: Math.cos(a) * r, z: Math.sin(a) * r, w: rnd(.8, 1.25), h: inA ? rnd(.26, .52) : rnd(.42, .95) };
   });
+  world.grassFar = scatterInstanced(tuftGeometry(4, .06, 2, .3, .3, rng), grassMat, farN, () => {
+    const r = 33 + Math.sqrt(Math.random()) * 88, a = Math.random() * 6.28;
+    return { x: Math.cos(a) * r, z: Math.sin(a) * r, w: rnd(1, 1.5), h: rnd(.55, 1.15) };
+  });
+  // 芒草：细茎加几缕下垂的穗
   const plume = (() => {
-    const stalk = bladeGeometry(.025, 4);
-    const tuft = new THREE.IcosahedronGeometry(.09, 0); tuft.deleteAttribute('normal'); tuft.deleteAttribute('uv'); tuft.scale(1, 3.2, 1); tuft.rotateZ(.25); tuft.translate(.05, .86, 0);
-    const a = stalk.toNonIndexed(); return mergeGeometries([a, tuft]);
+    const gs = [bladeGeometry(.02, 4)];
+    for (let i = 0; i < 5; i++) { const g = bladeGeometry(.05, 3, .12 + i * .03); g.scale(1, .42, 1); g.rotateY(i * 1.3); g.rotateZ((i % 2 ? 1 : -1) * .18); g.translate(0, .58, 0); gs.push(g); }
+    return mergeGeometries(gs);
   })();
-  const plumeMat = makeGrassMaterial(0x5d5a2c, 0xf1e2c2, 0xe8cfa6, 0xd4b48c, 1.6);
-  world.plumes = scatterInstanced(plume, plumeMat, 2600, () => {
+  const plumeMat = makeGrassMaterial(0x5d5a2c, 0xdcc7a2, 0xd4b896, 0xc9a07e, 1.6);
+  world.plumes = scatterInstanced(plume, plumeMat, LOW ? 1200 : 2200, () => {
     const a = Math.random() * 6.28, r = ARENA_R + 2.5 + Math.pow(Math.random(), 1.6) * 60;
-    const cl = fbm(Math.cos(a) * r * .08, Math.sin(a) * r * .08); if (cl < .48) return null;
-    return { x: Math.cos(a) * r + rnd(-1, 1), z: Math.sin(a) * r + rnd(-1, 1), w: rnd(.9, 1.4), h: rnd(1.5, 2.4) };
+    const cl = fbm(Math.cos(a) * r * .08, Math.sin(a) * r * .08); if (cl < .5) return null;
+    return { x: Math.cos(a) * r + rnd(-1, 1), z: Math.sin(a) * r + rnd(-1, 1), w: rnd(.9, 1.4), h: rnd(1.4, 2.2) };
   });
-  world.grassMats = [grassMat, plumeMat];
+  // 花：秋英（粉、白、玫红）一片片，彼岸花（红）零星
+  const flowerMat = makeGrassMaterial(0x3c4a1c, 0x6c7a2c, 0x5c6a28, 0x6c7a2c, .8, true);
+  const FL = [0xf3a6c4, 0xf6eee6, 0xe0609a, 0xf3a6c4, 0xfac8d8];
+  world.flowers = scatterInstanced(flowerGeometry(8, .075, .012), flowerMat, LOW ? 2500 : 6000, () => {
+    const r = 5 + Math.sqrt(Math.random()) * 60, a = Math.random() * 6.28, x = Math.cos(a) * r, z = Math.sin(a) * r;
+    const cl = fbm(x * .07 + 31, z * .07 - 17), lily = Math.random() < .14;
+    if (!lily && cl < .52) return null;
+    return { x, z, w: rnd(.9, 1.3), h: r < ARENA_R ? rnd(.4, .62) : rnd(.55, .9), c: lily ? 0xe2321e : FL[Math.floor(Math.random() * FL.length)] };
+  });
+  world.grassMats = [grassMat, plumeMat, flowerMat];
 
-  // 枫树、灌木
-  const trunks = [], crowns = [], placed = [];
+  // 枫树、小树苗
+  const placed = [], trees = [];
   const PAL = [0xd2401f, 0xe5652a, 0xf09a2e, 0xb0262a, 0xeec14a, 0xc8581f];
+  const TPAL = [0xff5a2a, 0xff7a2e, 0xffa83a, 0xe8302a, 0xffcc4a, 0xff6838, 0xd62a22];
   const spot = (r0, r1, minD, tries) => { for (let k = 0; k < tries; k++) { const a = rng() * 6.28, r = r0 + Math.pow(rng(), .8) * (r1 - r0), x = Math.cos(a) * r, z = Math.sin(a) * r; if (placed.every(p => Math.hypot(p[0] - x, p[1] - z) > minD)) { placed.push([x, z]); return [x, z]; } } return null; };
-  for (let i = 0; i < 16; i++) { const p = spot(35, 42, 8, 30); if (p) makeMaple(rng, p[0], p[1], 1.25 + rng() * .5, PAL, trunks, crowns); }
-  for (let i = 0; i < 70; i++) { const p = spot(42, 110, 6.5, 30); if (p) makeMaple(rng, p[0], p[1], 1 + rng() * .8, PAL, trunks, crowns); }
-  for (let i = 0; i < 40; i++) {
-    const p = spot(33, 46, 3, 20); if (!p) continue;
-    const y = hgt(p[0], p[1]); const k = 2 + Math.floor(rng() * 3);
-    for (let j = 0; j < k; j++) { const g = new THREE.IcosahedronGeometry(.6 + rng() * .5, 0); g.scale(1, .75, 1); g.translate(p[0] + rng() * 1.2 - .6, y + .3, p[1] + rng() * 1.2 - .6); crowns.push(colorize(g, PAL[Math.floor(rng() * PAL.length)], .3, rng)); }
-  }
-  const leafMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: .9 });
-  const crownMesh = new THREE.Mesh(mergeGeometries(crowns), leafMat); crownMesh.castShadow = true; scene.add(crownMesh);
-  const trunkMesh = new THREE.Mesh(mergeGeometries(trunks), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
-  trunkMesh.castShadow = true; scene.add(trunkMesh);
+  const tc = () => TPAL[Math.floor(rng() * TPAL.length)];
+  const BIG = [0, 1, 2, 3];
+  for (let i = 0; i < 18; i++) { const p = spot(35, 43, 8, 30); if (p) trees.push({ x: p[0], z: p[1], v: BIG[Math.floor(rng() * 4)], s: 1.15 + rng() * .45, rot: rng() * 6.28, c: tc(), sink: 0 }); }
+  for (let i = 0; i < 80; i++) { const p = spot(43, 115, 6.5, 30); if (p) trees.push({ x: p[0], z: p[1], v: BIG[Math.floor(rng() * 4)], s: 1 + rng() * .7, rot: rng() * 6.28, c: tc(), sink: 0 }); }
+  for (let i = 0; i < 34; i++) { const p = spot(32, 48, 3.2, 20); if (p) trees.push({ x: p[0], z: p[1], v: 4, s: .55 + rng() * .35, rot: rng() * 6.28, c: tc(), sink: .2 }); }
+  placeMaples(trees);
 
   // 石头
   const rocks = [];
   for (let i = 0; i < 34; i++) {
     const p = spot(31, 70, 3, 20); if (!p) continue;
-    const s = .5 + rng() * 1.3, g = new THREE.DodecahedronGeometry(s, 0); g.scale(1.2, .7, 1);
+    const s = .5 + rng() * 1.3; let g = new THREE.IcosahedronGeometry(s, 2); g.deleteAttribute('normal'); g.deleteAttribute('uv'); g = mergeVertices(g);
+    { const pp = g.attributes.position; for (let v = 0; v < pp.count; v++) { const x = pp.getX(v), y = pp.getY(v), z = pp.getZ(v), f = 1 + (vnoise(x * 2.1 + i * 7, z * 2.1 + y * 1.7) - .5) * .45; pp.setXYZ(v, x * f, y * f, z * f); } }
+    g.computeVertexNormals(); g.scale(1.2, .7, 1);
     g.rotateY(rng() * 6); g.translate(p[0], hgt(p[0], p[1]) + s * .25, p[1]);
     rocks.push(colorize(g, rng() < .5 ? 0x8b8378 : 0x7a6f62, .25, rng));
   }
-  const rockMesh = new THREE.Mesh(mergeGeometries(rocks), new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 1 }));
+  const rockMesh = new THREE.Mesh(mergeGeometries(rocks), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .95 }));
   rockMesh.castShadow = rockMesh.receiveShadow = true; scene.add(rockMesh);
 
-  // 远山：两层，近的深一点
-  for (let layer = 0; layer < 2; layer++) {
-    const mats = new THREE.MeshBasicMaterial({ color: layer ? 0xdba3a0 : 0xb68590, fog: false });
-    const ms = [];
-    for (let i = 0; i < 16; i++) {
-      const a = i / 16 * 6.28 + rng() * .3, r = layer ? 440 + rng() * 40 : 340 + rng() * 40;
-      const g = new THREE.ConeGeometry(60 + rng() * 70, 50 + rng() * 70 - layer * 10, 7, 1); g.translate(Math.cos(a) * r, 10, Math.sin(a) * r);
-      ms.push(g.toNonIndexed());
+  // 远山：三层起伏的山脊，越远越淡、越融进天色；山脚有一层雾
+  const RIDGES = [{ r: 300, h: 34, amp: 46, f: 2.3, col: 0x8f6a86 }, { r: 410, h: 50, amp: 70, f: 1.7, col: 0xb48394 }, { r: 560, h: 70, amp: 95, f: 1.2, col: 0xd5a3a4 }];
+  RIDGES.forEach((R, li) => {
+    const N = 360, pos = [], uv = [], idx = [];
+    for (let i = 0; i <= N; i++) {
+      const a = i / N * 6.2832, ca = Math.cos(a), sa = Math.sin(a);
+      let h = 0, amp = 1, fq = R.f; for (let k = 0; k < 5; k++) { const n = fbm(ca * fq + li * 9 + 3, sa * fq - li * 5); h += amp * (1 - Math.abs(n * 2 - 1)); amp *= .5; fq *= 2.1; }
+      const top = R.h * .3 + h * R.amp * .55;
+      pos.push(ca * R.r, -10, sa * R.r, ca * R.r, top, sa * R.r); uv.push(i / N, 0, i / N, 1);
+      if (i < N) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
     }
-    scene.add(new THREE.Mesh(mergeGeometries(ms), mats));
-  }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setIndex(idx);
+    const mat = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide, fog: false,
+      uniforms: { uCol: { value: new THREE.Color(R.col) }, uHaze: { value: new THREE.Color(SKY.hor) }, uSun: { value: SUN_DIR }, uSunCol: { value: new THREE.Color(SKY.sun) } },
+      vertexShader: `varying vec3 vW; varying float vT; void main(){ vec4 wp=modelMatrix*vec4(position,1.); vW=wp.xyz; vT=uv.y; gl_Position=projectionMatrix*viewMatrix*wp; }`,
+      fragmentShader: `uniform vec3 uCol,uHaze,uSun,uSunCol; varying vec3 vW; varying float vT;
+        void main(){
+          vec3 d=normalize(vW-cameraPosition); float s=max(dot(d,uSun),0.);
+          float y=clamp(vW.y/120.,0.,1.);
+          vec3 c=mix(uHaze,uCol,smoothstep(.0,.55,y)*.85+.15);
+          c=mix(c,uHaze*1.05+uSunCol*.15,pow(s,3.)*.55);
+          c+=uSunCol*pow(s,12.)*.25*(1.-y);
+          gl_FragColor=vec4(c,1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }`,
+    });
+    const m = new THREE.Mesh(g, mat); m.renderOrder = -5 + li; m.frustumCulled = false; scene.add(m);
+  });
 
   // 符文圈
   const ringMat = new THREE.ShaderMaterial({
@@ -598,8 +755,11 @@ function buildWorld() {
   ring.rotation.x = -Math.PI / 2; ring.position.y = .06; scene.add(ring); world.ringMat = ringMat;
 
   // 落叶
-  const LN = 260, leafGeo = new THREE.PlaneGeometry(.2, .15);
-  const leaves = new THREE.InstancedMesh(leafGeo, new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), LN);
+  const LN = 260, leafGeo = new THREE.PlaneGeometry(.26, .24);
+  { const uv = leafGeo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setXY(i, .37 + uv.getX(i) * .31, .58 - uv.getY(i) * .3); }
+  const fallMat = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, map: ASSETS.maples.leafMat.map, alphaTest: .5 });
+  fallMat.onBeforeCompile = sh => { sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n diffuseColor.rgb=vec3(dot(diffuseColor.rgb,vec3(.2126,.7152,.0722)))*3.2;'); };
+  const leaves = new THREE.InstancedMesh(leafGeo, fallMat, LN);
   leaves.frustumCulled = false;
   const L = [];
   for (let i = 0; i < LN; i++) {
@@ -621,6 +781,7 @@ function updateLeaves(dt, t) {
     l.rx += l.w * dt; l.ry += l.w * .7 * dt;
     if (l.y < .03) { l.y = .03; l.sp = 0; l.w = 0; l.rest = (l.rest || 0) + dt; if (l.rest > 6) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 42; Object.assign(l, { x: Math.cos(a) * r, z: Math.sin(a) * r, y: 10 + Math.random() * 4, sp: rnd(.6, 1.2), w: rnd(1, 3), rest: 0 }); } }
     tmpE.set(l.sp ? l.rx : Math.PI / 2, l.ry, 0); tmpQ.setFromEuler(tmpE); tmpP.set(l.x, l.y, l.z);
+    const cd = tmpP.distanceTo(camera.position); tmpS.setScalar(smooth(2, 4.5, cd));
     tmpM.compose(tmpP, tmpQ, tmpS); mesh.setMatrixAt(i, tmpM);
   }
   mesh.instanceMatrix.needsUpdate = true;
@@ -632,43 +793,80 @@ function updateLeaves(dt, t) {
 }
 
 /* ============================================================ 巫师模型 */
-function std(color, extra = {}) { return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: .82, flatShading: true }, extra)); }
-function limb(a, b, r, mat) {
-  const len = a.distanceTo(b); const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, len, 3, 8), mat);
-  m.position.copy(a).add(b).multiplyScalar(.5); m.quaternion.setFromUnitVectors(new V3(0, 1, 0), b.clone().sub(a).normalize()); m.castShadow = true; return m;
+// 巫师模型来自 Quaternius「Animated Wizard」（CC-BY 3.0），袍子颜色在着色器里按对手换色；尖帽是代码做的，挂在头骨上
+const RIM = { uRimCol: { value: new THREE.Color(0xffc08a) }, uRim: { value: .32 } };
+const WIZ_CLIPS = { idle: 'Idle_Weapon', run: 'Run_Weapon', walk: 'Walk', chan: 'Idle_Attacking', bolt: 'Staff_Attack', fire: 'Spell1', gale: 'Spell1', blast: 'Spell2', wall: 'Spell2', hit: 'RecieveHit', die: 'Death' };
+const SHOT = { bolt: { t: .36, sp: 2.1 }, fire: { t: .62, sp: 1.9 }, gale: { t: .62, sp: 1.9 }, blast: { t: .62, sp: 2.2 }, wall: { t: .62, sp: 2.2 }, hit: { t: .42, sp: 1.5 } };
+function std(color, extra = {}) { return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: .82 }, extra)); }
+function rimify(m, extra) {
+  m.onBeforeCompile = sh => {
+    Object.assign(sh.uniforms, RIM, extra ? extra.u : {});
+    sh.fragmentShader = sh.fragmentShader
+      .replace('void main() {', 'uniform vec3 uRimCol; uniform float uRim;' + (extra ? extra.decl : '') + '\nvoid main() {')
+      .replace('#include <map_fragment>', '#include <map_fragment>\n' + (extra ? extra.frag : ''))
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance+=uRimCol*pow(1.-saturate(dot(normal,normalize(vViewPosition))),3.)*uRim;');
+  };
+  m.customProgramCacheKey = () => 'rim' + (extra ? 'robe' : '');
+  return m;
+}
+function robeMaterial(src, look, mix) {
+  const m = src.clone(); m.roughness = .8; m.metalness = 0;
+  return rimify(m, {
+    u: { uRobe: { value: new THREE.Color(look.robe) }, uMix: { value: mix } },
+    decl: 'uniform vec3 uRobe; uniform float uMix;',
+    frag: `{ vec3 tc=diffuseColor.rgb; float bl=smoothstep(.02,.12,tc.b-max(tc.r,tc.g)); float lum=dot(tc,vec3(.2126,.7152,.0722));
+      diffuseColor.rgb=mix(tc,uRobe*clamp(lum/.055,.25,2.5),bl*uMix); }`,
+  });
+}
+function makeHat(mat, trim, R) {
+  const g = new THREE.Group();
+  const bp = [[0, .1], [.7, .1], [1.05, .06], [1.35, -.04], [1.5, -.14]].map(p => new THREE.Vector2(p[0] * R, p[1] * R));
+  const brim = new THREE.Mesh(new THREE.LatheGeometry(bp, 36), mat); brim.castShadow = true; g.add(brim);
+  const cp = []; for (let i = 0; i <= 18; i++) { const t = i / 18; cp.push(new THREE.Vector2(R * .8 * Math.pow(1 - t, .85) + .002, t * R * 3.1)); }
+  const cg = new THREE.LatheGeometry(cp, 28), pp = cg.attributes.position;
+  for (let i = 0; i < pp.count; i++) { const t = pp.getY(i) / (R * 3.1); pp.setZ(i, pp.getZ(i) - R * 1.25 * Math.pow(t, 2.3)); pp.setY(i, pp.getY(i) * (1 - .14 * t * t)); }
+  cg.computeVertexNormals();
+  const cone = new THREE.Mesh(cg, mat); cone.position.y = R * .08; cone.castShadow = true; g.add(cone);
+  const band = new THREE.Mesh(new THREE.TorusGeometry(R * .79, R * .075, 10, 40), trim); band.rotation.x = Math.PI / 2; band.position.y = R * .24; g.add(band);
+  return g;
 }
 function makeWizard(look) {
   const root = new THREE.Group(), body = new THREE.Group(); root.add(body);
-  const robeMat = std(look.robe, { emissive: 0x000000 }), trimMat = std(look.trim, { roughness: .6 }), hatMat = std(look.hat), skin = std(look.skin, { roughness: .7 });
-  const prof = [[0, 0], [.56, 0], [.6, .07], [.47, .5], [.35, .95], [.3, 1.2], [.24, 1.36], [.12, 1.44], [0, 1.46]].map(p => new THREE.Vector2(p[0], p[1]));
-  const robe = new THREE.Mesh(new THREE.LatheGeometry(prof, 12), robeMat); robe.castShadow = true; body.add(robe);
-  const tor = (r, t, y, mat) => { const m = new THREE.Mesh(new THREE.TorusGeometry(r, t, 6, 16), mat); m.rotation.x = Math.PI / 2; m.position.y = y; m.castShadow = true; body.add(m); return m; };
-  tor(.585, .045, .05, trimMat); tor(.36, .04, .92, trimMat); tor(.24, .065, 1.36, trimMat);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(.21, 14, 10), skin); head.position.y = 1.55; head.castShadow = true; body.add(head);
-  const eyeM = new THREE.MeshBasicMaterial({ color: 0x2a1a14 });
-  for (const s of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.025, 6, 4), eyeM); e.position.set(s * .075, 1.57, .19); body.add(e); }
-  if (look.beard) { const b = new THREE.Mesh(new THREE.ConeGeometry(.15, .42, 8), std(look.beard)); b.rotation.x = Math.PI; b.position.set(0, 1.3, .14); body.add(b); }
-  const hat = new THREE.Group(); hat.position.y = 1.68; hat.rotation.z = .08; body.add(hat);
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(.46, .46, .035, 16), hatMat); brim.castShadow = true; hat.add(brim);
-  const c1 = new THREE.Mesh(new THREE.CylinderGeometry(.13, .25, .48, 10), hatMat); c1.position.y = .25; c1.castShadow = true; hat.add(c1);
-  const c2 = new THREE.Mesh(new THREE.ConeGeometry(.13, .46, 10), hatMat); c2.position.set(0, .64, -.08); c2.rotation.x = -.42; c2.castShadow = true; hat.add(c2);
-  const band = new THREE.Mesh(new THREE.TorusGeometry(.245, .03, 6, 16), trimMat); band.rotation.x = Math.PI / 2; band.position.y = .06; hat.add(band);
-  // 左臂
-  body.add(limb(new V3(.3, 1.3, 0), new V3(.38, .9, .08), .075, robeMat));
-  const hl = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), skin); hl.position.set(.38, .86, .09); body.add(hl);
-  // 右臂 + 法杖
-  const arm = new THREE.Group(); body.add(arm);
-  arm.add(limb(new V3(-.3, 1.3, 0), new V3(-.34, 1.12, .32), .075, robeMat));
-  const hr = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), skin); hr.position.set(-.34, 1.12, .34); arm.add(hr);
-  const staff = new THREE.Group(); arm.add(staff);
-  const B = new V3(-.34, .25, .22), T = ORB_LOCAL.clone();
-  const stick = limb(B, T.clone().add(new V3(0, -.12, -.02)), .035, std(0x6b4a2e)); staff.add(stick);
-  const orbMat = new THREE.MeshStandardMaterial({ color: look.orb, emissive: look.orb, emissiveIntensity: 1.6, roughness: .2, flatShading: true });
-  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(.12, 0), orbMat); orb.position.copy(T); staff.add(orb);
-  const claw = new THREE.Mesh(new THREE.TorusGeometry(.13, .02, 5, 10), std(0x8a6a3a)); claw.position.copy(T).add(new V3(0, -.08, 0)); claw.rotation.x = Math.PI / 2; staff.add(claw);
+  const G = ASSETS.wizard, model = cloneSkinned(G.scene); body.add(model); model.scale.setScalar(ASSETS.wizScale);
+  const mats = new Map(); let robeMat, staffMesh, faceMesh, headBone;
+  model.traverse(o => {
+    if (o.isMesh) {
+      o.castShadow = true; o.frustumCulled = false;
+      if (!mats.has(o.material)) mats.set(o.material, robeMaterial(o.material, look, look === PLAYER_LOOK ? 0 : 1));
+      o.material = mats.get(o.material);
+      if (o.isSkinnedMesh) robeMat = o.material;
+      if (o.name === 'Wizard_Staff') staffMesh = o; if (o.name === 'Face') faceMesh = o;
+    }
+    if (o.isBone && o.name === 'Head') headBone = o;
+  });
+  const mixer = new THREE.AnimationMixer(model), acts = {};
+  for (const k in WIZ_CLIPS) acts[k] = mixer.clipAction(G.animations.find(a => a.name.endsWith('|' + WIZ_CLIPS[k])));
+  acts.idle.play(); mixer.update(0); root.updateMatrixWorld(true);
+  // 尖帽：按头发的包围盒放在头顶，再挂到头骨上
+  const fb = new THREE.Box3().setFromObject(faceMesh), fc = fb.getCenter(new V3()), fs = fb.getSize(new V3());
+  const hatMat = rimify(std(look.hat, { side: THREE.DoubleSide })), trimMat = rimify(std(look.trim, { roughness: .55 }));
+  const hat = makeHat(hatMat, trimMat, fs.x * .5);
+  hat.position.set(fc.x, fb.max.y - fs.y * .2, fc.z - fs.z * .04); hat.rotation.set(-.1, 0, .06);
+  headBone.attach(hat);
+  // 法球：放在法杖顶端
+  staffMesh.geometry.computeBoundingBox();
+  const sb = staffMesh.geometry.boundingBox, ss = sb.getSize(new V3()), ax = ss.x > ss.y ? (ss.x > ss.z ? 'x' : 'z') : (ss.y > ss.z ? 'y' : 'z');
+  const e0 = sb.getCenter(new V3()), e1 = e0.clone(); e0[ax] = sb.min[ax]; e1[ax] = sb.max[ax];
+  staffMesh.localToWorld(e0); staffMesh.localToWorld(e1);
+  const tip = e0.y > e1.y ? e0 : e1;
+  const orbG = new THREE.Group(); orbG.position.copy(tip).y += .06; staffMesh.attach(orbG);
+  const orbMat = new THREE.MeshStandardMaterial({ color: look.orb, emissive: look.orb, emissiveIntensity: 1.6, roughness: .2 });
+  const orb = new THREE.Mesh(new THREE.IcosahedronGeometry(.09, 3), orbMat); orbG.add(orb);
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: look.orb, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .8 }));
-  glow.position.copy(T); glow.scale.setScalar(.8); staff.add(glow);
-  const light = new THREE.PointLight(look.orb, 6, 7, 2); light.position.copy(T); staff.add(light);
+  glow.scale.setScalar(.8); orbG.add(glow);
+  const light = new THREE.PointLight(look.orb, 6, 7, 2); orbG.add(light);
+  const anim = { key: null, act: null, shot: null, shotT: 0, restart: false, lastCast: 0, hitN: 0, yawOff: 0 };
+  const allMats = [...mats.values()];
   // 护盾
   const wardMat = new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
@@ -686,11 +884,11 @@ function makeWizard(look) {
   // 蓄力火球预览
   const ice = new THREE.Mesh(new THREE.IcosahedronGeometry(.85, 1), new THREE.MeshStandardMaterial({ color: 0xd4f2ff, emissive: 0x4a8ab0, emissiveIntensity: .35, roughness: .1, metalness: .1, transparent: true, opacity: .55, flatShading: true, depthWrite: false }));
   ice.scale.set(1, 1.45, 1); ice.position.y = 1.05; ice.visible = false; root.add(ice);
-  const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 10), new THREE.MeshBasicMaterial({ color: 0xffc070 }));
+  const ball = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(4, 1.9, .6) }));
   const ballGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xff7a2a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .75 }));
   ball.visible = ballGlow.visible = false; scene.add(ball, ballGlow);
   scene.add(root);
-  return { root, body, robeMat, arm, staff, orb, orbMat, glow, light, ward, wardMat, ball, ballGlow, hat, ice };
+  return { root, body, model, mixer, acts, anim, mats: allMats, robeMat, orb, orbMat, glow, light, ward, wardMat, ball, ballGlow, hat, ice };
 }
 
 /* ============================================================ 巫师状态 */
@@ -774,18 +972,18 @@ function spawnBolt(w, aim) {
   arcFx(o, o.clone().addScaledVector(dir, 2.2), 0xe4e0ff); arcFx(o, o.clone().addScaledVector(dir, 1.4).add(new V3(rnd(-.4, .4), rnd(-.3, .5), rnd(-.4, .4))), 0xb8a8ff);
   projs.push({ type: 'bolt', owner: w, pos: o, vel: dir.multiplyScalar(S.speed), r: S.r, dmg: S.dmg, kb: S.kb, life: 2.2, mesh, color: 0xb8a8ff, em: 0, dead: false, seen: 0 });
   for (let i = 0; i < 8; i++) fx.emit(o.x, o.y, o.z, rnd(-2, 2), rnd(-2, 2), rnd(-2, 2), .25, .3, .05, 0xbff4ff, 1, 4);
-  sfx.bolt(o); w.castAnim = .22;
+  sfx.bolt(o); w.castAnim = .22; w.castKind = 'bolt';
 }
 function spawnFire(w, aim, c) {
   const S = SPELL.fire, o = orbPos(w), dir = aim.clone().sub(o).normalize();
   const r = lerp(S.r, S.rFull, c);
   const mesh = new THREE.Group();
-  const core = new THREE.Mesh(new THREE.SphereGeometry(r, 14, 10), new THREE.MeshBasicMaterial({ color: 0xfff0c0 }));
+  const core = new THREE.Mesh(new THREE.SphereGeometry(r, 24, 16), new THREE.MeshBasicMaterial({ color: new THREE.Color(5, 2.8, 1.1) }));
   const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xff7a2a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
   halo.scale.setScalar(r * 4); mesh.add(core, halo); mesh.position.copy(o); scene.add(mesh);
   projs.push({ type: 'fire', owner: w, pos: o, vel: dir.multiplyScalar(S.speed * lerp(1, .85, c)), r, c, dmg: lerp(S.dmg, S.dmgFull, c),
     aoe: lerp(S.aoe, S.aoeFull, c), kb: lerp(S.kb, S.kbFull, c), life: 3.2, mesh, color: 0xff8a3a, em: 0, dead: false });
-  sfx.fireLaunch(o, c); w.castAnim = .35;
+  sfx.fireLaunch(o, c); w.castAnim = .35; w.castKind = 'fire';
 }
 function spawnGale(w) {
   const S = SPELL.gale, pos = w.pos.clone().addScaledVector(w.fwd, 1.3); pos.y = 0;
@@ -794,7 +992,7 @@ function spawnGale(w) {
     new THREE.MeshBasicMaterial({ color: 0xf4efe6, transparent: true, opacity: .13, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
   cone.position.y = S.h / 2; const mesh = new THREE.Group(); mesh.add(cone); mesh.position.copy(pos); scene.add(mesh);
   projs.push({ type: 'gale', owner: w, pos, vel: dir.multiplyScalar(S.speed), r: S.r, dmg: S.dmg, life: S.life, mesh, cone, color: 0xf4efe6, em: 0, dead: false, spin: 0, fire: false, spent: false });
-  sfx.gale(pos); w.castAnim = .35;
+  sfx.gale(pos); w.castAnim = .35; w.castKind = 'gale';
   for (let i = 0; i < 26; i++) { const a = rnd(6.28); dust.emit(pos.x + Math.cos(a) * .8, .2, pos.z + Math.sin(a) * .8, Math.cos(a) * rnd(2, 4), rnd(.5, 1.5), Math.sin(a) * rnd(2, 4), rnd(.5, .9), .4, 1.4, 0xc8b090, .5, 2); }
 }
 function stepGale(p, dt) {
@@ -907,7 +1105,7 @@ function absorbWard(w, dmg, from) {
 }
 function hurt(w, dmg, kbv, from, silent) {
   if (w.dead || !(state === 'fight' || state === 'title' || state === 'ko')) return;
-  w.hp -= dmg; w.hitT = .16;
+  w.hp -= dmg; w.hitT = .16; if (dmg >= 5) w.hitN = (w.hitN || 0) + 1;
   if (kbv) { w.vel.add(kbv); w.stunT = .22; if (kbv.y > 0) w.onGround = false; }
   if (!silent) {
     floater(chest(w).add(new V3(rnd(-.3, .3), 1, 0)), Math.round(dmg), (dmg >= 20 ? 'big ' : '') + (w === P ? 'me' : ''));
@@ -992,7 +1190,7 @@ function stepWizard(w, it, dt) {
   }
   // 石墙、冲击
   if (it.wall && w.cd.wall <= 0 && !w.dead) {
-    if (w.mana >= S.wall.mana) { w.mana -= S.wall.mana; w.manaDelay = .4; w.cd.wall = S.wall.cd; makeWall(w); w.castAnim = .3; } else if (w === P) fizzle(w);
+    if (w.mana >= S.wall.mana) { w.mana -= S.wall.mana; w.manaDelay = .4; w.cd.wall = S.wall.cd; makeWall(w); w.castAnim = .3; w.castKind = 'wall'; } else if (w === P) fizzle(w);
   }
   if (it.gale && w.cd.gale <= 0 && !w.dead) {
     if (w.mana >= S.gale.mana) { w.mana -= S.gale.mana; w.manaDelay = .4; w.cd.gale = S.gale.cd; spawnGale(w); } else if (w === P) fizzle(w);
@@ -1051,7 +1249,7 @@ function stepWizard(w, it, dt) {
 function fizzle(w) { const o = orbPos(w); for (let i = 0; i < 6; i++) dust.emit(o.x, o.y, o.z, rnd(-.5, .5), rnd(.3, 1), rnd(-.5, .5), .6, .15, .5, 0x9a8f88, .6, 2); if (w === P) { sfx.fizzle(); floater(o.clone().add(new V3(0, .4, 0)), '蓝不够', 'blk'); } }
 function castBlast(w) {
   const S = SPELL.blast, c = chest(w), foe = w.foe;
-  w.castAnim = .35;
+  w.castAnim = .35; w.castKind = 'blast';
   if (!foe.dead) {
     const fc = chest(foe), d = fc.distanceTo(c);
     if (d < S.r) {
@@ -1416,28 +1614,41 @@ function updateCamera(dt) {
 }
 
 /* ============================================================ 巫师视觉 */
+// 动画：施法、受击播一次；蓄力、霜息、护盾时持杖施法；移动时身体转向移动方向，出手时转回对手
+function playAnim(m, key, speed, once) {
+  const A = m.anim, a = m.acts[key];
+  if (A.key === key) { if (A.restart) a.reset().play(); a.timeScale = speed; A.restart = false; return; }
+  a.reset(); a.setLoop(once ? THREE.LoopOnce : THREE.LoopRepeat, Infinity); a.clampWhenFinished = once;
+  a.timeScale = speed; a.setEffectiveWeight(1); a.fadeIn(.14).play();
+  if (A.act && A.act !== a) A.act.fadeOut(.14);
+  A.key = key; A.act = a; A.restart = false;
+}
+function resetAnim(m) { m.mixer.stopAllAction(); Object.assign(m.anim, { key: null, act: null, shot: null, shotT: 0, restart: false, lastCast: 0, yawOff: 0 }); m.body.rotation.set(0, 0, 0); }
+function wizAnim(w, dt, sp, fv, sv) {
+  const m = w.m, A = m.anim;
+  if (w.castAnim > A.lastCast + .01 && w.castKind) { A.restart = A.shot === w.castKind && A.shotT > 0; A.shot = w.castKind; A.shotT = SHOT[w.castKind].t; }
+  A.lastCast = w.castAnim;
+  if ((w.hitN || 0) !== A.hitN) { A.hitN = w.hitN || 0; if (!w.charging && !w.frosting && !w.ward.on && A.shotT <= 0) { A.shot = 'hit'; A.shotT = SHOT.hit.t; } }
+  A.shotT -= dt;
+  const busy = w.charging || w.frosting || w.ward.on;
+  let key = 'idle', speed = 1, once = false;
+  if (w.dead) { key = 'die'; once = true; }
+  else if (A.shotT > 0) { key = A.shot; speed = SHOT[A.shot].sp; once = true; }
+  else if (busy) key = 'chan';
+  else if (sp > .8) { key = sp < 3.2 ? 'walk' : 'run'; speed = key === 'run' ? clamp(sp / 5.4, .75, 1.8) : clamp(sp / 1.7, .6, 1.4); }
+  playAnim(m, key, speed, once);
+  if (w.frozen <= 0) m.mixer.update(dt);
+  const turn = !w.dead && !busy && A.shotT <= 0 && sp > .8 ? Math.atan2(-sv, fv) : 0;
+  A.yawOff += Math.atan2(Math.sin(turn - A.yawOff), Math.cos(turn - A.yawOff)) * (1 - Math.exp(-dt * 11));
+  m.body.rotation.y = A.yawOff;
+}
 function updateWizardVisual(w, dt, t) {
   const m = w.m;
   m.root.position.copy(w.pos);
   w.visYaw += Math.atan2(Math.sin(w.yaw - w.visYaw), Math.cos(w.yaw - w.visYaw)) * (1 - Math.exp(-dt * 14));
   m.root.rotation.y = w.visYaw;
   const sp = Math.hypot(w.vel.x, w.vel.z), fv = (w.vel.x * w.fwd.x + w.vel.z * w.fwd.z) / SPELL.move.speed, sv = (w.vel.x * w.right.x + w.vel.z * w.right.z) / SPELL.move.speed;
-  w.walkPh = (w.walkPh || 0) + dt * sp * 1.9;
-  if (w.dead) {
-    w.deadT += dt; const k = smooth(0, .7, w.deadT);
-    m.body.rotation.x = -k * 1.45; m.body.position.y = -k * .15; m.body.rotation.z = 0;
-    m.hat.position.set(0, 1.68 - k * .3, -k * .3); m.hat.rotation.x = -k * .8;
-  } else {
-    m.body.rotation.x = damp(m.body.rotation.x, clamp(fv, -1, 1) * .12 + (w.dashT > 0 ? .25 : 0), 10, dt);
-    m.body.rotation.z = damp(m.body.rotation.z, clamp(sv, -1, 1) * .12, 10, dt);
-    m.body.position.y = Math.abs(Math.sin(w.walkPh)) * .07 * clamp(sp / 4, 0, 1) + Math.sin(t * 2 + w.id) * .015;
-    m.hat.position.set(0, 1.68, 0); m.hat.rotation.x = 0;
-    m.hat.rotation.z = .08 + Math.sin(w.walkPh) * .05 * clamp(sp / 4, 0, 1);
-  }
-  // 抬杖
-  const raise = w.charging ? .5 : w.frosting ? .6 : w.ward.on ? .35 : clamp(w.castAnim / .3, 0, 1) * .7;
-  m.arm.rotation.x = damp(m.arm.rotation.x, -raise * .6, 16, dt);
-  m.arm.position.z = damp(m.arm.position.z, raise * .12, 16, dt);
+  wizAnim(w, dt, sp, fv, sv);
   // 法球
   const c = w.charging ? clamp((w.chargeT - SPELL.fire.minHold) / (SPELL.fire.fullHold - SPELL.fire.minHold), 0, 1) : 0;
   const pulse = 1 + Math.sin(t * 6 + w.id) * .08;
@@ -1459,7 +1670,7 @@ function updateWizardVisual(w, dt, t) {
   m.ward.position.y = 1.05 - (w.dead ? 9 : 0);
   // 受击、减速
   const hit = Math.max(0, w.hitT / .16), bn = w.burn > 0 ? .12 + Math.sin(t * 22) * .05 : 0, ch = w.slowT > 0 ? .5 + w.chill * .5 : 0;
-  m.robeMat.emissive.setRGB(hit * .5 + bn, hit * .1 + ch * .1 + bn * .35, hit * .08 + ch * .28);
+  for (const mt of m.mats) mt.emissive.setRGB((hit * .5 + bn) * .4, (hit * .1 + ch * .1 + bn * .35) * .4, (hit * .08 + ch * .28) * .4);
   m.ice.visible = w.frozen > 0; if (w.frozen > 0) { const pop = Math.max(0, w.frozen - SPELL.frost.freeze + .15) * 2; m.ice.scale.set(1 + pop, 1.45, 1 + pop); }
   if (w.slowT > 0 && Math.random() < .3) fx.emit(w.pos.x + rnd(-.4, .4), w.pos.y + rnd(.2, 1.6), w.pos.z + rnd(-.4, .4), 0, rnd(.2, .6), 0, .6, .15, .05, 0xcff0ff, .8);
 }
@@ -1491,7 +1702,7 @@ function resetRound() {
   for (const w of [P, E]) {
     Object.assign(w, { hp: HP_MAX, hpShow: HP_MAX, mana: MANA_MAX, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, charging: false, frosting: false, dashT: 0, dashCd: 0, slowT: 0, hitT: 0, stunT: 0, wardLock: 0, dmgAcc: 0 });
     w.ward.on = false; w.ward.flash = 0; for (const k in w.cd) w.cd[k] = 0; w.vel.set(0, 0, 0); w.intent = blankIntent();
-    w.m.body.rotation.set(0, 0, 0); w.m.body.position.y = 0;
+    resetAnim(w.m);
   }
   P.pos.set(0, 0, 9); E.pos.set(0, 0, -9); P.yaw = Math.PI; E.yaw = 0; P.visYaw = Math.PI; E.visYaw = 0;
   P.fwd.set(0, 0, -1); P.right.set(1, 0, 0);
@@ -1587,6 +1798,7 @@ function showHelp(back = 'title') {
       <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风</span></li>
       <li><b>手机</b><span>左下摇杆走路，右下按钮施法，自动瞄准</span></li>
     </ul>
+    <p class="credit">巫师模型 Animated Wizard、枫树 Maple Trees 均出自 Quaternius（巫师为 CC-BY 3.0，枫树为 CC0）</p>
     <div class="btns"><button data-go="${back}">知道了</button></div>`);
 }
 function showCard(html) { card.innerHTML = `<div class="panel">${html}</div>`; card.classList.add('show'); }
@@ -1687,13 +1899,29 @@ function updateHUD(dt) {
 
 function resize() {
   const w = innerWidth, h = innerHeight; renderer.setSize(w, h, false); camera.aspect = w / h;
+  composer.setPixelRatio(renderer.getPixelRatio()); composer.setSize(w, h);
+  grade.uniforms.uRes.value.set(w * renderer.getPixelRatio(), h * renderer.getPixelRatio());
   camera.fov = w < h ? 70 : 55; camera.updateProjectionMatrix();
   const sc = h * renderer.getPixelRatio() * .5 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
   fx.mat.uniforms.uScale.value = dust.mat.uniforms.uScale.value = sc;
 }
 addEventListener('resize', resize);
 
-let last = performance.now(), acc = 0;
+let last = performance.now(), acc = 0, perfN = 0, perfT = 0, perfCool = 2, perfUp = 0, qBest = 0, qUpAt = -1e9;
+function setQuality(l) {
+  qLevel = clamp(l, 0, QUALITY.length - 1); const q = QUALITY[qLevel];
+  for (const rt of [composer.renderTarget1, composer.renderTarget2]) if (rt.samples !== q.msaa) { rt.samples = q.msaa; rt.dispose(); }
+  renderer.setPixelRatio(q.pr || PR_MAX); resize();
+}
+function adaptRes(rdt) {
+  perfN++; perfT += rdt; perfCool -= rdt;
+  if (perfT < 1.2) return;
+  const fps = perfN / perfT; perfN = 0; perfT = 0;
+  if (document.hidden || perfCool > 0) return;
+  // 升上去没撑住的档位记下来，之后不再往上试，免得来回跳
+  if (fps < 50 && qLevel < QUALITY.length - 1) { if (performance.now() - qUpAt < 5000) qBest = qLevel + 1; setQuality(qLevel + 1); perfCool = .8; perfUp = 0; }
+  else if (fps > 58.5 && qLevel > qBest && ++perfUp >= 4) { setQuality(qLevel - 1); qUpAt = performance.now(); perfCool = 2.5; perfUp = 0; }
+}
 function frame(now) {
   requestAnimationFrame(frame);
   let rdt = Math.min(.1, (now - last) / 1000); last = now;
@@ -1710,6 +1938,7 @@ function frame(now) {
   const nearEdge = Math.max(Math.hypot(P.pos.x, P.pos.z), Math.hypot(E.pos.x, E.pos.z));
   world.ringMat.uniforms.uPulse.value = smooth(ARENA_R - 3, ARENA_R - .6, nearEdge);
   updateLeaves(sdt, t);
+  camera.updateMatrixWorld(); sunV.value.copy(SUN_DIR).transformDirection(camera.matrixWorldInverse);
   updateWizardVisual(P, sdt, t); updateWizardVisual(E, sdt, t);
   updateWalls(sdt);
   for (let i = rings.length - 1; i >= 0; i--) { const r = rings[i]; r.t += sdt; const k = r.t / r.life; r.m.scale.setScalar(.5 + k * r.r); r.m.material.opacity = 1 - k; if (k >= 1) { scene.remove(r.m); r.m.geometry.dispose(); rings.splice(i, 1); } }
@@ -1720,17 +1949,46 @@ function frame(now) {
   updateCamera(Math.max(rdt, 1e-4));
   updateFloaters(rdt);
   if (document.body.classList.contains('hud')) updateHUD(rdt);
-  renderer.render(scene, camera);
+  grade.uniforms.uTime.value = now / 1000;
+  if (!paused && !Q.has('fixpr')) adaptRes(Math.min(.25, rdt || .016));
+  composer.render();
 }
 
 /* ============================================================ 开场 */
+const ASSETS = {};
+async function loadAssets() {
+  const L = new GLTFLoader();
+  const glb = name => new Promise((ok, fail) => {
+    const bin = atob(window.MODELS[name]), u = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    L.parse(u.buffer, '', ok, fail);
+  });
+  const [wz, mp] = await Promise.all([glb('wizard'), glb('maples')]);
+  // 巫师：按待机姿势量头顶高度，缩放到头顶约 1.72 米
+  ASSETS.wizard = wz;
+  { const m = cloneSkinned(wz.scene), mx = new THREE.AnimationMixer(m); mx.clipAction(wz.animations.find(a => a.name.endsWith('|Idle_Weapon'))).play(); mx.update(0); m.updateMatrixWorld(true);
+    let face; m.traverse(o => { if (o.name === 'Face') face = o; }); ASSETS.wizScale = 1.8 / new THREE.Box3().setFromObject(face).max.y; }
+  // 枫树：把每棵树的树干和叶子烘进各自的几何体，底部中心挪到原点
+  mp.scene.updateMatrixWorld(true);
+  const trees = [];
+  for (const node of (mp.scene.getObjectByName('RootNode') || mp.scene).children) {
+    const parts = {}; node.traverse(o => { if (o.isMesh) { const g = o.geometry.clone().applyMatrix4(o.matrixWorld); if (/Leaves/.test(o.material.name)) { parts.leaf = g; ASSETS.leafMat0 = o.material; } else { parts.bark = g; ASSETS.barkMat0 = o.material; } } });
+    if (!parts.bark || !parts.leaf) continue;
+    parts.bark.computeBoundingBox(); const bb = parts.bark.boundingBox, cx = (bb.min.x + bb.max.x) / 2, cz = (bb.min.z + bb.max.z) / 2;
+    for (const g of [parts.bark, parts.leaf]) g.translate(-cx, -bb.min.y, -cz);
+    trees.push(parts);
+  }
+  trees.sort((a, b) => { a.bark.computeBoundingBox(); b.bark.computeBoundingBox(); return b.bark.boundingBox.max.y - a.bark.boundingBox.max.y; });
+  ASSETS.maples = { trees, leafMat: ASSETS.leafMat0, barkMat: ASSETS.barkMat0 };
+}
+await loadAssets();
 buildWorld();
 resize();
 startDemo();
 if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mute').style.display = 'none'; }
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls };
+window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, get quality() { return qLevel; } };
 </script>
 </body>
 </html>

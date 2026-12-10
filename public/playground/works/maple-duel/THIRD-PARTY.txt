@@ -1,0 +1,15 @@
+枫原斗法 用到的第三方素材
+==========================
+
+assets/wizard.glb  「Animated Wizard」 by Quaternius
+  来源：https://poly.pizza/m/kttbFvCl2C
+  协议：CC-BY 3.0（https://creativecommons.org/licenses/by/3.0/），使用时须署名 Quaternius
+  改动：贴图缩到 1024 并转成 JPG；袍子颜色在游戏里用着色器换色；尖帽是另外用代码做的
+
+assets/maples.glb  「Maple Trees」 by Quaternius
+  来源：https://poly.pizza/m/iGFtQd0PJO
+  协议：CC0（公有领域，可随意使用）
+  改动：树皮贴图缩到 512 并转成 JPG，去掉了树皮法线贴图，树叶贴图缩到 512
+
+assets/models.js 是上面两个文件的 base64 打包，由 tools/pack-assets.py 生成。
+其余代码、着色器、音效、草、花、远山、天空都是原创。
