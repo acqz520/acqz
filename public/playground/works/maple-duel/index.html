@@ -19,7 +19,8 @@
   - 元素反应：ELEM（灼烧时长和每秒伤害、融化倍率、碎冰和过载的额外伤害）；反应的规则都在 elemHit，旋风在 spawnGale / stepGale
   - 大术：SPELL.array / SPELL.storm（吟唱时长 chant、半径 r、伤害 dmg、雷的频率 rate 和警告时长 warn），气的涨法在 QI；
     吟唱流程 startChant / breakChant / finishChant，焚天阵 castArray，雷雨 castStorm / stepStorm / strike，天色 updateWeather，雨 buildRain
-  - 自由探索：村子图纸在 buildVillage（house / tower / crates / well），四种料的血量和颜色在 MATS；打方块 hitBlock / blastBlocks，
+  - 自由探索：村子图纸在 buildVillage（house / tower / gate / pen / crates / logs / well / lantern），料的血量和颜色在 MATS、形状在 GEO / GEOS、贴图在 TEX；
+    打方块 hitBlock / blastBlocks，枫树 treeHit / blastTrees / toppleTree / stepTrees，
     支撑和坍塌 checkSupport / dropBlocks / stepChunks（SUPPORT 是横向最多撑几格），火 ignite / stepFires，人和方块碰撞 collideBlocks，视角 freeCamera
   - 身法：SPELL.move（跑速、闪身速度和时长、跳跃）；HP_MAX、MANA_MAX、MANA_REGEN
   - 对手：RIVALS（名字、头衔、台词、配色，ai 里是反应时间 react、举盾概率 ward、闪避概率 dodge、弹反概率 parry、
@@ -567,6 +568,7 @@ function mapleMaterials() {
 }
 function placeMaples(list) {
   const M = mapleMaterials(), mats4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new V3(), p = new V3(), col = new THREE.Color();
+  world.trees = []; world.treeFires = 0;
   // 只有离场地近的树投影（阴影相机只罩住中间 ±34 米），远处的树不进阴影图，省一大半开销
   for (const near of [true, false]) ASSETS.maples.trees.forEach((tr, vi) => {
     const mine = list.filter(t => t.v === vi && (Math.hypot(t.x, t.z) < 52) === near); if (!mine.length) return;
@@ -574,10 +576,14 @@ function placeMaples(list) {
     mine.forEach((t, i) => {
       q.setFromAxisAngle(new V3(0, 1, 0), t.rot); sc.setScalar(t.s); p.set(t.x, hgt(t.x, t.z) - .15 - t.sink, t.z);
       mats4.compose(p, q, sc); bark.setMatrixAt(i, mats4); leaf.setMatrixAt(i, mats4);
-      leaf.setColorAt(i, col.setHex(t.c));
+      leaf.setColorAt(i, col.setHex(t.c)); bark.setColorAt(i, col.set(0xffffff));
+      const bb = tr.leaf.boundingBox || (tr.leaf.computeBoundingBox(), tr.leaf.boundingBox);
+      world.trees.push({ barkMesh: bark, leafMesh: leaf, i, x: t.x, z: t.z, y0: p.y, s: t.s, rot: t.rot, c: t.c, h: bb.max.y * t.s, cy: (bb.min.y + bb.max.y) / 2 * t.s, ch: (bb.max.y - bb.min.y) / 2 * t.s,
+        cr: Math.max(bb.max.x, bb.max.z, -bb.min.x, -bb.min.z) * t.s * .8, hpMax: t.v === 4 ? 45 : 110 + t.s * 30, hp: 0, wob: 0, wd: new V3(1, 0, 0), fall: null, fire: 0, fireT: 0, leaf: true, gone: false });
     });
     for (const m of [bark, leaf]) { m.castShadow = near; m.receiveShadow = true; m.computeBoundingSphere(); scene.add(m); }
   });
+  resetTrees();
 }
 // 草、芒草、花共用一个着色器：风、角色推开、靠近镜头压低、接收太阳阴影、逆光透亮、成片的颜色变化
 function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1, flower = false) {
@@ -1146,7 +1152,7 @@ function stepGale(p, dt) {
   if (!p.spent && !foe.dead) { const want = foe.pos.clone().sub(p.pos).setY(0).normalize().multiplyScalar(S.speed); p.vel.lerp(want, 1 - Math.exp(-S.turn * dt)); }
   p.pos.addScaledVector(p.vel, dt); p.pos.y = 0; p.life -= dt; p.age += dt; p.spin += dt * 9;
   p.mesh.position.copy(p.pos);
-  if (village.built) { p.gem = (p.gem || 0) + dt; if (p.gem > .15) { p.gem = 0; blastBlocks(_c.set(p.pos.x, S.h * .5, p.pos.z), S.r + .6, 4, 'gale', p.owner); } }
+  if (village.built) { p.gem = (p.gem || 0) + dt; if (p.gem > .15) { p.gem = 0; blastBlocks(_c.set(p.pos.x, S.h * .5, p.pos.z), S.r + .6, 4, 'gale', p.owner); blastTrees(_c, S.r + .6, 3, 'gale'); } }
   // 壳：出生时从地面长起来，消散时塌下去
   const grow = Math.min(1, p.age / .3), fade = clamp(p.life / .45, 0, 1), t = performance.now() / 1000;
   p.mesh.scale.set(.6 + grow * .4, grow, .6 + grow * .4);
@@ -1203,7 +1209,7 @@ function explode(pos, radius, dmg, owner, kb, big = 1) {
     hurt(w, e.dmg, dir.multiplyScalar(kb * f).setY(kb * .35 * f), owner);
   }
   for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(pos.x, 0, pos.z)) < radius + wl.hw) damageWall(wl, dmg * .9);
-  blastBlocks(pos, radius, dmg, 'fire', owner);
+  blastBlocks(pos, radius, dmg, 'fire', owner); blastTrees(pos, radius, dmg, 'fire');
   // 视觉
   const n = Math.floor(40 * big);
   for (let i = 0; i < n; i++) { const v = new V3(rnd(-1, 1), rnd(-.3, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(2, 9) * Math.sqrt(big));
@@ -1451,7 +1457,7 @@ function strike(pos, owner) {
   flash.position.set(pos.x, hy + 3, pos.z); flash.color.set(0xcfe6ff); flash.intensity = 180; flashScreen(.45, 0xe8f2ff);
   sfx.thunder(pos, 0); shake(.5, pos);
   sparks(hit.clone().setY(hy + .3), 0xdfefff, 26, 9); ringFx(hit, S.r * 1.25, 0xbfe0ff); if (hy < .01) scorch(hit, S.r * .5);
-  blastBlocks(hit, S.r + .6, 44, 'bolt', owner);
+  blastBlocks(hit, S.r + .6, 44, 'bolt', owner); blastTrees(hit, S.r + 1, 70, 'bolt');
   for (let i = 0; i < 20; i++) dust.emit(pos.x, hy + .1, pos.z, rnd(-4, 4), rnd(1, 4), rnd(-4, 4), rnd(.5, 1), .3, .9, 0x8a7a6a, .4, 2);
   for (const w of [P, E]) {
     if (w === owner || w.dead) continue;
@@ -1509,13 +1515,62 @@ const _a = new V3(), _b = new V3(), _c = new V3(), _f = new V3();
 const FREE_R = 58, VX = 80, VY = 24, VH = 40, SUPPORT = 6;
 const grid = new Int32Array(VX * VX * VY).fill(-1);
 const blocks = [];
+// 四种料：血量、颜色（贴图是浅灰的，颜色靠每块各自的 instanceColor 乘上去），木头烧得起来
 const MATS = {
-  stone: { hp: 36, col: [0xa89f93, 0xb8aea0, 0x9a9187], name: '石' },
-  wood: { hp: 18, col: [0x8a5a34, 0x9a6a3e, 0x7a4e2c], burn: true, name: '木' },
-  tile: { hp: 14, col: [0xa4422c, 0xb4503a, 0x8e3a26], name: '瓦' },
-  plaster: { hp: 22, col: [0xe6d9c0, 0xdccbb0, 0xeee2cc], name: '灰泥' },
+  stone: { hp: 36, col: [0xa89f93, 0xb8aea0, 0x9a9187], tex: 'brick' },
+  wood: { hp: 18, col: [0x8a5a34, 0x9a6a3e, 0x7a4e2c], burn: true, tex: 'plank' },
+  tile: { hp: 14, col: [0xa4422c, 0xb4503a, 0x8e3a26], tex: 'tile' },
+  plaster: { hp: 22, col: [0xe6d9c0, 0xdccbb0, 0xeee2cc], tex: 'plaster' },
+  lamp: { hp: 6, col: [0xfff0c8, 0xffe8b8, 0xfff4d8], tex: null, glow: true },
 };
-const BLOCK_GEO = new THREE.BoxGeometry(.98, .98, .98);
+// 方块的形状：整块、斜瓦、屋脊、门、窗框、篱笆、灯柱、灯、圆木；薄的血少
+const GEOS = {
+  cube: { hp: 1 }, wedge: { hp: .85 }, ridge: { hp: .85 }, door: { hp: .6 }, window: { hp: .4 }, fence: { hp: .4 }, post: { hp: .5 }, lamp: { hp: 1 }, log: { hp: 1.1 },
+};
+function texCanvas(size, draw) { const c = document.createElement('canvas'); c.width = c.height = size; draw(c.getContext('2d'), size); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; }
+function speckle(g, s, n, a) { for (let i = 0; i < n; i++) { g.fillStyle = `rgba(${Math.random() < .5 ? '0,0,0' : '255,255,255'},${a * Math.random()})`; g.fillRect(Math.random() * s, Math.random() * s, 1 + Math.random() * 3, 1 + Math.random() * 3); } }
+const TEX = {
+  brick: () => texCanvas(128, (g, s) => { g.fillStyle = '#e2e2e2'; g.fillRect(0, 0, s, s); speckle(g, s, 500, .12);
+    g.fillStyle = '#8c8c8c'; const rows = 3, h = s / rows; for (let r = 0; r < rows; r++) { g.fillRect(0, r * h, s, 3); const off = r % 2 ? h : h * .35; for (let x = off - s; x < s; x += s / 2) g.fillRect(x, r * h, 3, h); } g.fillRect(0, s - 3, s, 3);
+    for (let r = 0; r < rows; r++) for (let k = 0; k < 2; k++) { g.fillStyle = `rgba(0,0,0,${.05 + Math.random() * .08})`; const off = r % 2 ? h : h * .35; g.fillRect(((off + k * s / 2) % s) + 3, r * h + 3, s / 2 - 6, h - 6); } }),
+  plaster: () => texCanvas(128, (g, s) => { g.fillStyle = '#ececec'; g.fillRect(0, 0, s, s); speckle(g, s, 900, .09);
+    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; for (let i = 0; i < 2; i++) { g.beginPath(); let x = Math.random() * s, y = Math.random() * s; g.moveTo(x, y); for (let k = 0; k < 4; k++) { x += (Math.random() - .5) * 30; y += Math.random() * 20; g.lineTo(x, y); } g.stroke(); } }),
+  plank: () => texCanvas(128, (g, s) => { g.fillStyle = '#e4e4e4'; g.fillRect(0, 0, s, s);
+    for (let i = 0; i < 60; i++) { g.strokeStyle = `rgba(0,0,0,${.05 + Math.random() * .12})`; g.lineWidth = 1 + Math.random() * 1.5; g.beginPath(); const y = Math.random() * s; g.moveTo(0, y); g.bezierCurveTo(s * .3, y + (Math.random() - .5) * 6, s * .7, y + (Math.random() - .5) * 6, s, y + (Math.random() - .5) * 4); g.stroke(); }
+    g.fillStyle = '#8a8a8a'; g.fillRect(0, 0, s, 3); g.fillRect(0, s / 2 - 1, s, 3); g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(s * .62, 0, 3, s / 2); g.fillRect(s * .3, s / 2, 3, s / 2); }),
+  tile: () => texCanvas(128, (g, s) => { g.fillStyle = '#e0e0e0'; g.fillRect(0, 0, s, s); speckle(g, s, 300, .1);
+    const rows = 4, h = s / rows; for (let r = 0; r < rows; r++) { const off = r % 2 ? s / 8 : 0; for (let x = -s / 4; x <= s; x += s / 4) { g.fillStyle = '#7a7a7a'; g.beginPath(); g.arc(x + off, r * h + h, s / 8 + 1, Math.PI, 0); g.fill(); g.fillStyle = `rgba(255,255,255,${.75 + Math.random() * .2})`; g.beginPath(); g.arc(x + off, r * h + h + 2, s / 8 - 2, Math.PI, 0); g.fill(); } g.fillStyle = 'rgba(0,0,0,.28)'; g.fillRect(0, r * h + h - 2, s, 3); } }),
+};
+const MATERIALS = {};
+function blockMaterial(mat) {
+  if (MATERIALS[mat]) return MATERIALS[mat];
+  const M = MATS[mat], m = M.glow ? new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xff9a40, emissiveIntensity: 1.6, roughness: .5 })
+    : new THREE.MeshStandardMaterial({ color: 0xffffff, map: TEX[M.tex](), roughness: .92, metalness: 0 });
+  return MATERIALS[mat] = m;
+}
+// 柱体：把 (z,y) 平面上的凸多边形沿 x 拉伸成一格宽，顶点坐标都在 ±.5 里
+function prismGeo(poly, w = 1) {
+  const pos = [], uv = [], n = poly.length, hw = w / 2;
+  const tri = (a, b, c, ua, ub, uc) => { pos.push(...a, ...b, ...c); uv.push(...ua, ...ub, ...uc); };
+  for (let i = 1; i < n - 1; i++) { tri([hw, poly[0][1], poly[0][0]], [hw, poly[i][1], poly[i][0]], [hw, poly[i + 1][1], poly[i + 1][0]], [poly[0][0] + .5, poly[0][1] + .5], [poly[i][0] + .5, poly[i][1] + .5], [poly[i + 1][0] + .5, poly[i + 1][1] + .5]);
+    tri([-hw, poly[0][1], poly[0][0]], [-hw, poly[i + 1][1], poly[i + 1][0]], [-hw, poly[i][1], poly[i][0]], [poly[0][0] + .5, poly[0][1] + .5], [poly[i + 1][0] + .5, poly[i + 1][1] + .5], [poly[i][0] + .5, poly[i][1] + .5]); }
+  for (let i = 0; i < n; i++) { const a = poly[i], b = poly[(i + 1) % n], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    tri([-hw, a[1], a[0]], [hw, a[1], a[0]], [hw, b[1], b[0]], [0, 0], [w, 0], [w, len]); tri([-hw, a[1], a[0]], [hw, b[1], b[0]], [-hw, b[1], b[0]], [0, 0], [w, len], [0, len]); }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.computeVertexNormals(); return g;
+}
+function boxAt(w, h, d, x, y, z) { const g = new THREE.BoxGeometry(w, h, d); g.translate(x, y, z); return g; }
+const GEO = {
+  cube: new THREE.BoxGeometry(.98, .98, .98),
+  wedge: prismGeo([[-.5, -.5], [.5, -.5], [.5, .5]]),
+  ridge: prismGeo([[-.5, -.5], [.5, -.5], [0, .5]]),
+  door: mergeGeometries([boxAt(.86, .96, .12, 0, 0, 0), boxAt(.08, .98, .22, -.45, 0, 0), boxAt(.08, .98, .22, .45, 0, 0), boxAt(.9, .07, .2, 0, .25, 0), boxAt(.9, .07, .2, 0, -.25, 0)]),
+  window: mergeGeometries([boxAt(.98, .1, .16, 0, .44, 0), boxAt(.98, .1, .16, 0, -.44, 0), boxAt(.1, .98, .16, -.44, 0, 0), boxAt(.1, .98, .16, .44, 0, 0), boxAt(.9, .06, .1, 0, 0, 0), boxAt(.06, .9, .1, 0, 0, 0)]),
+  fence: mergeGeometries([boxAt(.13, 1, .13, -.4, 0, 0), boxAt(.13, 1, .13, .4, 0, 0), boxAt(1, .09, .07, 0, .22, 0), boxAt(1, .09, .07, 0, -.18, 0)]),
+  post: boxAt(.14, 1, .14, 0, 0, 0),
+  lamp: mergeGeometries([boxAt(.14, .3, .14, 0, -.35, 0), boxAt(.42, .46, .42, 0, .02, 0), boxAt(.56, .08, .56, 0, .3, 0), boxAt(.3, .1, .3, 0, .38, 0)]),
+  log: (() => { const g = new THREE.CylinderGeometry(.4, .4, .98, 12); g.rotateZ(Math.PI / 2); g.translate(0, -.1, 0); return g; })(),
+};
+const UP = new V3(0, 1, 0), tmpQ2 = new THREE.Quaternion();
 const village = { built: false, meshes: {}, broken: 0, fallen: 0, dirty: new Set(), chunks: [], fires: [], slow: 0 };
 const free = { yaw: 0, pitch: .2, dragId: null, lx: 0, ly: 0, center: new V3(), fallback: false };
 function tryLock() {
@@ -1529,42 +1584,49 @@ function blockAt(x, y, z) { const i = gidx(x, y, z); return i < 0 || grid[i] < 0
 const solidAt = (x, y, z) => { const i = gidx(x, y, z); return i >= 0 && grid[i] >= 0; };
 const bc = (b, out = new V3()) => out.set(b.x + .5, b.y + .5, b.z + .5);
 function topAt(x, z) { const cx = Math.floor(x), cz = Math.floor(z); for (let y = VY - 1; y >= 0; y--) if (solidAt(cx, y, cz)) return y + 1; return hgt(x, z); }
-function placeBlock(b) { tmpM.makeTranslation(b.x + .5, b.y + .5, b.z + .5); b.mesh.setMatrixAt(b.inst, tmpM); b.mesh.instanceMatrix.needsUpdate = true; }
+function placeBlock(b) { tmpQ.setFromAxisAngle(UP, b.yaw); tmpS.setScalar(1); tmpM.compose(tmpP.set(b.x + .5, b.y + .5, b.z + .5), tmpQ, tmpS); b.mesh.setMatrixAt(b.inst, tmpM); b.mesh.instanceMatrix.needsUpdate = true; }
 function hideBlock(b) { tmpM.makeScale(0, 0, 0); b.mesh.setMatrixAt(b.inst, tmpM); b.mesh.instanceMatrix.needsUpdate = true; }
 
 function clearVillage() {
-  for (const k in village.meshes) { const m = village.meshes[k]; scene.remove(m); m.dispose(); m.material.dispose(); }
+  for (const k in village.meshes) { const m = village.meshes[k]; scene.remove(m); m.dispose(); }
   village.meshes = {}; blocks.length = 0; grid.fill(-1); village.chunks.length = 0; village.fires.length = 0; village.dirty.clear();
   for (const f of floaters) f.el.remove(); floaters.length = 0;
   debris.n = 0; debris.mesh.count = 0;
+  resetTrees();
   village.built = false;
 }
-// 村子的图纸：一座石塔、三间灰泥小屋、一间木头大谷仓、几摞木箱、一口井
+// 村子的图纸：石塔、三间小屋（一间两层、一间石头的）、木头谷仓、牌坊、牲口栏、木箱、柴堆、水井、路灯
 function buildVillage() {
   clearVillage();
   const spec = new Map(); let bid = 0;
-  const put = (x, y, z, mat) => { const i = gidx(x, y, z); if (i >= 0) spec.set(i, { x, y, z, mat, bid }); };
+  const put = (x, y, z, mat, geo = 'cube', yaw = 0) => { const i = gidx(x, y, z); if (i >= 0) spec.set(i, { x, y, z, mat, geo, yaw, bid }); };
   const del = (x, y, z) => spec.delete(gidx(x, y, z));
-  // 小屋：四面墙（底层石头、角柱和檐口木头、其余灰泥），门朝 doorSide，长边开窗；屋顶是一层层收进去的瓦，山墙补满
-  const house = (cx, cz, W, D, H, doorSide, wall = 'plaster', tile = 'tile') => {
+  // 小屋：底层石头、角柱和檐口木头、其余 wall 料；门朝 doorSide，长边开窗框；屋顶一层层收进去的斜瓦，山墙补满；两层的中间铺木楼板；烟囱在一头
+  const house = (cx, cz, W, D, H, doorSide, wall = 'plaster', opt = {}) => {
     bid++;
     const x0 = cx - (W >> 1), z0 = cz - (D >> 1), x1 = x0 + W - 1, z1 = z0 + D - 1, mid = W >= 9;
     for (let y = 0; y < H; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
       const edge = x === x0 || x === x1 || z === z0 || z === z1 || (mid && x === cx);
-      if (!edge) continue;
+      if (!edge) { if (opt.floor && y === opt.floor) put(x, y, z, 'wood'); continue; }
       const corner = (x === x0 || x === x1) && (z === z0 || z === z1);
-      put(x, y, z, y === 0 ? 'stone' : corner || y === H - 1 ? 'wood' : wall);
+      put(x, y, z, y === 0 ? 'stone' : corner || y === H - 1 || y === opt.floor ? 'wood' : wall);
     }
-    const dz = doorSide > 0 ? z1 : z0; del(cx, 0, dz); del(cx, 1, dz); if (mid) { del(cx, 0, cz); del(cx, 1, cz); }
-    for (let x = x0 + 2; x < x1 - 1; x += 2) { for (const z of [z0, z1]) if (!(x === cx && z === dz)) del(x, 2, z); }
-    for (let z = z0 + 2; z < z1 - 1; z += 2) { del(x0, 2, z); del(x1, 2, z); }
+    const dz = doorSide > 0 ? z1 : z0;
+    put(cx, 0, dz, 'wood', 'door'); put(cx, 1, dz, 'wood', 'door'); if (mid) { del(cx, 0, cz); del(cx, 1, cz); }
+    const wins = [2]; if (opt.floor) wins.push(opt.floor + 1);
+    for (const wy of wins) {
+      for (let x = x0 + 2; x < x1 - 1; x += 2) for (const z of [z0, z1]) if (!(x === cx && z === dz)) put(x, wy, z, 'wood', 'window');
+      for (let z = z0 + 2; z < z1 - 1; z += 2) { put(x0, wy, z, 'wood', 'window', Math.PI / 2); put(x1, wy, z, 'wood', 'window', Math.PI / 2); }
+    }
+    let top = H;
     for (let k = 0; ; k++) {
-      const za = z0 - 1 + k, zb = z1 + 1 - k, y = H + k; if (za > zb) break;
-      for (let x = x0 - 1; x <= x1 + 1; x++) { put(x, y, za, tile); if (zb !== za) put(x, y, zb, tile); }
+      const za = z0 - 1 + k, zb = z1 + 1 - k, y = H + k; if (za > zb) break; top = y;
+      for (let x = x0 - 1; x <= x1 + 1; x++) { if (za === zb) put(x, y, za, 'tile', 'ridge'); else { put(x, y, za, 'tile', 'wedge', 0); put(x, y, zb, 'tile', 'wedge', Math.PI); } }
       for (let z = za + 1; z < zb; z++) if (z >= z0 && z <= z1) { put(x0, y, z, wall); put(x1, y, z, wall); if (mid) put(cx, y, z, wall); }
     }
+    if (opt.chimney !== false) { const chx = opt.chimney === 'left' ? x0 : x1, chz = z0 + 1; for (let y = H; y <= top + 1; y++) put(chx, y, chz, 'stone'); }
   };
-  // 石塔：方的，顶上一圈垛口，每三层一层木楼板，四面开箭窗
+  // 石塔：方的，顶上一圈垛口、四角挂灯，每三层一层木楼板，四面开箭窗
   const tower = (cx, cz, W, H) => {
     bid++;
     const x0 = cx - (W >> 1), z0 = cz - (W >> 1), x1 = x0 + W - 1, z1 = z0 + W - 1;
@@ -1573,34 +1635,57 @@ function buildVillage() {
       if (y === H && ((x + z) & 1)) continue;
       put(x, y, z, 'stone');
     }
-    for (let y = 2; y < H - 1; y += 3) { del(cx, y, z0); del(cx, y, z1); del(x0, y, cz); del(x1, y, cz); }
-    del(cx, 0, z1); del(cx, 1, z1);
+    for (let y = 2; y < H - 1; y += 3) { put(cx, y, z0, 'wood', 'window'); put(cx, y, z1, 'wood', 'window'); put(x0, y, cz, 'wood', 'window', Math.PI / 2); put(x1, y, cz, 'wood', 'window', Math.PI / 2); }
+    put(cx, 0, z1, 'wood', 'door'); put(cx, 1, z1, 'wood', 'door');
     for (let y = 3; y < H; y += 3) for (let x = x0 + 1; x < x1; x++) for (let z = z0 + 1; z < z1; z++) put(x, y, z, 'wood');
+    for (const [x, z] of [[x0, z0], [x0, z1], [x1, z0], [x1, z1]]) put(x, H, z, 'lamp', 'lamp');
+  };
+  // 牌坊：两根石柱、石横梁、木头小梁、一溜屋脊瓦
+  const gate = (cx, cz) => {
+    bid++;
+    for (let y = 0; y < 4; y++) { put(cx - 2, y, cz, 'stone'); put(cx + 2, y, cz, 'stone'); }
+    for (let x = cx - 2; x <= cx + 2; x++) put(x, 4, cz, 'stone');
+    for (let x = cx - 1; x <= cx + 1; x++) put(x, 5, cz, 'wood');
+    for (let x = cx - 2; x <= cx + 2; x++) put(x, 6, cz, 'tile', 'ridge');
+    put(cx - 2, 5, cz, 'lamp', 'lamp'); put(cx + 2, 5, cz, 'lamp', 'lamp');
+  };
+  // 篱笆围一圈，gap 那一面留口
+  const pen = (x0, z0, x1, z1, gapSide) => {
+    bid++;
+    for (let x = x0; x <= x1; x++) { if (!(gapSide === 'n' && Math.abs(x - (x0 + x1) / 2) < 1)) put(x, 0, z0, 'wood', 'fence'); if (!(gapSide === 's' && Math.abs(x - (x0 + x1) / 2) < 1)) put(x, 0, z1, 'wood', 'fence'); }
+    for (let z = z0 + 1; z < z1; z++) { put(x0, 0, z, 'wood', 'fence', Math.PI / 2); put(x1, 0, z, 'wood', 'fence', Math.PI / 2); }
   };
   const crates = (x0, z0, n, h) => { bid++; for (let x = x0; x < x0 + n; x++) for (let z = z0; z < z0 + n; z++) for (let y = 0; y < h; y++) put(x, y, z, 'wood'); };
-  const well = (cx, cz) => { bid++; for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) if (x !== cx || z !== cz) put(x, 0, z, 'stone'); put(cx - 1, 1, cz, 'wood'); put(cx + 1, 1, cz, 'wood'); put(cx - 1, 2, cz, 'wood'); put(cx, 2, cz, 'wood'); put(cx + 1, 2, cz, 'wood'); };
+  const logs = (x0, z, n) => { bid++; for (let y = 0; y < n; y++) for (let x = x0 + y; x < x0 + n * 2 - 1 - y; x++) put(x, y, z, 'wood', 'log'); };
+  const well = (cx, cz) => { bid++; for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) if (x !== cx || z !== cz) put(x, 0, z, 'stone'); put(cx - 1, 1, cz, 'wood', 'post'); put(cx + 1, 1, cz, 'wood', 'post'); put(cx - 1, 2, cz, 'wood'); put(cx, 2, cz, 'wood'); put(cx + 1, 2, cz, 'wood'); put(cx, 3, cz, 'tile', 'ridge'); put(cx - 1, 3, cz, 'tile', 'wedge', Math.PI / 2); put(cx + 1, 3, cz, 'tile', 'wedge', -Math.PI / 2); };
+  const lantern = (x, z) => { bid++; put(x, 0, z, 'wood', 'post'); put(x, 1, z, 'lamp', 'lamp'); };
   tower(-10, -13, 5, 10);
-  house(11, -11, 7, 6, 4, 1);
-  house(13, 7, 6, 6, 4, -1);
-  house(-13, 9, 7, 5, 3, -1);
-  house(0, 16, 10, 6, 4, -1, 'wood');
+  house(11, -11, 7, 6, 4, 1, 'plaster', { chimney: 'left' });
+  house(13, 7, 7, 6, 6, -1, 'plaster', { floor: 3 });
+  house(-13, 9, 7, 5, 3, -1, 'stone');
+  house(0, 16, 10, 6, 4, -1, 'wood', { chimney: false });
+  gate(3, -3);
+  pen(-13, 14, -7, 19, 'n');
+  pen(8, -16, 14, -14, 's');
   crates(5, 10, 2, 2); crates(8, 11, 2, 3); crates(-6, 12, 2, 2);
-  well(2, -5);
-  const byMat = {}; for (const s of spec.values()) (byMat[s.mat] = byMat[s.mat] || []).push(s);
-  for (const mat in byMat) {
-    const list = byMat[mat], M = MATS[mat];
-    const mesh = new THREE.InstancedMesh(BLOCK_GEO, new THREE.MeshStandardMaterial({ roughness: .92, metalness: 0 }), list.length);
-    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; scene.add(mesh); village.meshes[mat] = mesh;
+  logs(6, 15, 3);
+  well(-4, -5);
+  for (const [x, z] of [[-3, 3], [8, 3], [-2, -9], [9, -4], [4, 7]]) lantern(x, z);
+  const byKey = {}; for (const s of spec.values()) { const k = s.mat + ':' + s.geo; (byKey[k] = byKey[k] || []).push(s); }
+  for (const key in byKey) {
+    const list = byKey[key], [mat, geo] = key.split(':'), M = MATS[mat];
+    const mesh = new THREE.InstancedMesh(GEO[geo], blockMaterial(mat), list.length);
+    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; scene.add(mesh); village.meshes[key] = mesh;
     list.forEach((s, i) => {
       const col = new THREE.Color(M.col[Math.floor(Math.random() * 3)]).offsetHSL(0, 0, rnd(-.035, .035));
-      const b = { x: s.x, y: s.y, z: s.z, mat, hp: M.hp, hpMax: M.hp, bid: s.bid, inst: i, mesh, col, fire: 0, fireT: 0, chunk: null, dead: false };
+      const hp = Math.round(M.hp * GEOS[geo].hp);
+      const b = { x: s.x, y: s.y, z: s.z, mat, geo, yaw: s.yaw, hp, hpMax: hp, bid: s.bid, inst: i, mesh, col, fire: 0, fireT: 0, chunk: null, dead: false };
       b.i = blocks.length; blocks.push(b); grid[gidx(s.x, s.y, s.z)] = b.i; mesh.setColorAt(i, col); placeBlock(b);
     });
     mesh.instanceColor.needsUpdate = true;
   }
   village.built = true; village.broken = 0; village.fallen = 0;
 }
-
 // 碎块：一池小方块，摔到地上弹一下再滚、最后缩没
 const debris = (() => {
   const N = LOW ? 220 : 520, mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: .95 }), N);
@@ -1645,6 +1730,7 @@ function destroyBlock(b, dir, kind, dmg = 20) {
   const c = bc(b, _c), col = kind === 'fire' || b.charred ? CHAR : b.col, n = 4 + Math.min(4, dmg / 12 | 0), sp = Math.min(2.2, .8 + dmg / 25);
   for (let i = 0; i < n; i++) debrisEmit(c.x + rnd(-.3, .3), c.y + rnd(-.3, .3), c.z + rnd(-.3, .3), (dir ? dir.x * 3 : 0) * sp + rnd(-2.5, 2.5), rnd(1, 5) * sp, (dir ? dir.z * 3 : 0) * sp + rnd(-2.5, 2.5), col, rnd(.16, .38), rnd(1.6, 3));
   for (let i = 0; i < 5; i++) dust.emit(c.x + rnd(-.4, .4), c.y + rnd(-.4, .4), c.z + rnd(-.4, .4), rnd(-1.5, 1.5), rnd(.5, 2), rnd(-1.5, 1.5), rnd(.6, 1.1), .5, 1.3, b.mat === 'wood' ? 0x7a5a3a : 0xb8aa98, .45, 1.6, -.3);
+  if (b.mat === 'lamp') sparks(c, 0xffd080, 14, 5);
   sfx.brick(c, 1);
 }
 // 范围打击：pos 周围 r 米内的方块按距离衰减掉血；火系会点着木头
@@ -1718,7 +1804,7 @@ function updateChunks() {
     const ang = ch.tilt * Math.min(1, ch.t * .8) * ch.t; tmpQ.setFromAxisAngle(ch.axis, ang);
     for (const b of ch.blocks) {
       tmpP.set(b.x + .5 - ch.c.x, b.y + .5 - ch.c.y, b.z + .5 - ch.c.z).applyQuaternion(tmpQ).add(ch.c); tmpP.y += ch.dy;
-      tmpS.setScalar(1); tmpM.compose(tmpP, tmpQ, tmpS); b.mesh.setMatrixAt(b.inst, tmpM); touched.add(b.mesh);
+      tmpQ2.setFromAxisAngle(UP, b.yaw).premultiply(tmpQ); tmpS.setScalar(1); tmpM.compose(tmpP, tmpQ2, tmpS); b.mesh.setMatrixAt(b.inst, tmpM); touched.add(b.mesh);
     }
   }
   for (const m of touched) m.instanceMatrix.needsUpdate = true;
@@ -1757,7 +1843,7 @@ const _col = new THREE.Color();
 function stepVillage(dt) {
   if (!village.built) return;
   if (village.dirty.size) { for (const bid of village.dirty) checkSupport(bid); village.dirty.clear(); }
-  stepChunks(dt); stepFires(dt);
+  stepChunks(dt); stepFires(dt); stepTrees(dt);
 }
 // 线段和格子相交（Amanatides–Woo），返回打中的方块、位置、法线
 const vr = { b: null, pos: new V3(), n: new V3(), t: 0 };
@@ -1840,6 +1926,89 @@ function leaveFree() {
 function updateFreeHint() {
   const h = document.getElementById('fHint'); if (!h) return;
   h.textContent = touch.on ? '左边摇杆走，右边拖动转视角' : free.fallback ? '鼠标往画面边上挪就转视角 · Esc 暂停' : (document.pointerLockElement || NOLOCK) ? 'Esc 暂停 · 暂停菜单里能重建村子' : '点一下画面，鼠标就锁进游戏里';
+}
+
+/* ============================================================ 自由探索：枫树也能打 */
+// 每棵树记着它在哪个 InstancedMesh 的第几个；打它会晃、掉叶子，打够了朝着受力方向倒下；火会把树冠烧光，只剩黑树干；雨能灭
+function treeHit(t, dmg, kind, dir) {
+  if (state !== 'free' || t.gone) return;
+  t.hp -= dmg; t.wob = Math.max(t.wob, Math.min(1, .4 + dmg / 40)); if (dir) t.wd.set(dir.x, 0, dir.z).normalize();
+  leafBurst(t, Math.min(16, 3 + (dmg / 6 | 0)), dir);
+  if (kind === 'fire' && t.leaf && t.fire <= 0 && Math.random() < .7) igniteTree(t);
+  if (kind === 'bolt' && t.leaf && t.fire <= 0 && Math.random() < .35) igniteTree(t);
+  if (t.hp <= 0 && !t.fall) toppleTree(t, dir);
+}
+function leafBurst(t, n, dir) {
+  if (!t.leaf) return;
+  for (let i = 0; i < n; i++) { const a = rnd(6.28), r = rnd(0, t.cr), y = t.cy + rnd(-t.ch, t.ch) * .7; dust.emit(t.x + Math.cos(a) * r, y, t.z + Math.sin(a) * r, (dir ? dir.x * 2 : 0) + rnd(-1.5, 1.5), rnd(-.5, 1.5), (dir ? dir.z * 2 : 0) + rnd(-1.5, 1.5), rnd(1.4, 2.6), .22, .2, t.c, .95, 1.6, 2.2); }
+}
+function igniteTree(t) { if (!t.leaf || t.fire > 0 || world.treeFires >= (LOW ? 14 : 30)) return; t.fire = rnd(5, 7); t.fireT = 0; world.treeFires++; }
+function toppleTree(t, dir) {
+  t.fall = { t: 0, dur: 1.1 + t.s * .25 };
+  if (dir && (dir.x || dir.z)) t.wd.set(dir.x, 0, dir.z).normalize(); else t.wd.set(rnd(-1, 1), 0, rnd(-1, 1)).normalize();
+  leafBurst(t, 30, dir); sfx.crumble(new V3(t.x, 2, t.z), .5);
+}
+function blastTrees(pos, r, dmg, kind) {
+  if (state !== 'free') return;
+  for (const t of world.trees) {
+    if (t.gone) continue;
+    const dx = t.x - pos.x, dz = t.z - pos.z, dxz = Math.hypot(dx, dz); if (dxz > r + t.cr) continue;
+    const dy = Math.max(0, Math.max(pos.y - t.h, -pos.y)), d = Math.hypot(dxz, dy); if (d > r + t.cr * .6) continue;
+    const f = 1 - .5 * Math.max(0, d) / (r + t.cr * .6);
+    treeHit(t, dmg * f, kind, _b.set(dx, 0, dz).normalize());
+  }
+}
+// 弹道打树：树干当一根柱子，树冠当一个球
+function projTree(p) {
+  for (const t of world.trees) {
+    if (t.gone || t.fall) continue;
+    const dxz = Math.hypot(p.pos.x - t.x, p.pos.z - t.z);
+    if (dxz > t.cr + p.r) continue;
+    const trunk = dxz < .32 * t.s + p.r && p.pos.y < t.cy, crown = Math.hypot(dxz, p.pos.y - t.cy) < t.cr * .8 + p.r && t.leaf;
+    if (trunk || crown) return t;
+  }
+  return null;
+}
+function resetTrees() {
+  if (!world.trees) return;
+  world.treeFires = 0;
+  for (const t of world.trees) { Object.assign(t, { hp: t.hpMax, wob: 0, fall: null, fire: 0, fireT: 0, leaf: true, gone: false, charred: false, done: false }); treeMatrix(t, 0, 0); if (t.barkMesh.instanceColor) { t.barkMesh.setColorAt(t.i, _col.set(0xffffff)); t.barkMesh.instanceColor.needsUpdate = true; } t.leafMesh.setColorAt(t.i, _col.setHex(t.c)); t.leafMesh.instanceColor.needsUpdate = true; }
+}
+function treeMatrix(t, wobA, fallA) {
+  tmpQ.setFromAxisAngle(UP, t.rot);
+  if (wobA || fallA) { tmpQ2.setFromAxisAngle(_a.set(t.wd.z, 0, -t.wd.x).normalize(), wobA + fallA); tmpQ.premultiply(tmpQ2); }
+  tmpS.setScalar(t.s); tmpM.compose(tmpP.set(t.x, t.y0, t.z), tmpQ, tmpS);
+  t.barkMesh.setMatrixAt(t.i, tmpM); t.barkMesh.instanceMatrix.needsUpdate = true;
+  if (t.leaf) { t.leafMesh.setMatrixAt(t.i, tmpM); } else { tmpM.makeScale(0, 0, 0); t.leafMesh.setMatrixAt(t.i, tmpM); }
+  t.leafMesh.instanceMatrix.needsUpdate = true;
+}
+function stepTrees(dt) {
+  if (state !== 'free' || !world.trees) return;
+  const wet = weather.v > .45;
+  for (const t of world.trees) {
+    if (t.fire > 0) {
+      t.fire -= dt * (wet ? 5 : 1); t.fireT += dt;
+      if (t.fireT >= .5) { t.fireT -= .5; t.hp -= 6; if (t.hp <= 0 && !t.fall) toppleTree(t, null);
+        for (const o of world.trees) if (o !== t && o.leaf && o.fire <= 0 && Math.hypot(o.x - t.x, o.z - t.z) < (t.cr + o.cr) * 1.15 && Math.random() < .25) igniteTree(o); }
+      if (t.fire <= 0) { t.fire = 0; world.treeFires--; if (!wet || Math.random() < .5) { t.leaf = false; t.charred = true; t.barkMesh.setColorAt(t.i, _col.set(0x3a2a22)); t.barkMesh.instanceColor.needsUpdate = true; treeMatrix(t, 0, t.fall && t.fall.t >= t.fall.dur ? 1.5 : 0); for (let i = 0; i < 20; i++) dust.emit(t.x + rnd(-t.cr, t.cr), t.cy + rnd(-1, 1), t.z + rnd(-t.cr, t.cr), rnd(-.3, .3), rnd(.5, 1.5), rnd(-.3, .3), rnd(1.5, 2.5), .5, 2, 0x5a4a44, .4, .6, -.2); } }
+    }
+    if (t.fall) {
+      const F = t.fall; F.t += dt; const k = Math.min(1, F.t / F.dur), a = k * k * 1.5;
+      treeMatrix(t, Math.sin(F.t * 30) * (1 - k) * .03, a);
+      if (k >= 1 && !t.done) { t.done = true; const c = new V3(t.x + t.wd.x * t.h * .6, .3, t.z + t.wd.z * t.h * .6); sfx.crash(c, Math.min(1, t.s * .5)); shake(.35, c); leafBurst(t, 24, null);
+        for (let i = 0; i < 24; i++) { const u = rnd(.2, 1); dust.emit(t.x + t.wd.x * t.h * u, .2, t.z + t.wd.z * t.h * u, rnd(-2, 2), rnd(.3, 1.5), rnd(-2, 2), rnd(.8, 1.5), .5, 1.8, 0xb49a78, .5, 1.5, -.2); } }
+    } else if (t.wob > 0) { t.wob -= dt * 1.4; t.wt = (t.wt || 0) + dt; treeMatrix(t, Math.sin(t.wt * 22) * t.wob * .05, 0); if (t.wob <= 0) { t.wob = 0; t.wt = 0; treeMatrix(t, 0, 0); } }
+  }
+}
+function updateTreeFx(rdt) {
+  if (state !== 'free' || !world.trees) return;
+  for (const t of world.trees) if (t.fire > 0) {
+    const fallen = t.fall && t.fall.t >= t.fall.dur;
+    for (let k = 0; k < 2; k++) if (Math.random() < 30 * rdt) { const a = rnd(6.28), r = rnd(0, t.cr) * .9, up = rnd(-t.ch, t.ch) * .8;
+      const x = fallen ? t.x + t.wd.x * (t.cy + up) + Math.cos(a) * r : t.x + Math.cos(a) * r, y = fallen ? .4 + rnd(0, t.cr) : t.cy + up, z = fallen ? t.z + t.wd.z * (t.cy + up) + Math.sin(a) * r : t.z + Math.sin(a) * r;
+      fx.emit(x, y, z, rnd(-.3, .3), rnd(1.5, 3), rnd(-.3, .3), rnd(.3, .55), rnd(.8, 1.4), .15, Math.random() < .6 ? 0xff5a18 : 0xffa030, .85, 2, -2.5); }
+    if (Math.random() < 8 * rdt) dust.emit(t.x + rnd(-t.cr, t.cr), fallen ? 1 : t.cy + t.ch * .6, t.z + rnd(-t.cr, t.cr), rnd(-.3, .3), rnd(1.2, 2.2), rnd(-.3, .3), rnd(1.8, 3), .6, 3, 0x3a3230, .35, .6, -.25);
+  }
 }
 
 function stepWizard(w, it, dt) {
@@ -2017,7 +2186,7 @@ function castBlast(w) {
   }
   for (const p of projs) if (!p.dead && p.owner !== w && p.pos.distanceTo(c) < S.r) { sparks(p.pos, p.color, 10); killProj(p); }
   for (const wl of walls) if (!wl.dead && wl.owner !== w && wl.pos.distanceTo(tmpP.set(c.x, 0, c.z)) < S.r + wl.hw) damageWall(wl, 40);
-  blastBlocks(c, S.r, 30, 'force', w);
+  blastBlocks(c, S.r, 30, 'force', w); blastTrees(c, S.r, 30, 'force');
   for (let i = 0; i < 70; i++) { const a = i / 70 * 6.28, s = rnd(10, 15); fx.emit(c.x, w.pos.y + .3, c.z, Math.cos(a) * s, rnd(0, 1.5), Math.sin(a) * s, rnd(.3, .45), .6, .2, i % 2 ? w.look.orb : 0xffffff, 1, 6); }
   for (let i = 0; i < 26; i++) { const a = rnd(6.28); dust.emit(w.pos.x + Math.cos(a) * 1.5, .2, w.pos.z + Math.sin(a) * 1.5, Math.cos(a) * rnd(3, 7), rnd(.5, 2), Math.sin(a) * rnd(3, 7), rnd(.6, 1.1), .5, 1.8, 0xb49a78, .5, 3); }
   ringFx(new V3(w.pos.x, .1, w.pos.z), S.r, new THREE.Color(w.look.orb).getHex());
@@ -2040,6 +2209,9 @@ function stepProjectiles(dt) {
       if (p.type === 'fire') explode(hv.pos.clone().addScaledVector(dir, -.3), p.aoe, p.dmg, p.owner, p.kb, .7 + p.c);
       else if (p.type === 'vine') { hitBlock(hv.b, p.dmg * .6, 'vine', p.owner, dir); sparks(hv.pos, p.color, 10, 3); }
       else { hitBlock(hv.b, p.dmg * 2.4, 'bolt', p.owner, dir); sparks(hv.pos, p.color, 14, 6); arcBurst(hv.pos.clone(), 0xd6dcff); }
+      killProj(p); continue; } }
+    if (state === 'free') { const t = projTree(p); if (t) { const dir = _b.copy(p.vel).normalize();
+      if (p.type === 'fire') explode(p.pos.clone(), p.aoe, p.dmg, p.owner, p.kb, .7 + p.c); else { treeHit(t, p.dmg * 2.5, p.type === 'bolt' ? 'bolt' : 'vine', dir); sparks(p.pos, p.color, 10, 4); }
       killProj(p); continue; } }
     if (p.type === 'fire') p.vel.y -= 1.6 * dt;
     p.em += dt;
@@ -2837,7 +3009,7 @@ function frame(now) {
   flash.intensity *= Math.exp(-rdt * 9);
   grade.uniforms.uFlash.value *= Math.exp(-rdt * 7);
   updateChantFx(P, sdt, t); updateChantFx(E, sdt, t); updatePillars(sdt); updateDomes(sdt); updateFades(sdt); updateWarns(sdt); updateWeather(rdt);
-  if (village.built) { updateChunks(); updateFires(rdt); } updateDebris(sdt);
+  if (village.built) { updateChunks(); updateFires(rdt); updateTreeFx(rdt); } updateDebris(sdt);
   fx.update(sdt); dust.update(sdt);
   if (frostGain) frostGain.gain.setTargetAtTime((P.frosting || E.frosting) && !muted ? .06 : 0, AC.currentTime, .05);
   updateCamera(Math.max(rdt, 1e-4));
