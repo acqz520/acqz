@@ -1,0 +1,1915 @@
+<!doctype html>
+<!--
+  改造说明：环湾三日赛 · Three Days Around the Bay
+  单文件，不依赖任何脚本库：赛道是 Canvas 2D 的伪 3D（一段段投影）现画的，车手、树、观众、远山都是代码画的，
+  声音用 Web Audio 现合成，没有图片和音频文件。
+
+  玩法：三站公路赛（海边平路冲刺 / 山顶爬坡终点 / 黄昏回旋下坡），每站和 11 个电脑车手同场，按完赛时间排名，
+  前三名有冲线奖励秒，三站累计算总成绩。速度是按真实骑行物理算的：功率、风阻、坡度、滚阻。
+  贴在别人身后骑能少三成多风阻；体力（W′，超过阈值功率那部分的储备）用完会「爆掉」；
+  踏频离开 80–104 转会掉功率，要换挡；过弯太快会被甩向弯外，下坡弯外是悬崖。
+
+  改哪里（在文件里搜这些名字）：
+  - 赛段：STAGES（build 里用 road(长度米, 曲率 1/米, 坡度) 一段段拼赛道；side() 换两边地形；wind() 顶风风速；
+    crowd() 路边观众多少；finish 终点位置；events 电脑车手在哪儿进攻；plan 电脑车手在各段用几成功率）
+  - 车手：PLAYER、RIVALS（总重 mass 含车、阈值功率 ftp、无氧储备 wp 焦耳、风阻面积 cda、类型 type、衣服颜色 jersey）
+  - 物理：PHYS（重力、空气密度、滚阻、刹车）；DRAFT 跟车省多少风阻；BIKE 转向速度和离心力；EFFORT 巡航/发力/冲刺各用几成功率
+  - 变速：GEARS（牙盘 × 飞轮）；cadEff 踏频对功率的折扣
+  - 冲线奖励秒：BONUS；冲刺时各类型车手用几成功率：SPRINT_I
+  - 路边景物：TERRAIN（每种地形的路肩、沙滩、海）、decorate（每种地形放什么）、drawSprite（景物画法）；配色 PAL
+  - 车手画法：drawRider；赛道画法：drawSegment；远山和云：buildBG
+  - 提示文案：HINTS；卡片文案在 showTitle、showIntro、showResult、showFinal
+  - 声音：audioInit（风声、胎噪、观众）、sfxShift 换挡、sfxBump 碰撞、sfxCrash 摔车、sfxBell 最后一公里、sfxFinish 冲线；
+    滑行时飞轮的咔咔声和体力见底时的心跳在 audioFrame
+
+  别改坏：
+  - 单位都是真实单位：米、秒、米/秒、瓦、公斤；屏幕上的 km/h 是换算出来的
+  - 模拟按真实时间、固定步长 STEP 推进，不要改成按帧推进；页面切到后台会自动暂停
+  - 赛道每段长 SEG 米；曲率 k 的单位是 1/米（转弯半径的倒数），段里存的 c = k × SEG²，投影时逐段累加
+  - 电脑车手和玩家走同一套 physics()，电脑只是自动决定功率、刹车和走线（aiControl），不作弊
+  - 远山全景图按「航向角 × 焦距 F」平移，宽度正好一整圈，换焦距要重建（buildBG）
+  - 最佳成绩存在 localStorage 的 bay-tour-best，读写都包了 try/catch（试玩窗口是 sandbox="allow-scripts"）
+  - 网址加 ?clean 只放自动骑行的演示、不弹卡片和仪表（展厅封面用）；?stage=2 或 3 换演示的赛段
+  - 调平衡用 window.__tour：newTour()、beginRace() 开一站，step(1/60) 手动推进；G.bot = true 让玩家这边也自动骑
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>环湾三日赛</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{--ink:#fff;--dim:rgba(255,255,255,.68);--amb:#ffb547;--teal:#4fe0cf;--red:#ff5d50;
+    --glass:rgba(12,16,26,.5);--line:rgba(255,255,255,.16)}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#8fc2ec;color:var(--ink);
+    font-family:"PingFang SC","HarmonyOS Sans SC","Noto Sans SC","Microsoft YaHei",system-ui,sans-serif;
+    -webkit-user-select:none;user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+  #c{position:fixed;inset:0;display:block}
+  .glass{background:var(--glass);border:1px solid var(--line);border-radius:16px;
+    backdrop-filter:blur(10px) saturate(1.2);-webkit-backdrop-filter:blur(10px) saturate(1.2);
+    box-shadow:0 10px 30px rgba(0,0,0,.18)}
+  .num{font-variant-numeric:tabular-nums}
+
+  #hud{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;
+    padding:20px 22px;pointer-events:none;opacity:0;transition:opacity .5s}
+  body.playing #hud,body.playing #dash,body.playing #profW{opacity:1}
+  .tl{padding:14px 20px 15px;min-width:200px}
+  .st{font-size:12px;letter-spacing:.18em;color:var(--dim)}
+  .st b{display:block;margin-top:5px;font-size:22px;letter-spacing:.14em;color:var(--ink);font-weight:800}
+  .rk{margin-top:12px;display:flex;align-items:baseline;gap:4px;font-size:13px;color:var(--dim)}
+  .rk b{font-size:32px;line-height:1;font-weight:800;font-style:italic;color:var(--amb)}
+  .rk em{font-style:normal;margin-left:12px;font-size:13px;color:var(--ink);letter-spacing:.04em}
+  .remS{display:none;margin-top:8px;font-size:12px;color:var(--dim);letter-spacing:.08em}
+  .tr{padding:12px 20px 14px;text-align:right;min-width:250px}
+  .spd b{font-size:48px;line-height:1;font-weight:800;font-style:italic;letter-spacing:-.02em}
+  .spd span{margin-left:6px;font-size:13px;color:var(--dim)}
+  .meta{margin-top:10px;display:flex;gap:16px;justify-content:flex-end;align-items:baseline;font-size:12px;color:var(--dim)}
+  .meta b{font-size:17px;color:var(--ink);font-weight:700;margin-right:2px}
+  .meta .bad b{color:var(--red)}
+  .gear i{font-style:normal;margin-left:6px;padding:2px 7px;border-radius:999px;border:1px solid var(--line);font-size:11px}
+  .meta2{margin-top:8px;display:flex;gap:16px;justify-content:flex-end;font-size:12px;color:var(--dim)}
+  .meta2 b{font-size:15px;color:var(--ink);font-weight:700}
+  .meta2 .hot b{color:var(--red)}
+
+  #dash{position:fixed;left:22px;bottom:22px;padding:14px 18px;display:flex;flex-direction:column;gap:10px;
+    pointer-events:none;opacity:0;transition:opacity .5s;min-width:236px}
+  .wp{display:flex;align-items:center;gap:12px;font-size:12px;letter-spacing:.14em;color:var(--dim)}
+  .wp .bar{flex:1;height:8px;border-radius:4px;background:rgba(255,255,255,.14);overflow:hidden}
+  .wp .bar i{display:block;height:100%;width:100%;border-radius:4px;background:linear-gradient(90deg,#3fd38f,#b6f06a);transition:width .15s}
+  #dash.low .bar i{background:linear-gradient(90deg,#ff5d50,#ffb547)}
+  #dash.bonk .bar i{background:#ff5d50;animation:blink .45s infinite alternate}
+  #wpTxt{min-width:42px;text-align:right;color:var(--ink)}
+  @keyframes blink{to{opacity:.3}}
+  .chips{display:flex;gap:8px;min-height:24px}
+  .chip{padding:4px 10px;border-radius:999px;font-size:12px;letter-spacing:.06em;border:1px solid var(--line);
+    color:var(--dim);transition:all .25s}
+  .chip.on{color:#062a26;background:var(--teal);border-color:var(--teal)}
+  .chip.wind.on{color:#2b1a00;background:var(--amb);border-color:var(--amb)}
+
+  #profW{position:fixed;left:50%;bottom:22px;transform:translateX(-50%);padding:10px 16px 10px;opacity:0;
+    transition:opacity .5s;pointer-events:none;display:flex;flex-direction:column;align-items:center;gap:6px}
+  #prof{display:block;width:340px;height:58px}
+  #hRem{font-size:12px;letter-spacing:.12em;color:var(--dim)}
+  #hRem b{color:var(--ink);font-size:14px}
+
+  #hint{position:fixed;left:50%;top:22px;transform:translate(-50%,-8px);max-width:min(560px,calc(100vw - 600px));
+    padding:11px 22px;border-radius:999px;font-size:14px;letter-spacing:.06em;line-height:1.6;text-align:center;
+    opacity:0;transition:opacity .4s,transform .4s;pointer-events:none}
+  #hint.show{opacity:1;transform:translate(-50%,0)}
+  #warn{position:fixed;left:50%;top:27%;transform:translateX(-50%);padding:8px 18px;border-radius:999px;
+    background:rgba(255,181,71,.92);color:#2a1700;font-weight:700;font-size:15px;letter-spacing:.1em;
+    opacity:0;transition:opacity .2s;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.2)}
+  #warn.show{opacity:1;animation:pulse .5s infinite alternate}
+  @keyframes pulse{to{transform:translateX(-50%) scale(1.06)}}
+
+  #big{position:fixed;left:0;right:0;top:34%;text-align:center;pointer-events:none;opacity:0;
+    font-size:min(15vw,110px);font-weight:900;font-style:italic;letter-spacing:.04em;color:#fff;
+    text-shadow:0 6px 30px rgba(0,0,0,.35),0 2px 0 rgba(0,0,0,.15)}
+  #big small{display:block;margin-top:6px;font-size:min(4.4vw,24px);font-style:normal;font-weight:700;letter-spacing:.24em;opacity:.92}
+  #big.go{animation:bigIn 1.3s ease-out forwards}
+  #big.red{color:#ffd9d4}
+  @keyframes bigIn{0%{opacity:0;transform:scale(1.5)}12%{opacity:1;transform:scale(1)}72%{opacity:1}100%{opacity:0;transform:scale(.96)}}
+
+  #card{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:22px;
+    pointer-events:none;opacity:0;transition:opacity .45s;background:radial-gradient(ellipse at center,rgba(8,12,22,.12),rgba(8,12,22,.42))}
+  #card.show{opacity:1;pointer-events:auto}
+  .panel{width:min(500px,100%);max-height:calc(100vh - 44px);overflow:auto;padding:40px 40px 34px;text-align:center;
+    background:rgba(12,16,26,.7);border:1px solid var(--line);border-radius:22px;
+    backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 30px 90px rgba(0,0,0,.4)}
+  .panel .en{font:700 11px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.42em;margin-right:-.42em;color:var(--amb)}
+  .panel h1{margin-top:16px;font-size:42px;line-height:1.15;font-weight:900;letter-spacing:.18em;margin-right:-.18em}
+  .panel h2{margin-top:14px;font-size:32px;font-weight:900;letter-spacing:.16em;margin-right:-.16em}
+  .panel p{margin-top:20px;line-height:1.9;font-size:15px;color:var(--dim)}
+  .panel ul{list-style:none;text-align:left;margin:24px 0 0;padding:18px 20px;border-radius:14px;
+    background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.07)}
+  .panel li{font-size:14px;line-height:1.75;color:var(--dim);padding-left:20px;position:relative}
+  .panel li+li{margin-top:9px}
+  .panel li::before{content:"";position:absolute;left:3px;top:.6em;width:8px;height:8px;border-radius:2px;
+    background:var(--amb);transform:rotate(45deg)}
+  .panel li b,.panel p b{color:var(--ink);font-weight:700}
+  kbd{display:inline-block;min-width:22px;padding:0 6px;margin:0 1px;border-radius:6px;border:1px solid rgba(255,255,255,.28);
+    background:rgba(255,255,255,.08);font:600 12px/20px ui-sans-serif,system-ui,sans-serif;color:var(--ink);text-align:center}
+  .stages{display:flex;gap:10px;margin-top:22px}
+  .sc{flex:1;padding:12px 10px 10px;border-radius:12px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.08);text-align:center}
+  .sc svg{display:block;width:100%;height:34px}
+  .sc b{display:block;margin-top:6px;font-size:14px;letter-spacing:.1em}
+  .sc span{display:block;margin-top:3px;font-size:11px;color:var(--dim);letter-spacing:.06em}
+  .row2{display:flex;gap:12px;justify-content:center;align-items:center;margin-top:28px;flex-wrap:wrap}
+  .panel button{padding:14px 46px;border-radius:999px;border:0;cursor:pointer;
+    background:linear-gradient(180deg,#ffc25e,#ff9a2e);color:#2b1700;font:inherit;font-size:17px;font-weight:800;
+    letter-spacing:.32em;text-indent:.32em;box-shadow:0 10px 30px rgba(255,150,40,.35);transition:transform .15s,box-shadow .2s}
+  .panel button:hover{transform:translateY(-1px);box-shadow:0 14px 36px rgba(255,150,40,.5)}
+  .panel button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);box-shadow:none;
+    padding:12px 22px;font-size:14px;letter-spacing:.14em;text-indent:.14em;font-weight:600}
+  .panel button.ghost:hover{background:rgba(255,255,255,.08)}
+  .best{margin-top:18px;font-size:12px;color:var(--dim);letter-spacing:.12em}
+  .facts{display:flex;justify-content:center;gap:30px;margin-top:22px}
+  .facts div b{display:block;font-size:24px;font-weight:800;font-style:italic}
+  .facts div span{display:block;margin-top:6px;font-size:12px;color:var(--dim);letter-spacing:.14em}
+  .prof{margin-top:22px;padding:14px 12px 8px;border-radius:12px;background:rgba(255,255,255,.04)}
+  .prof svg{display:block;width:100%;height:80px}
+  .bigrank{margin-top:18px;font-size:16px;color:var(--dim);letter-spacing:.2em}
+  .bigrank b{font-size:64px;line-height:1.1;font-weight:900;font-style:italic;color:var(--amb);margin:0 .12em;letter-spacing:0}
+  .sub{margin-top:6px;font-size:14px;color:var(--dim);letter-spacing:.06em}
+  table{width:100%;margin-top:22px;border-collapse:collapse;font-size:14px}
+  th{font-weight:600;font-size:11px;letter-spacing:.16em;color:var(--dim);padding:0 8px 8px;text-align:left}
+  td{padding:8px;border-top:1px solid rgba(255,255,255,.07);text-align:left}
+  td.r,th.r{text-align:right}
+  td i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:8px;vertical-align:-1px}
+  tr.me td{color:var(--amb);font-weight:700}
+  tr.gap td{border-top:0;padding:2px 8px;color:var(--dim)}
+  .tabs{margin-top:26px;font-size:12px;letter-spacing:.3em;color:var(--dim)}
+  .toggle{margin-top:20px;font-size:13px;color:var(--dim)}
+  .toggle button{padding:6px 14px;margin-left:8px;font-size:13px;letter-spacing:.08em;text-indent:0}
+
+  .corner{position:fixed;right:22px;bottom:22px;width:42px;height:42px;border-radius:50%;
+    border:1px solid var(--line);background:var(--glass);color:var(--ink);font-size:17px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px)}
+  .corner.off{opacity:.45;text-decoration:line-through}
+
+  #touch{display:none}
+  body.touch.playing #touch{display:block}
+  #touch button{position:fixed;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(12,16,26,.42);
+    color:#fff;font:inherit;font-weight:800;letter-spacing:.1em;backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+  #touch button.on{background:rgba(255,181,71,.75);color:#2b1700}
+  #tL{left:18px;bottom:26px;width:78px;height:78px;font-size:24px}
+  #tR{left:108px;bottom:26px;width:78px;height:78px;font-size:24px}
+  #tUp{right:20px;bottom:96px;width:92px;height:92px;font-size:16px}
+  #tSp{right:122px;bottom:150px;width:68px;height:68px;font-size:14px}
+  #tDn{right:122px;bottom:26px;width:64px;height:64px;font-size:14px}
+
+  @media (max-width:820px){
+    #hud{padding:12px}
+    .tl{padding:10px 14px;min-width:0}
+    .st b{font-size:17px}
+    .rk b{font-size:24px}
+    .tr{padding:10px 14px;min-width:0}
+    .spd b{font-size:34px}
+    .meta{gap:10px}.meta b{font-size:14px}
+    .meta2{display:none}
+    #profW{display:none}
+    .remS{display:block}
+    #hint{top:auto;bottom:250px;max-width:calc(100vw - 30px);border-radius:14px;font-size:13px}
+    .panel{padding:30px 22px 26px}
+    .panel h1{font-size:32px}
+    .facts{gap:18px}
+  }
+  body.touch #dash{left:12px;bottom:auto;top:150px;min-width:0;padding:10px 14px}
+  body.touch .chips{display:none}
+  body.touch.playing #mute{bottom:auto;top:150px;right:12px}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="tl glass">
+    <div class="st"><span id="hSt">第 1 站</span><b id="hStN">海岸线</b></div>
+    <div class="rk">第<b class="num" id="hRk">1</b><span>/12</span><em id="hGap"></em></div>
+    <div class="remS num" id="hRemS"></div>
+  </div>
+  <div class="tr glass">
+    <div class="spd"><b class="num" id="hSpd">0.0</b><span>km/h</span></div>
+    <div class="meta">
+      <span class="num"><b id="hPw">0</b>W</span>
+      <span class="num" id="cadW"><b id="hCad">0</b>rpm</span>
+      <span class="gear num"><b id="hGear">50×13</b><i id="hGm">自动</i></span>
+    </div>
+    <div class="meta2">
+      <span class="num" id="hrW">♥ <b id="hHr">0</b></span>
+      <span class="num">坡度 <b id="hGr">0.0%</b></span>
+    </div>
+  </div>
+</div>
+<div id="dash" class="glass">
+  <div class="wp"><span>体力</span><div class="bar"><i id="wpBar"></i></div><span id="wpTxt" class="num">100%</span></div>
+  <div class="chips"><span class="chip" id="cDraft">跟车</span><span class="chip wind" id="cWind">顶风</span></div>
+</div>
+<div id="profW" class="glass"><canvas id="prof"></canvas><div id="hRem" class="num"></div></div>
+<div id="hint" class="glass"></div>
+<div id="warn"></div>
+<div id="big"></div>
+<div id="card"></div>
+<div id="touch">
+  <button id="tL" data-k="l">◀</button><button id="tR" data-k="r">▶</button>
+  <button id="tSp" data-k="sprint">冲刺</button><button id="tUp" data-k="up">发力</button><button id="tDn" data-k="down">刹车</button>
+</div>
+<button id="mute" class="corner" title="声音">♪</button>
+
+<script>
+'use strict';
+/* ============ 可调参数 ============ */
+const SEG = 5;                 // 每段路长（米）
+const ROAD_W = 4;              // 路面半宽（米）
+const DRAW = 300;              // 往前画多少段
+const NEAR = 0.4;              // 近裁剪（米）
+const STEP = 1 / 60;
+const CAM = { h: 2.3, back: 4.8 };   // 镜头离地高度、在车手身后多远
+const PHYS = { g: 9.81, rho: 1.2, crr: 0.0045, crrOff: 0.032, wheel: 2.1, brake: 6.5 };
+const BIKE = { steerV: 4.6, centT: 0.6, verge: 6, dropEdge: 1.5, wallEdge: 1.3 };
+//   steerV 横向最快每秒挪几米；centT 离心力换算成横向漂移的系数：弯里横漂 = 速度² × 曲率 × centT
+const DRAFT = { len: 7, max: 0.38, width: 0.85, pack: 0.06 };  // 身后 len 米内、左右 width 米内能吃到尾流，最多省 max
+const EFFORT = { cruise: 0.72, push: 1.12, sprint: 2.3 };      // 占阈值功率 ftp 的几成
+const GEARS = [[34, 28], [34, 25], [34, 22], [34, 19], [34, 17], [50, 23], [50, 21], [50, 19], [50, 17], [50, 15], [50, 14], [50, 13], [50, 12], [50, 11]];
+const BONUS = [10, 6, 4];
+const SPRINT_I = { sprinter: 2.25, rouleur: 1.2, allround: 1.45, climber: 1.3 };   // 最后 240 米；平路型车手先替冲刺手领骑（LEADOUT），冲刺时已经没力了
+const LEADOUT = { from: 650, rouleur: 1.25, other: 1.0 };
+const RIDER_L = 1.75, RIDER_W = 0.6;
+const WALL = { off: 1.2, h: 6.5, lean: 1.6 };   // 山壁：离路边多远起、多高、往外仰多少
+
+const PLAYER = { name: '你', type: 'player', mass: 77, ftp: 305, wp: 21000, cda: 0.3, jersey: ['#ff5a1f', '#ffffff'], helmet: '#ffffff', frame: '#f4f4f4' };
+const RIVALS = [
+  { name: '阿岚',   type: 'climber',  mass: 64, ftp: 280, wp: 16000, cda: 0.29,  jersey: ['#2f6fe0', '#ffffff'], helmet: '#2f6fe0' },
+  { name: '马蒂亚斯', type: 'sprinter', mass: 81, ftp: 300, wp: 28000, cda: 0.31, jersey: ['#18a564', '#f5e663'], helmet: '#151515' },
+  { name: '老周',   type: 'rouleur',  mass: 76, ftp: 318, wp: 19000, cda: 0.3,   jersey: ['#d8262e', '#151515'], helmet: '#d8262e' },
+  { name: '伊莎',   type: 'allround', mass: 65, ftp: 282, wp: 18000, cda: 0.285, jersey: ['#f3c321', '#1d1d1d'], helmet: '#f3c321' },
+  { name: '卡洛斯', type: 'sprinter', mass: 80, ftp: 298, wp: 27000, cda: 0.31,  jersey: ['#7a3fd0', '#ffffff'], helmet: '#ffffff' },
+  { name: '小林',   type: 'climber',  mass: 62, ftp: 272, wp: 16500, cda: 0.29,  jersey: ['#f4f4f4', '#e0262e'], helmet: '#f4f4f4' },
+  { name: '诺亚',   type: 'rouleur',  mass: 78, ftp: 322, wp: 18500, cda: 0.3,   jersey: ['#0f2a4a', '#38c6f4'], helmet: '#0f2a4a' },
+  { name: '苏禾',   type: 'allround', mass: 66, ftp: 286, wp: 18500, cda: 0.29,  jersey: ['#e4689a', '#2b2b2b'], helmet: '#2b2b2b' },
+  { name: '维克',   type: 'rouleur',  mass: 74, ftp: 298, wp: 18000, cda: 0.3,   jersey: ['#2f6fe0', '#ffffff'], helmet: '#2f6fe0' },
+  { name: '彼得罗', type: 'sprinter', mass: 79, ftp: 292, wp: 26000, cda: 0.31,  jersey: ['#18a564', '#f5e663'], helmet: '#151515' },
+  { name: '陈默',   type: 'climber',  mass: 61, ftp: 268, wp: 16000, cda: 0.29,  jersey: ['#7a3fd0', '#ffffff'], helmet: '#ffffff' },
+];
+
+/* 路边地形：从路边往外一条条色带 [宽度米, 材质]；drop 外面什么都不画，露出山谷 */
+const TERRAIN = {
+  meadow:   [[1.2, 'gravel'], [Infinity, 'grass']],
+  village:  [[1.2, 'gravel'], [Infinity, 'grass']],
+  beach:    [[1.0, 'gravel'], [9, 'sand'], [Infinity, 'sea']],
+  forest:   [[1.4, 'gravel'], [Infinity, 'forest']],
+  rockwall: [[1.2, 'gravel'], [Infinity, 'rock']],
+  drop:     [[1.5, 'gravel']],
+};
+
+/* ============ 赛段 ============ */
+const STAGES = [
+  {
+    key: 'coast', name: '海岸线', en: 'STAGE 1 · COASTAL FLAT', pal: 'coast', seed: 11, finish: 2800, demoZ: 300,
+    blurb: '沿着海边的平路，中段顶风。集团多半会抱成一团骑到最后，谁能在最后 250 米冲出来，谁就赢。',
+    tip: '顶风那段别一个人领骑，躲在别人身后。',
+    build(b) {
+      b.side('beach', 'meadow').crowd(0.02);
+      b.road(160).road(300, 0.004).road(200, 0, 0.012).road(260, -0.006, -0.008)
+        .wind(4.5).side(null, 'village').road(280).side(null, 'meadow').road(260, 0.007).road(200)
+        .side('meadow', null).road(260, -0.005, 0.014).wind(0).side('beach', null).road(220, 0.004, -0.014)
+        .crowd(0.12).road(300).crowd(0.45).road(400).road(700);
+    },
+    events: [
+      { z: 950, type: 'rouleur', I: 1.32, dur: 40, follow: 0.25 },
+      { z: 2280, type: 'allround', I: 1.42, dur: 18, follow: 0.4 },
+    ],
+    plan(r, rem) {
+      if (rem < 240) return SPRINT_I[r.type];
+      if (rem < LEADOUT.from) return r.type === 'rouleur' ? LEADOUT.rouleur : LEADOUT.other;
+      if (rem < 1100) return 0.96;
+      return 0.84;
+    },
+  },
+  {
+    key: 'col', name: '云岭', en: 'STAGE 2 · SUMMIT FINISH', pal: 'mountain', seed: 23, finish: 1900, demoZ: 700,
+    blurb: '山谷里骑一小段，然后一路爬上云岭，终点就在山顶。爬坡手会在最后五百米发难。',
+    tip: '上坡前换轻挡，踏频保持 85–95 转。',
+    build(b) {
+      b.side('meadow', 'meadow').crowd(0.03);
+      b.road(220).road(200, -0.006, 0.012).road(160, 0.005, 0.03)
+        .side('forest', 'forest').road(150, 0, 0.06).crowd(0.1).road(200, 0.012, 0.072).road(160, -0.016, 0.085)
+        .side('forest', 'rockwall').crowd(0.2).road(170, -0.018, 0.08)
+        .side('meadow', 'rockwall').crowd(0.45).road(200, 0.008, 0.07).crowd(0.75).road(240, 0, 0.055)
+        .road(500, 0.002, 0.01);
+    },
+    events: [
+      { z: 900, type: 'allround', I: 1.25, dur: 30, follow: 0.2 },
+      { z: 1380, type: 'climber', I: 1.42, dur: 26, follow: 0.35 },
+      { z: 1640, type: 'climber', I: 1.36, dur: 18, follow: 0.4 },
+    ],
+    plan(r, rem, g) {
+      if (rem < 170) return r.type === 'climber' ? 1.65 : 1.5;
+      if (g > 0.03) return { climber: 0.98, allround: 0.95, rouleur: 0.92, sprinter: 0.87 }[r.type];
+      return 0.82;
+    },
+  },
+  {
+    key: 'descent', name: '回旋下山', en: 'STAGE 3 · TWILIGHT DESCENT', pal: 'dusk', seed: 37, finish: 3000, demoZ: 420,
+    blurb: '先翻过一个短坡，然后是一路回头弯的下坡，弯外就是悬崖。下到谷底还有一段平路冲刺。',
+    tip: '入弯前先刹车，出弯再踩；骑出护栏外就是摔车。',
+    build(b) {
+      b.side('meadow', 'rockwall').crowd(0.25);
+      b.road(120, 0, 0.05).road(160, 0.01, 0.06).crowd(0.6).road(80, 0, 0.03)
+        .crowd(0.03).side('rockwall', 'drop').road(160, 0, -0.065).road(80, -0.04, -0.07)
+        .side('drop', 'rockwall').road(200, 0.006, -0.075).road(80, 0.04, -0.07)
+        .side('rockwall', 'drop').road(220, -0.008, -0.08).road(100, -0.03, -0.065)
+        .side('drop', 'rockwall').road(180, 0.012, -0.07).road(70, 0.045, -0.06)
+        .side('rockwall', 'drop').road(240, -0.006, -0.075).road(90, -0.035, -0.07)
+        .side('forest', 'forest').road(260, 0.01, -0.05).road(200, -0.012, -0.03).road(150, 0, -0.01)
+        .side('meadow', 'meadow').crowd(0.15).road(250, 0.005, 0).crowd(0.55).road(1000);
+    },
+    events: [
+      { z: 210, type: 'climber', I: 1.45, dur: 14, follow: 0.3 },
+      { z: 2560, type: 'rouleur', I: 1.36, dur: 24, follow: 0.3 },
+    ],
+    plan(r, rem, g) {
+      if (rem < 240) return SPRINT_I[r.type];
+      if (g > 0.02) return 0.96;
+      if (g < -0.02) return 0.5;
+      if (rem < LEADOUT.from) return r.type === 'rouleur' ? LEADOUT.rouleur : LEADOUT.other;
+      return 0.92;
+    },
+  },
+];
+
+/* ============ 配色 ============ */
+const PAL = {
+  coast: {
+    sky: ['#3f86d2', '#8fc2ec', '#ffe6c0'], sun: [-0.5, 0.17, '#fff3d6'], haze: '#efdcc4', hazeK: 0.82,
+    ground: ['#86ad66', '#5c8a4a'], tint: null,
+    layers: [
+      { c: '#a5bad6', amp: 0.05, seed: 3, mask: 'left', oct: [5, 9, 14, 23] },
+      { c: '#86a676', amp: 0.13, seed: 7, mask: 'right', trees: '#6b8f60', oct: [2, 3, 5, 9, 17, 31] },
+    ],
+    grass: ['#8bbd5c', '#83b555'], sand: ['#efdcac', '#e9d5a0'], sea: ['#3a8dbd', '#3586b5'], gravel: ['#c6b89c', '#beb094'],
+    forest: ['#5e8f4a', '#588845'], rock: ['#a39d90', '#9a9487'], road: ['#6c6e75', '#686a71'], line: '#f7f4ea',
+  },
+  mountain: {
+    sky: ['#4a86d4', '#a6cff0', '#f1f5f0'], sun: [0.55, 0.13, '#fffbe6'], haze: '#dce7ed', hazeK: 0.9,
+    ground: ['#7fa266', '#4f7744'], tint: null,
+    layers: [
+      { c: '#a9bcd4', amp: 0.27, seed: 5, snow: '#f6f9fc', peaky: true, oct: [2, 3, 5, 8, 13, 21, 34] },
+      { c: '#8aa3b6', amp: 0.16, seed: 9, oct: [3, 5, 8, 13, 21] },
+      { c: '#5f8763', amp: 0.08, seed: 13, trees: '#4c7451', oct: [4, 7, 11, 19] },
+    ],
+    grass: ['#7bab5b', '#73a354'], sand: ['#d8cba5', '#d0c39d'], sea: ['#3a8dbd', '#3586b5'], gravel: ['#b9b09e', '#b1a896'],
+    forest: ['#4d7d48', '#487644'], rock: ['#a09d95', '#98958d'], road: ['#66686f', '#62646b'], line: '#f6f3ea',
+  },
+  dusk: {
+    sky: ['#3b4a96', '#cf8a95', '#ffc988'], sun: [0.2, 0.3, '#ffe1a6'], haze: '#efb68e', hazeK: 0.88,
+    ground: ['#a7899a', '#4b4762'], tint: 'rgba(255,120,60,0.07)',
+    layers: [
+      { c: '#8d7aa8', amp: 0.24, seed: 4, snow: '#f3cfc3', peaky: true, oct: [2, 3, 5, 8, 13, 21] },
+      { c: '#6d628a', amp: 0.13, seed: 8, oct: [3, 5, 9, 15, 26] },
+      { c: '#4d496a', amp: 0.06, seed: 15, trees: '#3f3c58', oct: [4, 7, 12, 20] },
+    ],
+    grass: ['#a8a05c', '#a09856'], sand: ['#d9c49a', '#d1bc92'], sea: ['#3a8dbd', '#3586b5'], gravel: ['#b5a596', '#ad9d8e'],
+    forest: ['#5a6a46', '#546341'], rock: ['#907f79', '#887771'], road: ['#5f5f68', '#5b5b64'], line: '#f6efe6',
+  },
+};
+const PAINT = ['加油', '冲！', '别停', '阿岚', '小林', '上！', 'ALLEZ', '陈默', '撑住'];
+
+const HINTS = {
+  steer:   ['← → 走线；贴在别人正后方能少三成风阻', '按左下 ◀ ▶ 走线；贴在别人正后方能少三成风阻'],
+  push:    ['不按也在匀速踩；按住 ↑ 发力，按住空格冲刺', '不按也在匀速踩；按住「发力」加速'],
+  draft:   ['吃到尾流了：风阻小了，同样的速度省很多力'],
+  wind:    ['顶风了：这时候躲在别人身后最划算'],
+  lowcad:  ['踏频太低，踩不动还费劲：按 Q 换轻挡（G 切自动变速）'],
+  highcad: ['踏频太高在空转：按 E 换重挡（G 切自动变速）'],
+  wbal:    ['体力快见底了，松开发力跟在后面回一回，用完会爆掉'],
+  bonk:    ['爆了！功率上不去，跟住前面慢慢回体力'],
+  climb:   ['上坡了：慢下来风阻就不重要了，比的是功率和体重'],
+  descent: ['下坡：不用踩，入弯前按 ↓ 刹车，弯外是悬崖', '下坡：入弯前按「刹车」，弯外是悬崖'],
+  curve:   ['弯太急了！先刹车再进弯，不然会被甩到弯外', '弯太急了！先按「刹车」再进弯'],
+  bump:    ['撞上前车了：想超车就往旁边挪出来'],
+  offroad: ['骑出路面了，碎石路上很慢'],
+  sprint:  ['最后 250 米！按住空格冲刺', '最后 250 米！按住「冲刺」'],
+  attack:  ['有人进攻了：跟上去要花体力，不跟可能就追不回来'],
+};
+
+/* ============ 工具 ============ */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const angWrap = a => { while (a > Math.PI) a -= TAU; while (a < -Math.PI) a += TAU; return a; };
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const $ = s => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+const CLEAN = params.has('clean');
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+if (TOUCH) document.body.classList.add('touch');
+const hintText = k => { const v = HINTS[k]; return (TOUCH && v[1]) ? v[1] : v[0]; };
+function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+const fmtT = t => `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, '0')}`;
+const fmtGap = g => g < 0.05 ? '同时间' : g < 60 ? `+${g.toFixed(1)}″` : `+${Math.floor(g / 60)}′${String(Math.round(g % 60)).padStart(2, '0')}″`;
+
+function loadBest() { try { return JSON.parse(localStorage.getItem('bay-tour-best') || 'null'); } catch (e) { return null; } }
+function saveBest(v) { try { localStorage.setItem('bay-tour-best', JSON.stringify(v)); } catch (e) {} }
+function loadGear() { try { const v = localStorage.getItem('bay-tour-gear'); return v === null ? null : v === '1'; } catch (e) { return null; } }
+function saveGear(v) { try { localStorage.setItem('bay-tour-gear', v ? '1' : '0'); } catch (e) {} }
+
+/* 颜色：远处的东西往雾色里混 */
+let HZ = [255, 255, 255], FK = 0;
+const fc = c => FK <= 0.003 ? `rgb(${c[0]},${c[1]},${c[2]})`
+  : `rgb(${(c[0] + (HZ[0] - c[0]) * FK) | 0},${(c[1] + (HZ[1] - c[1]) * FK) | 0},${(c[2] + (HZ[2] - c[2]) * FK) | 0})`;
+const COL = {
+  trunk: hex('#6e4d31'), trunkD: hex('#4f3622'),
+  pine: [hex('#2e5a39'), hex('#3a6c45'), hex('#244a2e')], leaf: [hex('#4d8a3b'), hex('#5e9c45'), hex('#3d7230'), hex('#79b356')],
+  palm: [hex('#4f9a45'), hex('#3d7f36')], bush: [hex('#4a8638'), hex('#5d9a44')], cypress: [hex('#2f5a33'), hex('#3c6c3e')],
+  rock: [hex('#8f8a80'), hex('#a8a397'), hex('#77726a')], wall: hex('#f4eee2'), wallS: hex('#ddd3c1'), roof: [hex('#c8553d'), hex('#3d6fa8'), hex('#b8823a')],
+  win: hex('#41505e'), white: hex('#ffffff'), dark: hex('#24262b'), post: hex('#e9e6df'), rail: hex('#c9ccd1'), railD: hex('#8c9198'),
+  yel: hex('#f6c531'), red: hex('#e2382c'), skin: [hex('#efc9a3'), hex('#d9a77d'), hex('#b98057'), hex('#f3d5b8')],
+  fans: ['#e8423b', '#2f6fe0', '#f3c321', '#1fae6a', '#ffffff', '#ff8a1f', '#7a3fd0', '#16181d', '#e4689a', '#38c6f4'].map(hex),
+};
+
+/* ============ 画布 ============ */
+const cv = $('#c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, F = 600, HOR = 400, CX = 0, HORp = 400;
+let PALC = null, pano = null, panoW = 1, skyG = null, groundG = null, vigC = null;
+
+/* ============ 状态 ============ */
+let SEGS = [], N = 0, FINISH = 0, STAGE = null;
+const CAMR = { z: 0, x: 0, y: 0, pitch: 0, roll: 0 };
+const KEY = { l: false, r: false, up: false, down: false, sprint: false };
+const G = {
+  mode: 'demo', paused: false, stageIdx: 0, riders: [], player: null, t: 0, rt: 0,
+  countT: 0, finT: 0, shake: 0, flash: 0, evIdx: 0, order: [], gc: null, gcPrev: null, lastRes: null,
+  autoGear: TOUCH, hints: {}, parts: [], crowdNear: 0, marks: {}, wins: 0, warnOn: false,
+};
+{ const g = loadGear(); if (g !== null && !TOUCH) G.autoGear = g; }
+window.__tour = { G, STAGES, PHYS, KEY, SEGS: () => SEGS, step: dt => step(dt), newTour: () => newTour(), beginRace: () => beginRace(), ranking: () => ranking() };
+
+/* ============ 赛道构造 ============ */
+function buildCourse(st) {
+  SEGS = [];
+  const b = {
+    L: 'meadow', R: 'meadow', g: 0, w: 0, cr: 0, y: 0, z: 0, head: 0,
+    side(L, R) { if (L) this.L = L; if (R) this.R = R; return this; },
+    wind(w) { this.w = w; return this; },
+    crowd(c) { this.cr = c; return this; },
+    road(len, k = 0, g = 0, ease = 0.3) {
+      const n = Math.max(1, Math.round(len / SEG));
+      const g0 = this.g, gn = Math.min(n, 16);
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.5) / n;
+        const e = smooth(0, ease, t) * smooth(1, 1 - ease, t);
+        const gi = i < gn ? lerp(g0, g, smooth(0, 1, (i + 1) / gn)) : g;
+        const kk = k * e;
+        SEGS.push({ i: SEGS.length, z: this.z, k: kk, c: kk * SEG * SEG, g: gi, y: this.y, L: this.L, R: this.R,
+          w: this.w, crowd: this.cr, head: this.head, spr: [], rail: 0 });
+        this.y += gi * SEG; this.z += SEG; this.head += kk * SEG;
+      }
+      this.g = g;
+      return this;
+    },
+  };
+  st.build(b);
+  N = SEGS.length;
+  FINISH = st.finish;
+  decorate(st);
+}
+const segAt = z => SEGS[clamp(Math.floor(z / SEG), 0, N - 1)];
+const roadY = z => { const s = segAt(z); return s.y + (z - s.z) * s.g; };
+const headAt = z => { const s = segAt(z); return s.head + (z - s.z) * s.k; };
+
+function decorate(st) {
+  const R = rng(st.seed);
+  const coast = st.pal === 'coast';
+  for (const s of SEGS) {
+    for (const sd of [-1, 1]) {
+      const T = sd < 0 ? s.L : s.R;
+      const put = (t, off, extra) => s.spr.push(Object.assign({ t, off: sd * off, sd, sz: 0.85 + R() * 0.35, seed: R() }, extra));
+      if (T === 'meadow' || T === 'village') {
+        const tree = coast && R() < 0.55 ? 'palm' : 'tree';
+        if (R() < 0.07) put(tree, 7 + R() * 28);
+        if (R() < 0.05) put('bush', 5.4 + R() * 6);
+        if (!coast && R() < 0.03) put('cypress', 8 + R() * 20);
+        if (R() < (T === 'village' ? 0.16 : 0.01)) put('house', T === 'village' ? 8.5 + R() * 6 : 14 + R() * 20, { hue: R() * 3 | 0 });
+        if (T === 'village' && R() < 0.07) put('palm', 5.6 + R() * 1.5);
+      } else if (T === 'beach') {
+        if (R() < 0.035) put('umbrella', 6.5 + R() * 4.5, { hue: R() * 10 | 0 });
+        if (R() < 0.014) put('boat', 50 + R() * 220);
+      } else if (T === 'forest') {
+        for (let k = 0; k < 2; k++) if (R() < 0.45) put('pine', 5 + R() * 36, { h: 6 + R() * 7 });
+        if (R() < 0.03) put('rock', 5.2 + R() * 4);
+      } else if (T === 'rockwall') {
+        if (R() < 0.1) put('rock', ROAD_W + 1.0 + R() * 0.3, { sz: 0.5 + R() * 0.3 });
+        if (R() < 0.22) put('pine', ROAD_W + 3.2 + R() * 3, { h: 5 + R() * 6, lift: WALL.h });
+      } else if (T === 'drop') {
+        s.rail |= sd < 0 ? 1 : 2;
+        if (Math.abs(s.k) > 0.015 && s.i % 3 === 0) put('chev', ROAD_W + 1.05, { dir: Math.sign(s.k) });
+      }
+      if (s.crowd > 0 && T !== 'drop' && R() < s.crowd) put('fans', 5.0 + R() * 1.6, { n: 2 + (R() * 4 | 0) });
+      if (s.crowd > 0.3 && T !== 'drop' && R() < s.crowd * 0.12) put('flag', 4.8 + R() * 0.6, { hue: R() * 10 | 0 });
+    }
+    if (s.g > 0.045 && R() < 0.035) s.paint = PAINT[R() * PAINT.length | 0];
+  }
+  const at = z => SEGS[clamp(Math.round(z / SEG), 0, N - 1)];
+  at(FINISH).finish = true;
+  at(FINISH).spr.push({ t: 'arch', off: 0, kind: 'finish' });
+  if (FINISH > 1300) at(FINISH - 1000).spr.push({ t: 'arch', off: 0, kind: 'kilo' });
+  for (const d of [500, 250]) at(FINISH - d).spr.push({ t: 'board', off: ROAD_W + 1.6, label: `${d} m`, sz: 1 });
+}
+
+/* ============ 车手 ============ */
+function makeRider(def, i) {
+  return Object.assign({}, def, {
+    id: i, isPlayer: def === PLAYER, z: 0, x: 0, v: 9.5, P: 0, pt: 200, brake: 0, wbal: def.wp, bonk: false,
+    draft: 0, draftFrom: null, lean: 0, latV: 0, crank: Math.random() * TAU, standK: 0, hr: 105, steer: 0,
+    gear: 9, cad: 90, cadShow: 90, cadPen: 1, shiftT: 0, lane: rand(-2.6, 2.6), form: rand(0.965, 1.035),
+    grip: rand(0.7, 0.84), attackT: 0, attackI: 1, moveT: rand(6, 30), moveUp: 0, done: false, time: 0, crashT: 0,
+    frame: def.frame || (def.jersey[1] === '#ffffff' ? '#1d1f24' : def.jersey[1]),
+    skin: COL.skin[i % COL.skin.length], sx: -1, sy: -1, ss: 0, effort: EFFORT.cruise,
+  });
+}
+function placeRiders(z0, v0) {
+  const list = [makeRider(PLAYER, 0), ...RIVALS.map((d, i) => makeRider(d, i + 1))];
+  const slots = list.map((_, i) => i).sort(() => Math.random() - 0.5);
+  const ps = slots.indexOf(0); [slots[ps], slots[7]] = [slots[7], slots[ps]];   // 玩家放第三排中间
+  slots.forEach((ri, k) => {
+    const r = list[ri], row = Math.floor(k / 3), col = k % 3;
+    r.x = (col - 1) * 1.5 + rand(-0.2, 0.2); r.z = z0 + 40 - row * 2.6 + rand(-0.3, 0.3); r.v = v0;
+    r.lane = r.x * 1.4;
+  });
+  G.riders = list; G.player = list[0];
+  for (const r of list) pickGear(r);
+}
+const ratio = g => GEARS[g][0] / GEARS[g][1];
+function pickGear(r) {
+  let best = 0, bd = 1e9;
+  for (let g = 0; g < GEARS.length; g++) { const c = r.v * 60 / (ratio(g) * PHYS.wheel); if (Math.abs(c - 92) < bd) { bd = Math.abs(c - 92); best = g; } }
+  r.gear = best; r.cad = r.v * 60 / (ratio(best) * PHYS.wheel);
+}
+
+/* ============ 物理 ============ */
+function cadEff(c) {
+  if (c < 80) return 0.45 + 0.55 * smooth(30, 80, c);
+  if (c <= 104) return 1;
+  return 1 - smooth(104, 150, c);
+}
+function physics(r, dt) {
+  const s = segAt(r.z), g = s.g;
+  const off = Math.abs(r.x) > ROAD_W + 0.15;
+  const va = r.v + s.w;
+  const Fa = 0.5 * PHYS.rho * r.cda * va * Math.abs(va) * (1 - r.draft);
+  const Fg = r.mass * PHYS.g * g;
+  const Fr = r.v > 0.05 ? r.mass * PHYS.g * (off ? PHYS.crrOff : PHYS.crr) : 0;
+  let Fp = r.P / Math.max(r.v, 0.8);
+  if (r.isPlayer) Fp = Math.min(Fp, gearForce(r));   // 低速时踩得动多大力取决于挡位：重挡起不了步
+  const Fb = r.brake * PHYS.brake * r.mass;
+  const a = (Fp - Fa - Fg - Fr - Fb) / (r.mass * 1.03);
+  r.v = Math.max(0, r.v + a * dt);
+  r.z += r.v * dt;
+  // 体力（W′）：超过阈值功率的部分从储备里扣，低于阈值慢慢回
+  if (r.P > r.ftp) r.wbal -= (r.P - r.ftp) * dt * (r.cadPen || 1);
+  else r.wbal += (r.ftp - r.P) * dt * 0.5;
+  r.wbal = clamp(r.wbal, 0, r.wp);
+  if (r.wbal <= 0 && !r.bonk) { r.bonk = true; if (r.isPlayer) onBonk(); }
+  if (r.bonk && r.wbal > r.wp * 0.35) r.bonk = false;
+  // 动画：踏频、摇车、压弯、心率
+  const cad = r.isPlayer ? r.cadShow : (r.P > 25 ? 88 : 0);
+  r.crank += cad / 60 * TAU * dt;
+  const stand = r.crashT <= 0 && (r.P > r.ftp * 1.5 || (g > 0.055 && r.P > r.ftp));
+  r.standK += ((stand ? 1 : 0) - r.standK) * Math.min(1, dt * 4);
+  const leanT = r.crashT > 0 ? r.lean : Math.atan(r.v * r.v * s.k / PHYS.g) + r.latV * 0.05;
+  r.lean += (leanT - r.lean) * Math.min(1, dt * 6);
+  const hrT = clamp(92 + 85 * Math.pow(clamp(r.P / r.ftp, 0, 2.5), 0.75) + 22 * (1 - r.wbal / r.wp), 60, 199);
+  r.hr += (hrT - r.hr) * Math.min(1, dt / (hrT > r.hr ? 2.5 : 5));
+}
+function gearForce(r) {
+  const torque = Math.max(r.pt, 40) * 1.35 / (90 / 60 * TAU);       // 曲柄扭矩上限（牛·米）
+  return torque / (ratio(r.gear) * PHYS.wheel / TAU);                  // 换算到后轮接地点
+}
+function computeDrafts() {
+  const R = G.riders;
+  for (const a of R) {
+    let d = 0, cnt = 0, from = null;
+    for (const b of R) {
+      if (a === b || b.crashT > 0) continue;
+      const dz = b.z - a.z; if (dz < 0.6 || dz > DRAFT.len) continue;
+      const dx = Math.abs(b.x - a.x); if (dx > DRAFT.width) continue;
+      const k = DRAFT.max * (1 - (dz - 0.6) / (DRAFT.len - 0.6)) * (1 - dx / DRAFT.width * 0.7);
+      cnt++; if (k > d) { d = k; from = b; }
+    }
+    const tgt = Math.min(0.48, d + (d > 0.1 && cnt > 1 ? DRAFT.pack * Math.min(cnt - 1, 3) : 0));
+    a.draft += (tgt - a.draft) * 0.12;
+    a.draftFrom = from;
+  }
+}
+function powerFor(r, vt) {
+  vt = Math.max(0, vt);
+  const s = segAt(r.z), va = vt + s.w;
+  const Fres = 0.5 * PHYS.rho * r.cda * va * Math.abs(va) * (1 - r.draft) + r.mass * PHYS.g * (s.g + PHYS.crr);
+  return Math.max(0, Fres * vt + r.mass * (vt - r.v) * 2 * Math.max(r.v, 3));
+}
+function curveV(k, grip) { return Math.sqrt(BIKE.steerV * grip / (BIKE.centT * Math.max(Math.abs(k), 1e-5))); }
+function curveLimit(r, grip) {
+  const dec = PHYS.brake * 0.7;
+  const look = Math.min(170, 12 + r.v * r.v / (2 * dec));
+  let lim = 99;
+  const i0 = Math.floor(r.z / SEG), i1 = Math.min(N, i0 + Math.ceil(look / SEG) + 1);
+  for (let i = Math.max(0, i0); i < i1; i++) {
+    const k = Math.abs(SEGS[i].k); if (k < 2e-3) continue;
+    const vc = curveV(k, grip), d = Math.max(0, SEGS[i].z - r.z);
+    const v = Math.sqrt(vc * vc + 2 * dec * d);
+    if (v < lim) lim = v;
+  }
+  return lim;
+}
+function nextCurve(r) {
+  const i0 = Math.floor(r.z / SEG);
+  for (let i = i0; i < Math.min(N, i0 + 24); i++) if (Math.abs(SEGS[i].k) > 0.018) return { d: SEGS[i].z - r.z, vc: curveV(SEGS[i].k, 1) };
+  return null;
+}
+
+/* ============ 玩家 ============ */
+function steerApply(p, steer, dt) {
+  p.steer += (steer - p.steer) * Math.min(1, dt * 9);
+  const k = segAt(p.z).k, cf = p.v * p.v * k * BIKE.centT;
+  const sv = BIKE.steerV * clamp(0.4 + p.v / 12, 0.4, 1);
+  p.latV = p.crashT > 0 ? 0 : p.steer * sv - cf;
+  p.x += p.latV * dt;
+}
+function updateGear(p, dt, auto) {
+  p.cad = p.v * 60 / (ratio(p.gear) * PHYS.wheel);
+  p.shiftT -= dt;
+  if (!auto || p.shiftT > 0) return;
+  if (p.cad < 80 && p.gear > 0) { p.gear--; p.shiftT = 0.32; if (p.isPlayer && G.mode !== 'demo') sfxShift(); }
+  else if (p.cad > 100 && p.gear < GEARS.length - 1) { p.gear++; p.shiftT = 0.32; if (p.isPlayer && G.mode !== 'demo') sfxShift(); }
+}
+function shift(d) {
+  const p = G.player; if (!p || G.mode !== 'race' && G.mode !== 'count') return;
+  const g = clamp(p.gear + d, 0, GEARS.length - 1); if (g === p.gear) return;
+  p.gear = g; sfxShift();
+  if (G.autoGear) { G.autoGear = false; saveGear(false); }
+  updateHUD(true);
+}
+function autopilot(p) {
+  let lead = null, best = 40;
+  for (const o of G.riders) if (o !== p && o.crashT <= 0) { const dz = o.z - p.z; if (dz > 1 && dz < best) { best = dz; lead = o; } }
+  let tx = lead ? lead.x : p.lane, eff = EFFORT.cruise;
+  if (lead) {
+    if (best > 3.5) eff = EFFORT.push; if (best < 2.3) eff = 0.35;
+    if (p.passing && best < 4.5) tx = lead.x + (lead.x <= 0 ? 1.15 : -1.15);   // 测试用：想超就往旁边让出来
+  }
+  if (G.mode === 'race' && FINISH - p.z < 230) eff = EFFORT.sprint;
+  if (G.mode === 'finish') { eff = 0.3; tx = 2.6; }
+  tx = clamp(tx, -ROAD_W + 0.8, ROAD_W - 0.8);
+  const k = segAt(p.z).k, cf = p.v * p.v * k * BIKE.centT;
+  const sv = BIKE.steerV * clamp(0.4 + p.v / 12, 0.4, 1);
+  const steer = clamp(((tx - p.x) * 1.6 + cf) / sv, -1, 1);
+  let brake = 0;
+  const vl = curveLimit(p, 0.86);
+  if (p.v > vl + 0.3) { brake = clamp((p.v - vl) * 0.8, 0, 1); eff = 0; }
+  return { steer, eff, brake };
+}
+function playerControl(p, dt) {
+  let steer = (KEY.r ? 1 : 0) - (KEY.l ? 1 : 0), eff = EFFORT.cruise, brake = 0;
+  if (G.mode === 'count') {
+    p.P = powerFor(p, 9.5); p.brake = 0; p.cadPen = 1;
+    steerApply(p, steer, dt); updateGear(p, dt, true); p.cadShow = p.cad; p.x = clamp(p.x, -ROAD_W + 0.5, ROAD_W - 0.5);
+    return;
+  }
+  if (G.mode === 'demo' || G.mode === 'finish' || G.bot) { const a = autopilot(p); if (typeof G.bot === 'function') Object.assign(a, G.bot(p, a)); steer = a.steer; eff = a.eff; brake = a.brake; }
+  else { brake = KEY.down ? 1 : 0; eff = brake ? 0 : KEY.sprint ? EFFORT.sprint : KEY.up ? EFFORT.push : EFFORT.cruise; }
+  if (p.crashT > 0) {
+    p.crashT -= dt; steer = 0; eff = 0; brake = 1;
+    if (p.crashT <= 0) { p.x = clamp(p.x, -ROAD_W + 1, ROAD_W - 1); p.v = 2.5; p.lean = 0; p.pt = 0; }
+  }
+  steerApply(p, steer, dt);
+  updateGear(p, dt, G.mode === 'demo' || G.mode === 'finish' || G.autoGear || G.bot);
+  let tgt = eff * p.ftp; if (p.bonk) tgt = Math.min(tgt, p.ftp * 0.7);
+  p.pt += (tgt - p.pt) * Math.min(1, dt * (tgt > p.pt ? 3.5 : 8));
+  p.P = p.pt * cadEff(p.cad);
+  p.brake = brake;
+  p.cadPen = p.cad < 75 ? 1 + 0.9 * (1 - smooth(40, 75, p.cad)) : 1;
+  p.cadShow = p.P > 20 ? p.cad : 0;
+  p.effort = eff;
+}
+function crash(p, side) {
+  if (p.crashT > 0) return;
+  p.crashT = 2.6; p.v = 0; p.pt = 0; p.lean = side * 1.25; p.x = side * (ROAD_W + 0.4);
+  G.shake = 1.2; G.flash = 0.9; sfxCrash(); bigText('摔车了', '扶起车接着骑', true);
+}
+function playerChecks(dt) {
+  const p = G.player, s = segAt(p.z), ax = Math.abs(p.x), side = Math.sign(p.x) || 1;
+  if (ax > ROAD_W) {
+    const T = side < 0 ? s.L : s.R;
+    if (T === 'drop' && ax > ROAD_W + BIKE.dropEdge) crash(p, side);
+    else if (T === 'rockwall' && ax > ROAD_W + BIKE.wallEdge) {
+      p.x = side * (ROAD_W + BIKE.wallEdge); if (p.v > 4) { p.v *= 0.72; G.shake = 0.6; sfxBump(0.8); }
+    }
+    if (ax > ROAD_W + 0.4 && p.v > 3) { G.shake = Math.max(G.shake, 0.18); hint('offroad'); }
+  }
+  p.x = clamp(p.x, -ROAD_W - BIKE.verge, ROAD_W + BIKE.verge);
+  if (G.mode !== 'race') return;
+  const rem = FINISH - p.z;
+  if (!G.marks.km && rem < 1000 && FINISH > 1300) { G.marks.km = 1; sfxBell(); bigText('最后 1 公里', ''); }
+  if (!G.marks.sp && rem < 250) { G.marks.sp = 1; bigText('冲刺！', ''); hint('sprint', true); }
+  if (s.g > 0.04) hint('climb');
+  if (s.g < -0.04) hint('descent');
+  if (s.w > 1) hint('wind');
+  if (p.draft > 0.18) hint('draft');
+  if (!G.autoGear && p.P > 20) { if (p.cad < 62) hint('lowcad'); if (p.cad > 118) hint('highcad'); }
+  if (p.wbal < p.wp * 0.22 && !p.bonk) hint('wbal');
+  if (G.rt > 3) hint('steer');
+  if (G.rt > 9) hint('push');
+  let cr = 0; for (let i = 0; i < 14; i++) { const q = SEGS[s.i + i]; if (q) cr += q.crowd; }
+  G.crowdNear = clamp(cr / 6, 0, 1) + (rem < 300 && rem > -50 ? 0.6 : 0);
+}
+function onBonk() { if (G.mode === 'race') { hint('bonk', true); G.flash = 0.35; } }
+
+/* ============ 电脑车手 ============ */
+function aiControl(r, dt) {
+  const s = segAt(r.z), rem = FINISH - r.z;
+  if (G.mode === 'count') { r.P = powerFor(r, 9.5); r.brake = 0; lateral(r, r.lane, dt); return; }
+  let I;
+  if (r.done) { I = 0.35; if (r.z > FINISH + 220) { r.P = 0; r.brake = 0.4; lateral(r, r.lane, dt); return; } }
+  else {
+    I = STAGE.plan(r, rem, s.g) * r.form;
+    if (r.attackT > 0) { r.attackT -= dt; I = Math.max(I, r.attackI); }
+    if (r.moveUp > 0) { r.moveUp -= dt; I += 0.07; }
+    r.moveT -= dt; if (r.moveT <= 0) { r.moveT = rand(16, 40); if (rem > 400) r.moveUp = rand(4, 9); }
+    // 掉在集团后面就追：离前车 4–45 米、体力还够，就加力贴回去
+    let gap = 99; for (const o of G.riders) { const dz = o.z - r.z; if (o !== r && dz > 0 && dz < gap) gap = dz; }
+    if (gap > 4 && gap < 45 && r.wbal > r.wp * 0.3) I += s.g > 0.03 ? 0.05 : 0.25;   // 平路上追回去很划算，坡上就追不动
+    if (r.type === 'sprinter' && rem < 1000 && rem > 240) r.moveUp = Math.max(r.moveUp, 0.2);   // 冲刺手最后一公里往前挤
+    if (r.bonk) I = Math.min(I, 0.78);
+    else if (r.wbal < r.wp * 0.18 && rem > 300) I = Math.min(I, 1.0);
+  }
+  const Pfree = r.ftp * I;
+  let lead = null, ldz = 14, wheel = null, wdz = 16;
+  for (const o of G.riders) {
+    if (o === r) continue;
+    const dz = o.z - r.z, dx = Math.abs(o.x - r.x);
+    if (dz > 0.2 && dz < ldz && dx < 0.9) { ldz = dz; lead = o; }
+    if (dz > 1 && dz < wdz && dx < 2.2 && o.crashT <= 0) { wdz = dz; wheel = o; }
+  }
+  let P = Pfree, tx = r.lane;
+  const wantPass = !r.done && (r.attackT > 0 || r.moveUp > 0 || rem < 260 || (lead && (lead.bonk || lead.crashT > 0 || lead.done)));
+  if (wheel && !wantPass && !r.done) tx = wheel.x;
+  if (lead && ldz < 3.4) {
+    let passX = null;
+    if (wantPass) passX = passSide(r, lead);
+    if (passX !== null) tx = passX;
+    else P = Math.min(P, powerFor(r, lead.v + (ldz - 2.0) * 0.9));
+  }
+  r.brake = 0;
+  const vl = curveLimit(r, r.grip);
+  if (r.v > vl) { P = 0; r.brake = clamp((r.v - vl) * 0.9, 0, 1); }
+  r.P += (P - r.P) * Math.min(1, dt * 5);
+  lateral(r, tx, dt);
+}
+function passSide(r, lead) {
+  const opts = [lead.x - 1.05, lead.x + 1.05].filter(v => Math.abs(v) < ROAD_W - 0.6)
+    .sort((a, b) => Math.abs(a - r.lane) - Math.abs(b - r.lane));
+  for (const v of opts) {
+    let free = true;
+    for (const o of G.riders) { if (o === r || o === lead) continue; const dz = o.z - r.z; if (dz > -1.5 && dz < 4.5 && Math.abs(o.x - v) < 0.7) { free = false; break; } }
+    if (free) return v;
+  }
+  return null;
+}
+function lateral(r, tx, dt) {
+  tx = clamp(tx, -ROAD_W + 0.7, ROAD_W - 0.7);
+  r.latV = clamp((tx - r.x) * 1.5, -1.8, 1.8);
+  r.x += r.latV * dt;
+}
+function triggerEvents() {
+  const evs = STAGE.events;
+  if (G.evIdx >= evs.length || G.mode !== 'race') return;
+  const ev = evs[G.evIdx];
+  let lz = 0; for (const r of G.riders) if (!r.isPlayer && !r.done) lz = Math.max(lz, r.z);
+  if (lz < ev.z) return;
+  G.evIdx++;
+  const cands = G.riders.filter(r => !r.isPlayer && !r.done && !r.bonk && r.type === ev.type && lz - r.z < 30);
+  if (!cands.length) return;
+  cands.sort((a, b) => b.wbal - a.wbal);
+  const a = cands[0];
+  a.attackT = ev.dur; a.attackI = ev.I;
+  for (const o of G.riders) if (!o.isPlayer && o !== a && !o.bonk && Math.abs(o.z - a.z) < 20 && Math.random() < ev.follow) { o.attackT = ev.dur * 0.8; o.attackI = ev.I * 0.97; }
+  if (Math.abs(a.z - G.player.z) < 300) showHintText(`${a.name} 发起进攻！`);
+  hint('attack');
+}
+
+/* ============ 碰撞 ============ */
+function separate() {
+  const R = G.riders;
+  for (let i = 0; i < R.length; i++) for (let j = i + 1; j < R.length; j++) {
+    const a = R[i], b = R[j];
+    if (a.crashT > 0 || b.crashT > 0) continue;
+    const dz = b.z - a.z, dx = b.x - a.x;
+    if (Math.abs(dz) >= RIDER_L || Math.abs(dx) >= RIDER_W) continue;
+    if (Math.abs(dz) < 0.75) {
+      const push = (RIDER_W - Math.abs(dx)) * 0.5 * (dx >= 0 ? 1 : -1);
+      a.x -= push; b.x += push;
+      if (a.isPlayer || b.isPlayer) G.shake = Math.max(G.shake, 0.15);
+    } else {
+      const back = dz > 0 ? a : b, front = dz > 0 ? b : a;
+      const rel = back.v - front.v;
+      back.z = front.z - RIDER_L;
+      if (back.isPlayer && rel > 1.0 && G.mode === 'race') {
+        if (rel > 5) crash(back, Math.sign(back.x - front.x) || 1);
+        else { G.shake = Math.max(G.shake, 0.5); sfxBump(Math.min(1, rel / 4)); hint('bump'); back.x += (back.x >= front.x ? 1 : -1) * 0.15; }
+      }
+      if (back.v > front.v) back.v = Math.max(0, front.v - (rel > 1 ? 0.4 : 0));
+    }
+  }
+}
+
+/* ============ 比赛流程 ============ */
+function startStage(idx, demo, z0) {
+  G.stageIdx = idx; STAGE = STAGES[idx];
+  buildCourse(STAGE);
+  PALC = compilePal(PAL[STAGE.pal]);
+  buildBG();
+  placeRiders(z0 || 0, demo ? 11 : 9.5);
+  G.t = 0; G.evIdx = 0; G.marks = {}; G.order = []; G.crowdNear = 0; G.parts = []; G.shake = 0; G.flash = 0; G.finT = 0;
+  G.mode = demo ? 'demo' : 'intro';
+  if (demo) for (const r of G.riders) { r.v = STAGE.key === 'col' ? 6 : 11; pickGear(r); }
+  camera(1);
+  $('#hSt').textContent = `第 ${idx + 1} 站`; $('#hStN').textContent = STAGE.name;
+  drawProfile(true);
+}
+function newTour() {
+  G.gc = {}; for (const d of [PLAYER, ...RIVALS]) G.gc[d.name] = { t: 0, b: 0, jersey: d.jersey[0] };
+  G.hints = {}; G.wins = 0;
+  startStage(0, false);
+  showIntro();
+}
+function beginRace() {
+  hideCard(); audioInit();
+  G.mode = 'count'; G.countT = 3.4; G.rt = 0;
+  document.body.classList.add('playing');
+  updateHUD(true);
+}
+function playerFinished() {
+  G.mode = 'finish'; G.finT = 0;
+  const pos = G.order.indexOf(G.player) + 1;
+  sfxFinish(pos === 1);
+  bigText(pos === 1 ? '赢了！' : `第 ${pos} 名`, fmtT(G.player.time));
+}
+function finishRemaining() {
+  for (const r0 of G.riders) {
+    if (r0.done) continue;
+    const r = Object.assign({}, r0); let t = G.t, guard = 0;
+    r.draft = 0.22; r.isPlayer = false;
+    while (r.z < FINISH && guard++ < 30000) {
+      const s = segAt(r.z);
+      let I = STAGE.plan(r, FINISH - r.z, s.g) * r.form; if (r.bonk) I = Math.min(I, 0.78);
+      if (r0.isPlayer) I = r0.crashT > 0 ? 0.8 : 0.85;
+      r.P = r.ftp * I; r.brake = 0;
+      const vl = curveLimit(r, r.grip); if (r.v > vl) { r.P = 0; r.brake = clamp((r.v - vl) * 0.9, 0, 1); }
+      physics(r, 0.1); t += 0.1;
+    }
+    r0.time = t - (r.z - FINISH) / Math.max(r.v, 1); r0.done = true;
+  }
+}
+function completeStage() {
+  finishRemaining();
+  const res = G.riders.slice().sort((a, b) => a.time - b.time).map((r, i) => ({
+    name: r.name, isPlayer: r.isPlayer, time: r.time, bonus: BONUS[i] || 0, jersey: r.jersey[0], type: r.type }));
+  G.gcPrev = JSON.parse(JSON.stringify(G.gc));
+  for (const x of res) { G.gc[x.name].t += x.time; G.gc[x.name].b += x.bonus; }
+  G.lastRes = res;
+  if (res[0].isPlayer) G.wins++;
+  G.mode = 'result';
+  document.body.classList.remove('playing');
+  hideHint(); $('#warn').classList.remove('show');
+  if (G.stageIdx === STAGES.length - 1) showFinal(); else showResult();
+}
+function gcTable() {
+  return Object.entries(G.gc).map(([name, v]) => ({ name, total: v.t - v.b, jersey: v.jersey, isPlayer: name === PLAYER.name }))
+    .sort((a, b) => a.total - b.total);
+}
+
+/* ============ 每一步 ============ */
+function step(dt) {
+  if (G.paused) return;
+  G.rt += dt;
+  if (G.mode === 'intro' || G.mode === 'result') { stepParts(dt); return; }
+  if (G.mode === 'count') {
+    const before = Math.ceil(G.countT);
+    G.countT -= dt;
+    const now = Math.ceil(G.countT);
+    if (now !== before && now >= 1 && now <= 3) { bigText(String(now), ''); sfxBeep(false); }
+    if (G.countT <= 0) { G.mode = 'race'; G.t = 0; G.rt = 0; bigText('出发！', STAGE.name); sfxBeep(true); }
+  }
+  if (G.mode === 'race' || G.mode === 'finish') G.t += dt;
+  computeDrafts();
+  const p = G.player;
+  for (const r of G.riders) { if (r.isPlayer) playerControl(r, dt); else aiControl(r, dt); }
+  for (const r of G.riders) physics(r, dt);
+  separate();
+  if (G.mode === 'race' || G.mode === 'finish') {
+    for (const r of G.riders) if (!r.done && r.z >= FINISH) {
+      r.done = true; r.time = G.t - (r.z - FINISH) / Math.max(r.v, 1); G.order.push(r);
+      if (r.isPlayer) playerFinished();
+    }
+  }
+  triggerEvents();
+  playerChecks(dt);
+  camera(dt);
+  stepParts(dt);
+  G.flash = Math.max(0, G.flash - dt * 1.6);
+  if (G.mode === 'demo' && p.z > FINISH - 160) startStage(G.stageIdx, true, STAGE.demoZ);
+  if (G.mode === 'finish') { G.finT += dt; if (G.finT > 3.4) completeStage(); }
+}
+function camera(dt) {
+  const p = G.player;
+  CAMR.z = p.z - CAM.back;
+  CAMR.x += (p.x * 0.72 - CAMR.x) * Math.min(1, dt * 5);
+  CAMR.y = roadY(p.z) + CAM.h;
+  const pitch = (roadY(p.z + 40) - roadY(p.z)) / 40;
+  CAMR.pitch += (pitch - CAMR.pitch) * Math.min(1, dt * 2);
+  CAMR.roll += (p.lean * 0.16 - CAMR.roll) * Math.min(1, dt * 4);
+  G.shake = Math.max(0, G.shake - dt * 2.2);
+}
+
+/* ============ 特效粒子（屏幕空间） ============ */
+function stepParts(dt) {
+  const p = G.player; if (!p) return;
+  const live = G.mode === 'race' || G.mode === 'demo' || G.mode === 'finish' || G.mode === 'count';
+  if (live) {
+    const v = p.v, wind = segAt(p.z).w;
+    const rate = Math.max(0, v - 12) * 2.2 + wind * 3;
+    let n = rate * dt; while (n > 0) { if (Math.random() < n) spawnStreak(); n -= 1; }
+    if (p.draft > 0.12 && p.draftFrom && p.draftFrom.ss > 0) {
+      let m = p.draft * 26 * dt; while (m > 0) { if (Math.random() < m) spawnDraft(p.draftFrom); m -= 1; }
+    }
+    if (Math.abs(p.x) > ROAD_W + 0.2 && v > 3 && Math.random() < dt * 20) spawnDust(p);
+  }
+  for (const q of G.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += (q.g || 0) * dt; q.life -= dt; }
+  G.parts = G.parts.filter(q => q.life > 0 && q.x > -50 && q.x < W + 50 && q.y < H + 50);
+}
+function spawnStreak() {
+  const a = rand(0, TAU), r0 = rand(0.12, 0.3) * Math.max(W, H);
+  const x = CX + Math.cos(a) * r0, y = HORp + Math.sin(a) * r0 * 0.75;
+  const sp = rand(900, 1500);
+  G.parts.push({ k: 'streak', x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp * 0.75, life: 0.5, max: 0.5 });
+}
+function spawnDraft(o) {
+  const sd = Math.random() < 0.5 ? -1 : 1;
+  const x = o.sx + sd * o.ss * rand(0.25, 0.4), y = o.sy - o.ss * rand(0.5, 1.5);
+  G.parts.push({ k: 'air', x, y, vx: sd * rand(140, 260), vy: rand(80, 180), life: 0.55, max: 0.55, sd });
+}
+function spawnDust(p) {
+  const x = p.sx + rand(-0.2, 0.2) * p.ss, y = p.sy;
+  G.parts.push({ k: 'dust', x, y, vx: rand(-80, 80), vy: rand(-90, -30), g: 200, life: 0.6, max: 0.6, r: rand(3, 7) });
+}
+
+/* ============ 背景（远山全景，一整圈） ============ */
+function compilePal(P) {
+  const o = {};
+  for (const k of ['grass', 'sand', 'sea', 'gravel', 'forest', 'rock', 'road']) o[k] = P[k].map(hex);
+  o.line = hex(P.line); o.haze = hex(P.haze); o.P = P;
+  HZ = o.haze;
+  return o;
+}
+function ridge(u, seed, oct) {
+  let v = 0, a = 1, sum = 0;
+  for (const k of oct) { v += Math.sin(TAU * k * u + seed * k * 1.37 + k * k * 0.31) * a; sum += a; a *= 0.58; }
+  return v / sum;
+}
+function buildBG() {
+  const P = PAL[STAGE.pal];
+  panoW = Math.ceil(TAU * F);
+  const ph = Math.ceil(HOR + 6), pd = Math.min(DPR, 1.25);
+  pano = document.createElement('canvas'); pano.width = Math.ceil(panoW * pd); pano.height = Math.ceil(ph * pd);
+  const x = pano.getContext('2d'); x.setTransform(pd, 0, 0, pd, 0, 0);
+  const R = rng(STAGE.seed * 7 + 1);
+  // 云
+  for (let i = 0; i < 22; i++) {
+    const cx = R() * panoW, cy = HOR * (0.12 + R() * 0.5), w = (80 + R() * 220) * F / 650;
+    for (let j = 0; j < 7; j++) {
+      const bx = cx + (R() - 0.5) * w, by = cy + (R() - 0.5) * w * 0.12, br = w * (0.16 + R() * 0.18);
+      for (const dx of [-panoW, 0, panoW]) {
+        const g = x.createRadialGradient(bx + dx, by, 0, bx + dx, by, br);
+        g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+        x.fillStyle = g; x.beginPath(); x.ellipse(bx + dx, by, br, br * 0.42, 0, 0, TAU); x.fill();
+      }
+    }
+  }
+  // 远山一层层，越近越低越深
+  const hazeRGB = hex(P.haze);
+  P.layers.forEach((L, li) => {
+    const amp = L.amp * H, base = HOR + 3;
+    const pts = [];
+    for (let px = 0; px <= panoW; px += 3) {
+      const u = px / panoW;
+      let h = ridge(u, L.seed, L.oct) * 0.5 + 0.5;
+      if (L.peaky) h = Math.pow(h, 1.7);
+      let m = 1;
+      if (L.mask === 'right') m = smooth(-0.1, 0.4, Math.sin(u * TAU));
+      if (L.mask === 'left') m = smooth(0.15, 0.6, -Math.sin(u * TAU)) * (ridge(u, 99, [7, 13]) > -0.1 ? 1 : 0.15);
+      pts.push(base - (h * 0.85 + 0.15) * amp * m);
+    }
+    const path = () => { x.beginPath(); x.moveTo(0, ph); pts.forEach((y, i) => x.lineTo(i * 3, y)); x.lineTo(panoW, ph); x.closePath(); };
+    if (L.snow) {
+      const g = x.createLinearGradient(0, base - amp, 0, base);
+      g.addColorStop(0, L.snow); g.addColorStop(0.2, L.snow); g.addColorStop(0.3, L.c); g.addColorStop(1, L.c);
+      x.fillStyle = g;
+    } else x.fillStyle = L.c;
+    path(); x.fill();
+    if (L.trees) {
+      x.fillStyle = L.trees;
+      for (let i = 0; i < pts.length; i += 1) {
+        if (R() < 0.5) continue;
+        const tx = i * 3 + R() * 3, ty = pts[i] + R() * 4, th = (5 + R() * 7) * F / 650;
+        x.beginPath(); x.moveTo(tx, ty - th); x.lineTo(tx - th * 0.32, ty + 1); x.lineTo(tx + th * 0.32, ty + 1); x.fill();
+      }
+    }
+    // 每层之间压一层雾，拉出纵深
+    const mg = x.createLinearGradient(0, base - amp * 0.9, 0, base);
+    const a1 = li === P.layers.length - 1 ? 0.1 : 0.35;
+    mg.addColorStop(0, `rgba(${hazeRGB},0)`); mg.addColorStop(1, `rgba(${hazeRGB},${a1})`);
+    x.fillStyle = mg; x.fillRect(0, base - amp, panoW, amp + 6);
+  });
+  // 天空和地面渐变
+  skyG = ctx.createLinearGradient(0, 0, 0, HOR);
+  skyG.addColorStop(0, P.sky[0]); skyG.addColorStop(0.55, P.sky[1]); skyG.addColorStop(1, P.sky[2]);
+  groundG = ctx.createLinearGradient(0, HOR, 0, H);
+  groundG.addColorStop(0, P.haze); groundG.addColorStop(0.08, P.ground[0]); groundG.addColorStop(1, P.ground[1]);
+}
+function buildVignette() {
+  vigC = document.createElement('canvas'); vigC.width = 256; vigC.height = 256;
+  const x = vigC.getContext('2d'), g = x.createRadialGradient(128, 128, 60, 128, 128, 182);
+  g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
+  x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+}
+function resize() {
+  DPR = Math.min(devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  F = Math.max(W * 0.45, H * 0.5);
+  HOR = H * (W > H ? 0.46 : 0.42);
+  const pc = $('#prof'); pc.width = 340 * DPR; pc.height = 58 * DPR;
+  if (STAGE) { buildBG(); drawProfile(true); }
+}
+
+/* ============ 渲染 ============ */
+let VIS = [];
+function render() {
+  const sh = G.shake;
+  CX = W / 2 + (Math.random() - 0.5) * sh * 16;
+  HORp = HOR + CAMR.pitch * F * 0.7 + (Math.random() - 0.5) * sh * 12;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const roll = clamp(CAMR.roll, -0.12, 0.12);
+  if (Math.abs(roll) > 0.002) {
+    ctx.translate(W / 2, H * 0.82); ctx.rotate(roll); ctx.scale(1.07, 1.07); ctx.translate(-W / 2, -H * 0.82);
+  }
+  drawBG();
+  project();
+  drawSprites();
+  drawParts();
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  drawOverlay();
+}
+function drawBG() {
+  const P = PALC.P;
+  ctx.fillStyle = skyG; ctx.fillRect(-W * 0.1, -H * 0.1, W * 1.2, HORp + H * 0.1 + 2);
+  const head = headAt(CAMR.z);
+  // 太阳
+  const sa = angWrap(P.sun[0] - head);
+  if (Math.abs(sa) < 1.3) {
+    const sx = CX + sa * F, sy = HORp - (HOR - H * P.sun[1]);
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, H * 0.45);
+    g.addColorStop(0, 'rgba(255,248,225,.95)'); g.addColorStop(0.06, 'rgba(255,240,200,.75)');
+    g.addColorStop(0.2, 'rgba(255,226,170,.22)'); g.addColorStop(1, 'rgba(255,220,160,0)');
+    ctx.fillStyle = g; ctx.fillRect(sx - H * 0.45, sy - H * 0.45, H * 0.9, H * 0.9);
+    ctx.fillStyle = P.sun[2]; ctx.beginPath(); ctx.arc(sx, sy, H * 0.028, 0, TAU); ctx.fill();
+  }
+  // 远山全景
+  let x0 = CX - head * F; x0 = ((x0 % panoW) + panoW) % panoW - panoW;
+  const ph = HOR + 6;
+  for (let x = x0; x < W * 1.1; x += panoW) ctx.drawImage(pano, x, HORp - HOR, panoW, ph);
+  ctx.fillStyle = groundG;
+  ctx.save(); ctx.translate(0, HORp - HOR); ctx.fillRect(-W * 0.1, HOR + 2, W * 1.2, H - HOR + H * 0.2); ctx.restore();
+}
+function quad(x1, y1, x2, y2, x3, y3, x4, y4) {
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4); ctx.closePath(); ctx.fill();
+}
+function project() {
+  VIS.length = 0;
+  const camZ = CAMR.z, base = clamp(Math.floor(camZ / SEG), 0, N - 1);
+  const pct = (camZ - base * SEG) / SEG;
+  let x = 0, dx = -SEGS[base].c * pct, maxy = H * 1.2;
+  const far = DRAW * SEG, hk = PALC.P.hazeK;
+  for (let n = 0; n < DRAW; n++) {
+    const s = SEGS[base + n]; if (!s) break;
+    const z1r = s.z - camZ, z2 = z1r + SEG;
+    s.wx = x; s.wdx = dx;
+    if (z2 <= NEAR) { x += dx; dx += s.c; continue; }
+    const z1 = Math.max(NEAR, z1r);
+    const y1w = z1r < NEAR ? roadY(camZ + NEAR) : s.y;
+    const s1 = F / z1, s2 = F / z2;
+    s.s1 = s1; s.s2 = s2;
+    s.x1 = CX + s1 * (x - CAMR.x); s.y1 = HORp - s1 * (y1w - CAMR.y);
+    s.x2 = CX + s2 * (x + dx - CAMR.x); s.y2 = HORp - s2 * (s.y + s.g * SEG - CAMR.y);
+    s.near = z1r < NEAR;
+    x += dx; dx += s.c;
+    s.fog = clamp(Math.pow(Math.max(0, z1r) / far, 1.25), 0, 1) * hk;
+    s.clip = maxy;
+    VIS.push(s);
+    if (s.y2 >= maxy || s.y2 >= s.y1) continue;
+    drawSegment(s);
+    maxy = s.y2;
+  }
+}
+function drawSegment(s) {
+  const P = PALC; FK = s.fog;
+  const x1 = s.x1, y1 = s.y1 + 0.5, w1 = s.s1, x2 = s.x2, y2 = s.y2 - 0.5, w2 = s.s2;
+  const alt = (s.i >> 1) & 1;
+  const lim = v => clamp(v, -W * 0.5, W * 1.5);
+  for (const sd of [-1, 1]) {
+    const bands = TERRAIN[sd < 0 ? s.L : s.R];
+    let a = ROAD_W;
+    for (const [bw, m] of bands) {
+      const b = bw === Infinity ? 2000 : a + bw;
+      ctx.fillStyle = fc(P[m][alt]);
+      quad(x1 + sd * a * w1, y1, lim(x1 + sd * b * w1), y1, lim(x2 + sd * b * w2), y2, x2 + sd * a * w2, y2);
+      a = b;
+    }
+  }
+  ctx.fillStyle = fc(P.road[alt]);
+  quad(x1 - ROAD_W * w1, y1, x1 + ROAD_W * w1, y1, x2 + ROAD_W * w2, y2, x2 - ROAD_W * w2, y2);
+  // 白边线、中间虚线
+  ctx.fillStyle = fc(P.line);
+  for (const sd of [-1, 1]) {
+    const o = ROAD_W - 0.3, lw = 0.13;
+    quad(x1 + sd * o * w1, y1, x1 + sd * (o + lw) * w1, y1, x2 + sd * (o + lw) * w2, y2, x2 + sd * o * w2, y2);
+  }
+  if (s.i % 4 < 2) quad(x1 - 0.06 * w1, y1, x1 + 0.06 * w1, y1, x2 + 0.06 * w2, y2, x2 - 0.06 * w2, y2);
+  if (s.finish) {
+    const cols = 12, ym = (y1 + y2) / 2, xm = (x1 + x2) / 2, wm = (w1 + w2) / 2;
+    for (let row = 0; row < 2; row++) for (let c = 0; c < cols; c++) {
+      ctx.fillStyle = (c + row) % 2 ? '#111' : '#fff';
+      const a = -ROAD_W + c * (2 * ROAD_W / cols), b = a + 2 * ROAD_W / cols;
+      const [ya, yb, xa, xb, wa, wb] = row === 0 ? [y1, ym, x1, xm, w1, wm] : [ym, y2, xm, x2, wm, w2];
+      quad(xa + a * wa, ya, xa + b * wa, ya, xb + b * wb, yb, xb + a * wb, yb);
+    }
+  }
+  if (s.paint && y1 - y2 > 2) {
+    const tw = 3.4 * (w1 + w2) / 2, th = (y1 - y2) * 0.85;
+    ctx.save();
+    ctx.translate((x1 + x2) / 2 + 0.9 * (w1 + w2) / 2, (y1 + y2) / 2);
+    ctx.font = '900 100px "PingFang SC","Noto Sans SC",sans-serif';
+    const m = ctx.measureText(s.paint).width || 100;
+    ctx.scale(tw / m, th / 100);
+    ctx.fillStyle = `rgba(255,255,255,${0.78 * (1 - FK)})`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(s.paint, 0, 0);
+    ctx.restore();
+  }
+}
+function drawSprites() {
+  const bucket = new Map();
+  for (const r of G.riders) {
+    r.ss = 0;
+    if (r.z - CAMR.z < NEAR + 0.6) continue;
+    const i = Math.floor(r.z / SEG);
+    if (!bucket.has(i)) bucket.set(i, []);
+    bucket.get(i).push(r);
+  }
+  for (let n = VIS.length - 1; n >= 0; n--) {
+    const s = VIS[n];
+    const clipping = s.clip < H;
+    if (clipping) { ctx.save(); ctx.beginPath(); ctx.rect(-W, -H, W * 3, s.clip + H); ctx.clip(); }
+    FK = s.fog;
+    if (!s.near) {
+      if (s.rail) drawRails(s);
+      if (s.L === 'rockwall' || s.R === 'rockwall') drawWalls(s);
+      for (const sp of s.spr) {
+        const x = s.x1 + sp.off * s.s1;
+        if (sp.t !== 'arch' && (x < -s.s1 * 14 || x > W + s.s1 * 14)) continue;
+        drawSprite(sp, x, s.y1 - (sp.lift || 0) * s.s1, s.s1, s);
+      }
+    }
+    const rs = bucket.get(s.i);
+    if (rs) {
+      rs.sort((a, b) => b.z - a.z);
+      for (const r of rs) {
+        const zr = r.z - CAMR.z, sc = F / zr, f = (r.z - s.z) / SEG;
+        const wx = s.wx + s.wdx * f;
+        r.sx = CX + sc * (wx + r.x - CAMR.x); r.sy = HORp - sc * (roadY(r.z) - CAMR.y); r.ss = sc;
+        if (r.sx < -sc * 2 || r.sx > W + sc * 2) continue;
+        FK = clamp(Math.pow(zr / (DRAW * SEG), 1.25), 0, 1) * PALC.P.hazeK;
+        const nearFade = r.isPlayer ? 1 : clamp((zr - 1.2) / (CAM.back - 1.4), 0.22, 1);   // 镜头和自己之间的车手半透明，别挡视线
+        drawRider(r, r.sx, r.sy, sc, (1 - FK * 0.6) * nearFade);
+        if (!r.isPlayer && zr < 60 && zr > 5 && G.mode !== 'demo') nameTag(r, zr);
+      }
+    }
+    if (clipping) ctx.restore();
+  }
+}
+function nameTag(r, zr) {
+  const a = clamp((60 - zr) / 20, 0, 1) * clamp((zr - 5) / 4, 0, 1);
+  if (a <= 0.02) return;
+  const y = r.sy - r.ss * 1.85 - 10;
+  ctx.save(); ctx.globalAlpha = a;
+  ctx.font = '700 12px "PingFang SC","Noto Sans SC",sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'bottom';
+  const atk = r.attackT > 0 && !r.done, bonk = r.bonk;
+  const label = r.name + (atk ? ' · 进攻' : bonk ? ' · 爆了' : '');
+  const w = ctx.measureText(label).width + 16;
+  ctx.fillStyle = atk ? 'rgba(226,56,44,.85)' : 'rgba(12,16,26,.55)';
+  ctx.beginPath(); ctx.roundRect(r.sx - w / 2, y - 20, w, 20, 10); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.fillText(label, r.sx, y - 4);
+  ctx.restore();
+}
+function drawRails(s) {
+  const o = ROAD_W + 0.95, hgt = 0.78;
+  for (const sd of [-1, 1]) {
+    if (!(s.rail & (sd < 0 ? 1 : 2))) continue;
+    const ax = s.x1 + sd * o * s.s1, ay = s.y1, bx = s.x2 + sd * o * s.s2, by = s.y2;
+    ctx.fillStyle = fc(COL.railD);
+    ctx.fillRect(ax - 0.06 * s.s1, ay - hgt * s.s1, 0.12 * s.s1, hgt * s.s1);
+    ctx.fillStyle = fc(COL.rail);
+    quad(ax, ay - hgt * s.s1, bx, by - hgt * s.s2, bx, by - (hgt - 0.3) * s.s2, ax, ay - (hgt - 0.3) * s.s1);
+  }
+}
+
+function drawWalls(s) {
+  const o = ROAD_W + WALL.off, o2 = o + WALL.lean, h = WALL.h, alt = (s.i >> 1) & 1;
+  for (const sd of [-1, 1]) {
+    if ((sd < 0 ? s.L : s.R) !== 'rockwall') continue;
+    ctx.fillStyle = fc(COL.rock[alt ? 0 : 2]);
+    quad(s.x1 + sd * o * s.s1, s.y1, s.x2 + sd * o * s.s2, s.y2, s.x2 + sd * o2 * s.s2, s.y2 - h * s.s2, s.x1 + sd * o2 * s.s1, s.y1 - h * s.s1);
+    ctx.fillStyle = fc(COL.rock[1]);
+    const t = 0.35;
+    quad(s.x1 + sd * o2 * s.s1, s.y1 - h * s.s1, s.x2 + sd * o2 * s.s2, s.y2 - h * s.s2,
+      s.x2 + sd * (o2 + 0.6) * s.s2, s.y2 - (h + t) * s.s2, s.x1 + sd * (o2 + 0.6) * s.s1, s.y1 - (h + t) * s.s1);
+  }
+}
+
+/* ---------- 景物 ---------- */
+function drawSprite(sp, x, y, s, seg) {
+  const c = ctx, k = s * (sp.sz || 1);
+  void seg;
+  if (sp.t === 'arch') return drawArch(sp, seg);
+  if (sp.t === 'board') return drawBoard(sp, x, y, s);
+  if (k < 0.25) return;
+  c.save(); c.translate(x, y); c.scale(k, -k);
+  const R = rng(Math.floor((sp.seed || 0.5) * 1e6));
+  switch (sp.t) {
+    case 'tree': {
+      c.fillStyle = fc(COL.trunk); c.fillRect(-0.18, 0, 0.36, 2.4);
+      const blobs = [[0, 3.6, 1.7], [-1.0, 3.0, 1.2], [1.0, 3.1, 1.3], [0.3, 4.7, 1.2], [-0.5, 4.3, 1.0]];
+      blobs.forEach(([bx, by, br], i) => { c.fillStyle = fc(COL.leaf[i % 3]); c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill(); });
+      c.fillStyle = fc(COL.leaf[3]); c.beginPath(); c.arc(-0.4, 4.3, 0.7, 0, TAU); c.fill();
+      break;
+    }
+    case 'palm': {
+      const lean = (R() - 0.5) * 2.2, h = 6 + R() * 2.5;
+      c.strokeStyle = fc(COL.trunk); c.lineWidth = 0.34; c.lineCap = 'round';
+      c.beginPath(); c.moveTo(0, 0); c.quadraticCurveTo(lean * 0.2, h * 0.6, lean, h); c.stroke();
+      c.lineWidth = 0.22;
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * TAU + R(), len = 2.6 + R();
+        const ex = lean + Math.cos(a) * len, ey = h + Math.sin(a) * len * 0.35 - 0.9;
+        c.strokeStyle = fc(COL.palm[i % 2]);
+        c.beginPath(); c.moveTo(lean, h); c.quadraticCurveTo(lean + Math.cos(a) * len * 0.5, h + 0.9, ex, ey); c.stroke();
+      }
+      c.fillStyle = fc(COL.trunkD); c.beginPath(); c.arc(lean, h - 0.2, 0.35, 0, TAU); c.fill();
+      break;
+    }
+    case 'pine': {
+      const h = sp.h || 8;
+      c.fillStyle = fc(COL.trunkD); c.fillRect(-0.16, 0, 0.32, h * 0.18);
+      const tiers = [[h * 0.15, h * 0.62, h * 0.24], [h * 0.38, h * 0.85, h * 0.18], [h * 0.6, h, h * 0.12]];
+      for (const [b0, t0, wd] of tiers) {
+        c.fillStyle = fc(COL.pine[1]); c.beginPath(); c.moveTo(-wd, b0); c.lineTo(0, t0); c.lineTo(wd, b0); c.fill();
+        c.fillStyle = fc(COL.pine[2]); c.beginPath(); c.moveTo(0, b0 - wd * 0.12); c.lineTo(0, t0); c.lineTo(wd, b0); c.fill();
+      }
+      break;
+    }
+    case 'cypress': {
+      c.fillStyle = fc(COL.trunkD); c.fillRect(-0.12, 0, 0.24, 0.8);
+      c.fillStyle = fc(COL.cypress[0]); c.beginPath(); c.ellipse(0, 4, 0.85, 3.6, 0, 0, TAU); c.fill();
+      c.fillStyle = fc(COL.cypress[1]); c.beginPath(); c.ellipse(-0.25, 4.3, 0.42, 3.0, 0, 0, TAU); c.fill();
+      break;
+    }
+    case 'bush': {
+      [[-0.6, 0.5, 0.7], [0.5, 0.55, 0.75], [0, 0.9, 0.7]].forEach(([bx, by, br], i) => {
+        c.fillStyle = fc(COL.bush[i % 2]); c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill();
+      });
+      break;
+    }
+    case 'rock': {
+      c.fillStyle = fc(COL.rock[0]); c.beginPath();
+      for (let i = 0; i < 7; i++) { const a = Math.PI * i / 6, rr = 0.8 + R() * 0.7; c.lineTo(Math.cos(a) * rr * 1.3, Math.sin(a) * rr); }
+      c.fill();
+      c.fillStyle = fc(COL.rock[1]); c.beginPath(); c.moveTo(-0.7, 0.6); c.lineTo(-0.1, 1.2); c.lineTo(0.6, 0.8); c.lineTo(0, 0.5); c.fill();
+      break;
+    }
+    case 'house': {
+      const w = 5, h = 3.2;
+      c.fillStyle = fc(COL.wall); c.fillRect(-w / 2, 0, w, h);
+      c.fillStyle = fc(COL.wallS); c.fillRect(w / 2 - 1.2, 0, 1.2, h);
+      c.fillStyle = fc(COL.roof[sp.hue || 0]); c.beginPath(); c.moveTo(-w / 2 - 0.4, h); c.lineTo(0, h + 2); c.lineTo(w / 2 + 0.4, h); c.fill();
+      c.fillStyle = fc(COL.win); c.fillRect(-1.7, 1.2, 0.9, 1.0); c.fillRect(0.4, 1.2, 0.9, 1.0); c.fillRect(-0.4, 0, 0.8, 1.6);
+      break;
+    }
+    case 'umbrella': {
+      c.strokeStyle = fc(COL.white); c.lineWidth = 0.07; c.beginPath(); c.moveTo(0, 0); c.lineTo(0, 2.2); c.stroke();
+      const col = COL.fans[sp.hue % COL.fans.length];
+      for (let i = 0; i < 6; i++) {
+        const xa = -1.4 + i * 2.8 / 6, xb = xa + 2.8 / 6;
+        c.fillStyle = fc(i % 2 ? COL.white : col);
+        c.beginPath(); c.moveTo(0, 2.65); c.lineTo(xa, 2.15 + 0.12 * Math.cos(xa)); c.lineTo(xb, 2.15 + 0.12 * Math.cos(xb)); c.closePath(); c.fill();
+      }
+      c.fillStyle = fc(col); c.fillRect(-0.9, 0, 1.8, 0.06);
+      break;
+    }
+    case 'boat': {
+      const bob = Math.sin(G.rt * 1.3 + sp.seed * 9) * 0.15;
+      c.translate(0, bob);
+      c.fillStyle = fc(COL.dark); c.beginPath(); c.moveTo(-2, 0.6); c.lineTo(2.2, 0.6); c.lineTo(1.6, 0); c.lineTo(-1.6, 0); c.fill();
+      c.fillStyle = fc(COL.white); c.beginPath(); c.moveTo(0, 0.7); c.lineTo(0, 6); c.lineTo(1.9, 0.9); c.fill();
+      c.beginPath(); c.moveTo(-0.15, 0.9); c.lineTo(-0.15, 5); c.lineTo(-1.6, 0.9); c.fill();
+      break;
+    }
+    case 'fans': drawFans(sp, R); break;
+    case 'flag': {
+      c.strokeStyle = fc(COL.post); c.lineWidth = 0.06; c.beginPath(); c.moveTo(0, 0); c.lineTo(0, 3.6); c.stroke();
+      const col = COL.fans[sp.hue % COL.fans.length], t = G.rt * 4 + sp.seed * 10;
+      c.fillStyle = fc(col); c.beginPath(); c.moveTo(0, 3.6);
+      for (let i = 0; i <= 6; i++) c.lineTo(i * 0.28 * -sp.sd, 3.6 + Math.sin(t + i * 0.9) * 0.12);
+      for (let i = 6; i >= 0; i--) c.lineTo(i * 0.28 * -sp.sd, 2.7 + Math.sin(t + i * 0.9) * 0.12);
+      c.fill();
+      break;
+    }
+    case 'chev': {
+      c.fillStyle = fc(COL.post); c.fillRect(-0.05, 0, 0.1, 0.9);
+      c.fillStyle = fc(COL.yel); c.fillRect(-0.55, 0.9, 1.1, 0.6);
+      c.strokeStyle = fc(COL.dark); c.lineWidth = 0.12; c.lineJoin = 'miter';
+      for (let i = -1; i <= 1; i++) { const d = -sp.dir; c.beginPath(); c.moveTo(i * 0.32 - d * 0.1, 1.38); c.lineTo(i * 0.32 + d * 0.1, 1.2); c.lineTo(i * 0.32 - d * 0.1, 1.02); c.stroke(); }
+      break;
+    }
+  }
+  c.restore();
+}
+function drawFans(sp, R) {
+  const c = ctx, n = sp.n || 3;
+  for (let i = 0; i < n; i++) {
+    const px = (i - (n - 1) / 2) * 0.72 + (R() - 0.5) * 0.2, h = 1.55 + R() * 0.3;
+    const shirt = COL.fans[(R() * COL.fans.length) | 0], skin = COL.skin[(R() * 4) | 0];
+    const wave = Math.sin(G.rt * (5 + R() * 4) + i * 1.7 + sp.seed * 20);
+    c.fillStyle = fc(COL.dark); c.fillRect(px - 0.17, 0, 0.14, h * 0.5); c.fillRect(px + 0.03, 0, 0.14, h * 0.5);
+    c.fillStyle = fc(shirt); c.fillRect(px - 0.22, h * 0.48, 0.44, h * 0.36);
+    c.strokeStyle = fc(shirt); c.lineWidth = 0.11; c.lineCap = 'round';
+    const up = R() < 0.65;
+    for (const sd of [-1, 1]) {
+      c.beginPath(); c.moveTo(px + sd * 0.2, h * 0.8);
+      if (up) c.lineTo(px + sd * (0.38 + wave * 0.12), h * 1.12 + wave * sd * 0.08);
+      else c.lineTo(px + sd * 0.12 * (1 + wave * 0.5), h * 0.68);
+      c.stroke();
+    }
+    c.fillStyle = fc(skin); c.beginPath(); c.arc(px, h * 0.93, 0.13, 0, TAU); c.fill();
+  }
+}
+function drawArch(sp, s) {
+  const c = ctx, k = s.s1, x = s.x1, y = s.y1;
+  const o = ROAD_W + 0.8, top = 5.6, band = 1.1;
+  const kilo = sp.kind === 'kilo';
+  FK = s.fog;
+  c.fillStyle = fc(kilo ? hex('#c23128') : hex('#f2f2f2'));
+  c.fillRect(x - o * k - 0.3 * k, y - top * k, 0.6 * k, top * k);
+  c.fillRect(x + o * k - 0.3 * k, y - top * k, 0.6 * k, top * k);
+  c.fillStyle = fc(kilo ? hex('#e2382c') : hex('#ffffff'));
+  c.fillRect(x - (o + 0.4) * k, y - top * k, (o + 0.4) * 2 * k, band * k);
+  if (!kilo) {
+    const cell = 0.28 * k, cols = Math.ceil((o + 0.4) * 2 * k / cell);
+    for (let i = 0; i < cols; i++) for (let r = 0; r < 2; r++) {
+      if ((i + r) % 2) continue;
+      c.fillStyle = fc(COL.dark);
+      c.fillRect(x - (o + 0.4) * k + i * cell, y - (top - band) * k - (r + 1) * cell * 0.5, cell, cell * 0.5);
+    }
+  } else {
+    c.fillStyle = fc(hex('#e2382c'));
+    c.beginPath(); c.moveTo(x - 0.9 * k, y - (top - band) * k); c.lineTo(x + 0.9 * k, y - (top - band) * k); c.lineTo(x, y - (top - band - 1.1) * k); c.fill();
+  }
+  const fs = band * 0.62 * k;
+  if (fs > 4) {
+    c.fillStyle = kilo ? `rgba(255,255,255,${1 - FK})` : `rgba(24,26,30,${1 - FK})`;
+    c.font = `900 ${fs}px "PingFang SC","Noto Sans SC",sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(kilo ? '最后 1 公里' : 'FINISH · 终点', x, y - (top - band * (kilo ? 0.5 : 0.62)) * k);
+  }
+}
+function drawBoard(sp, x, y, s) {
+  const c = ctx;
+  c.fillStyle = fc(COL.post); c.fillRect(x - 0.05 * s, y - 2 * s, 0.1 * s, 2 * s);
+  c.fillStyle = fc(COL.white); c.fillRect(x - 0.8 * s, y - 2.7 * s, 1.6 * s, 0.85 * s);
+  c.fillStyle = fc(COL.red); c.fillRect(x - 0.8 * s, y - 2.7 * s, 1.6 * s, 0.14 * s);
+  const fs = 0.46 * s;
+  if (fs > 4) {
+    c.fillStyle = fc(COL.dark); c.font = `800 ${fs}px ui-sans-serif,system-ui,sans-serif`; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(sp.label, x, y - 2.22 * s);
+  }
+}
+
+/* ---------- 车手（从背后看） ---------- */
+function drawRider(r, x, y, s, alpha) {
+  const c = ctx;
+  c.save();
+  c.globalAlpha = alpha;
+  c.translate(x, y);
+  c.fillStyle = 'rgba(15,20,28,.24)';
+  c.beginPath(); c.ellipse(0, 0, 0.4 * s, 0.08 * s, 0, 0, TAU); c.fill();
+  c.rotate(r.lean);
+  c.scale(s, -s);   // 往下单位是米、y 轴朝上
+  const jer = r.jersey[0], acc = r.jersey[1];
+  if (s < 10) {   // 远处画个简版
+    c.fillStyle = '#1b1c20'; c.fillRect(-0.03, 0, 0.06, 0.7);
+    c.fillStyle = '#16181d'; c.fillRect(-0.15, 0.55, 0.3, 0.4);
+    c.fillStyle = jer; c.fillRect(-0.2, 0.9, 0.4, 0.45);
+    c.fillStyle = r.helmet; c.beginPath(); c.arc(0, 1.48, 0.12, 0, TAU); c.fill();
+    c.restore(); return;
+  }
+  const st = r.standK, th = r.crank, ped = r.P > 20 || st > 0.2;
+  const rock = st * Math.sin(th) * 0.13;
+  c.lineCap = 'round'; c.lineJoin = 'round';
+  // 车
+  c.save(); c.rotate(rock);
+  c.fillStyle = '#141519'; c.beginPath(); c.roundRect(-0.028, 0, 0.056, 0.7, 0.028); c.fill();
+  c.fillStyle = '#3b3f48'; c.beginPath(); c.roundRect(-0.016, 0.07, 0.032, 0.56, 0.016); c.fill();
+  c.fillStyle = '#b4bac3'; c.beginPath(); c.ellipse(0.04, 0.35, 0.032, 0.07, 0, 0, TAU); c.fill();
+  c.fillStyle = '#26282d'; c.fillRect(0.05, 0.2, 0.04, 0.12);
+  c.strokeStyle = r.frame; c.lineWidth = 0.036;
+  c.beginPath(); c.moveTo(-0.05, 0.35); c.lineTo(-0.014, 0.8); c.moveTo(0.05, 0.35); c.lineTo(0.014, 0.8); c.stroke();
+  c.fillStyle = '#e8473a'; c.fillRect(-0.025, 0.74, 0.05, 0.035);   // 尾灯
+  c.strokeStyle = '#1f2126'; c.lineWidth = 0.035;
+  c.beginPath(); c.moveTo(-0.22, 1.0); c.lineTo(0.22, 1.0); c.stroke();
+  c.restore();
+  // 腿
+  const hipY = 0.93 + st * 0.17, crankY = 0.31, bx = rock * 0.55;
+  for (const sd of [-1, 1]) {
+    const a = th + (sd > 0 ? 0 : Math.PI);
+    const footY = crankY + (ped ? 0.17 * Math.sin(a) : 0.17 * sd * 0.2);
+    const lift = (footY - crankY + 0.17) / 0.34;
+    const hx = sd * 0.085 + bx, fx = sd * 0.1 + rock * 0.2;
+    const kx = sd * (0.125 + lift * 0.035) + bx * 0.6, ky = lerp(0.5, 0.8, lift) + st * 0.1;
+    const mx = lerp(hx, kx, 0.55), my = lerp(hipY, ky, 0.55);
+    c.strokeStyle = '#17191e'; c.lineWidth = 0.15; c.beginPath(); c.moveTo(hx, hipY); c.lineTo(mx, my); c.stroke();
+    c.strokeStyle = r.skin; c.lineWidth = 0.12; c.beginPath(); c.moveTo(mx, my); c.lineTo(kx, ky); c.stroke();
+    c.lineWidth = 0.1; c.beginPath(); c.moveTo(kx, ky); c.lineTo(fx, footY + 0.12); c.stroke();
+    c.strokeStyle = '#f2f2f2'; c.lineWidth = 0.09; c.beginPath(); c.moveTo(fx, footY + 0.13); c.lineTo(fx, footY + 0.05); c.stroke();
+    c.fillStyle = r.isPlayer ? '#f4f4f4' : '#1d1f24';
+    c.beginPath(); c.roundRect(fx - 0.055, footY - 0.03, 0.11, 0.08, 0.03); c.fill();
+  }
+  // 躯干（前倾，从背后看是一块背）
+  const by = hipY - 0.02, sh = hipY + 0.4 - st * 0.04, tx = bx * 1.3;
+  c.fillStyle = '#17191e'; c.beginPath(); c.roundRect(-0.165 + bx, hipY - 0.07, 0.33, 0.12, 0.05); c.fill();
+  c.fillStyle = jer;
+  c.beginPath();
+  c.moveTo(-0.16 + bx, by); c.lineTo(0.16 + bx, by);
+  c.quadraticCurveTo(0.235 + tx, sh - 0.12, 0.22 + tx, sh); c.lineTo(-0.22 + tx, sh);
+  c.quadraticCurveTo(-0.235 + tx, sh - 0.12, -0.16 + bx, by);
+  c.fill();
+  c.fillStyle = acc; c.globalAlpha = alpha * 0.95;
+  c.beginPath(); c.moveTo(-0.205 + lerp(bx, tx, 0.6), by + 0.24); c.lineTo(0.205 + lerp(bx, tx, 0.6), by + 0.24);
+  c.lineTo(0.215 + lerp(bx, tx, 0.75), by + 0.31); c.lineTo(-0.215 + lerp(bx, tx, 0.75), by + 0.31); c.fill();
+  c.globalAlpha = alpha;
+  c.fillStyle = 'rgba(0,0,0,.16)';   // 口袋
+  for (let i = -1; i <= 1; i++) c.fillRect(i * 0.1 - 0.045 + bx, by + 0.02, 0.09, 0.07);
+  c.fillStyle = '#f7f7f2'; c.fillRect(-0.07 + bx, by + 0.1, 0.14, 0.09);   // 号码布
+  c.fillStyle = '#1b1c20'; c.fillRect(-0.04 + bx, by + 0.125, 0.025, 0.045); c.fillRect(0.012 + bx, by + 0.125, 0.025, 0.045);
+  c.fillStyle = 'rgba(0,0,0,.13)';   // 右侧背光
+  c.beginPath(); c.moveTo(0.02 + bx, by); c.lineTo(0.16 + bx, by); c.quadraticCurveTo(0.235 + tx, sh - 0.12, 0.22 + tx, sh); c.lineTo(0.06 + tx, sh); c.fill();
+  // 手臂
+  const handY = 1.0 + st * 0.06;
+  for (const sd of [-1, 1]) {
+    const shx = sd * 0.2 + tx, shy = sh - 0.03, hx = sd * 0.21, ex = sd * (0.27 - st * 0.03) + tx * 0.5, ey = lerp(shy, handY, 0.5);
+    c.strokeStyle = jer; c.lineWidth = 0.1; c.beginPath(); c.moveTo(shx, shy); c.lineTo(lerp(shx, ex, 0.6), lerp(shy, ey, 0.6)); c.stroke();
+    c.strokeStyle = r.skin; c.lineWidth = 0.075; c.beginPath(); c.moveTo(lerp(shx, ex, 0.6), lerp(shy, ey, 0.6)); c.lineTo(ex, ey); c.lineTo(hx, handY); c.stroke();
+    c.fillStyle = '#1d1f24'; c.beginPath(); c.arc(hx, handY, 0.04, 0, TAU); c.fill();
+  }
+  // 头盔
+  c.fillStyle = r.skin; c.fillRect(-0.045 + tx, sh - 0.01, 0.09, 0.07);
+  c.fillStyle = r.helmet; c.beginPath(); c.ellipse(tx, sh + 0.11, 0.125, 0.1, 0, 0, TAU); c.fill();
+  c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = 0.022;
+  for (let i = -1; i <= 1; i++) { c.beginPath(); c.moveTo(tx + i * 0.05, sh + 0.04); c.lineTo(tx + i * 0.06, sh + 0.17); c.stroke(); }
+  c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.ellipse(tx - 0.04, sh + 0.16, 0.05, 0.025, -0.3, 0, TAU); c.fill();
+  c.restore();
+}
+
+function drawParts() {
+  const p = G.player;
+  for (const q of G.parts) {
+    const a = q.life / q.max;
+    if (q.k === 'streak') {
+      ctx.strokeStyle = `rgba(255,255,255,${0.32 * a})`; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.lineTo(q.x - q.vx * 0.05, q.y - q.vy * 0.05); ctx.stroke();
+    } else if (q.k === 'air') {
+      ctx.strokeStyle = `rgba(220,250,255,${0.5 * a})`; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.moveTo(q.x, q.y); ctx.quadraticCurveTo(q.x - q.vx * 0.06, q.y - q.vy * 0.02, q.x - q.vx * 0.12, q.y - q.vy * 0.1); ctx.stroke();
+    } else if (q.k === 'dust') {
+      ctx.fillStyle = `rgba(200,185,155,${0.5 * a})`; ctx.beginPath(); ctx.arc(q.x, q.y, q.r * (2 - a), 0, TAU); ctx.fill();
+    }
+  }
+}
+function drawOverlay() {
+  const P = PALC.P, p = G.player;
+  if (P.tint) { ctx.fillStyle = P.tint; ctx.fillRect(0, 0, W, H); }
+  ctx.globalAlpha = 0.28; ctx.drawImage(vigC, -W * 0.08, -H * 0.08, W * 1.16, H * 1.16); ctx.globalAlpha = 1;
+  if (p && (G.mode === 'race' || G.mode === 'finish')) {
+    const low = 1 - p.wbal / p.wp;
+    if (low > 0.72 || p.bonk) {
+      const beat = Math.pow(Math.max(0, Math.sin(G.rt * TAU * p.hr / 120)), 6);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = (p.bonk ? 0.55 : (low - 0.72) * 1.6) * (0.55 + beat * 0.45);
+      ctx.filter = 'none';
+      const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
+      g.addColorStop(0, 'rgba(160,0,0,0)'); g.addColorStop(1, 'rgba(160,10,10,1)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); ctx.globalAlpha = 1;
+    }
+  }
+  if (G.flash > 0) { ctx.fillStyle = `rgba(255,255,255,${G.flash * 0.6})`; ctx.fillRect(0, 0, W, H); }
+}
+
+/* ============ 仪表 ============ */
+const hintEl = $('#hint'), card = $('#card'), bigEl = $('#big'), warnEl = $('#warn');
+let hudT = 0, hintT = 0, hintQ = [];
+function ranking() {
+  return G.riders.slice().sort((a, b) => (a.done && b.done) ? a.time - b.time : a.done ? -1 : b.done ? 1 : b.z - a.z);
+}
+function updateHUD(force) {
+  const p = G.player; if (!p) return;
+  $('#hSpd').textContent = (p.v * 3.6).toFixed(1);
+  $('#hPw').textContent = Math.round(p.P);
+  $('#hCad').textContent = Math.round(p.cadShow);
+  $('#cadW').classList.toggle('bad', p.cadShow > 0 && (p.cadShow < 70 || p.cadShow > 112));
+  $('#hGear').textContent = `${GEARS[p.gear][0]}×${GEARS[p.gear][1]}`;
+  $('#hGm').textContent = G.autoGear ? '自动' : '手动';
+  $('#hHr').textContent = Math.round(p.hr);
+  $('#hrW').classList.toggle('hot', p.hr > 182);
+  const gr = segAt(p.z).g * 100;
+  $('#hGr').textContent = (gr > 0.05 ? '+' : '') + gr.toFixed(1) + '%';
+  const rk = ranking(), pos = rk.indexOf(p) + 1;
+  $('#hRk').textContent = pos;
+  let gap = '';
+  if (G.mode === 'race' || G.mode === 'finish') {
+    if (pos === 1) { const o = rk[1]; gap = o ? `领先 ${Math.max(0, (p.z - o.z) / Math.max(o.v, 3)).toFixed(1)} 秒` : ''; }
+    else { const o = rk[0]; gap = o.done ? '第一已冲线' : `落后第一 ${Math.max(0, (o.z - p.z) / Math.max(p.v, 3)).toFixed(1)} 秒`; }
+  }
+  $('#hGap').textContent = gap;
+  const pct = p.wbal / p.wp;
+  $('#wpBar').style.width = (pct * 100).toFixed(1) + '%';
+  $('#wpTxt').textContent = p.bonk ? '爆了' : Math.round(pct * 100) + '%';
+  $('#dash').classList.toggle('low', pct < 0.25); $('#dash').classList.toggle('bonk', p.bonk);
+  const dr = $('#cDraft'); dr.classList.toggle('on', p.draft > 0.08);
+  dr.textContent = p.draft > 0.08 ? `跟车 · 风阻 −${Math.round(p.draft * 100)}%` : '没跟车';
+  const w = segAt(p.z).w, wc = $('#cWind'); wc.classList.toggle('on', w > 1); wc.style.display = w > 1 ? '' : 'none';
+  const rem = Math.max(0, FINISH - p.z);
+  $('#hRem').innerHTML = `距终点 <b>${(rem / 1000).toFixed(2)}</b> km`;
+  $('#hRemS').textContent = `距终点 ${(rem / 1000).toFixed(2)} km`;
+  // 急弯预警
+  let warn = '';
+  if (G.mode === 'race') {
+    const nc = nextCurve(p);
+    if (nc && p.v > nc.vc * 0.97 + 0.5) { warn = `前方急弯 · 建议 ${Math.round(nc.vc * 3.6 * 0.95)} km/h 以下`; if (nc.d < 60) hint('curve'); }
+  }
+  warnEl.textContent = warn; warnEl.classList.toggle('show', !!warn);
+}
+function drawProfile(full) {
+  const pc = $('#prof'), x = pc.getContext('2d');
+  if (!SEGS.length) return;
+  x.setTransform(DPR, 0, 0, DPR, 0, 0); x.clearRect(0, 0, 340, 58);
+  const zEnd = FINISH, n = Math.floor(zEnd / SEG);
+  let mn = 1e9, mx = -1e9; for (let i = 0; i <= n; i++) { mn = Math.min(mn, SEGS[i].y); mx = Math.max(mx, SEGS[i].y); }
+  const span = Math.max(mx - mn, 25);
+  const X = z => 6 + (z / zEnd) * 328, Y = y => 50 - ((y - mn) / span) * 38;
+  const g = x.createLinearGradient(0, 8, 0, 54); g.addColorStop(0, 'rgba(255,181,71,.55)'); g.addColorStop(1, 'rgba(255,181,71,.05)');
+  x.beginPath(); x.moveTo(X(0), 54);
+  for (let i = 0; i <= n; i += 2) x.lineTo(X(SEGS[i].z), Y(SEGS[i].y));
+  x.lineTo(X(zEnd), 54); x.closePath(); x.fillStyle = g; x.fill();
+  x.beginPath(); for (let i = 0; i <= n; i += 2) x[i ? 'lineTo' : 'moveTo'](X(SEGS[i].z), Y(SEGS[i].y));
+  x.strokeStyle = 'rgba(255,214,150,.9)'; x.lineWidth = 1.5; x.stroke();
+  x.fillStyle = '#fff'; x.fillRect(X(zEnd) - 1, 4, 2, 50);
+  for (let i = 0; i < 4; i++) { x.fillStyle = i % 2 ? '#111' : '#fff'; x.fillRect(X(zEnd) + 1, 4 + i * 3, 8, 3); }
+  if (!G.riders.length) return;
+  for (const r of G.riders) {
+    if (r.isPlayer) continue;
+    const z = Math.min(r.z, zEnd); x.fillStyle = 'rgba(255,255,255,.75)';
+    x.beginPath(); x.arc(X(z), Y(roadY(z)) - 1, 2.3, 0, TAU); x.fill();
+  }
+  const p = G.player, z = Math.min(p.z, zEnd);
+  x.fillStyle = '#ff5a1f'; x.strokeStyle = '#fff'; x.lineWidth = 1.5;
+  x.beginPath(); x.arc(X(z), Y(roadY(z)) - 1, 4.5, 0, TAU); x.fill(); x.stroke();
+}
+function hint(k, now) {
+  if (G.mode !== 'race' || G.hints[k] || CLEAN) return;
+  G.hints[k] = 1;
+  if (now) { hintQ.unshift(hintText(k)); hintT = 0; hintEl.classList.remove('show'); }
+  else hintQ.push(hintText(k));
+}
+function showHintText(t) { hintQ.unshift(t); hintT = 0; hintEl.classList.remove('show'); }
+function hideHint() { hintEl.classList.remove('show'); hintT = 0; hintQ = []; }
+function stepHint(dt) {
+  if (hintT > 0) { hintT -= dt; if (hintT <= 0) hintEl.classList.remove('show'); return; }
+  if (hintQ.length && G.mode === 'race') { hintEl.textContent = hintQ.shift(); hintEl.classList.add('show'); hintT = 4.2; }
+}
+let bigT = null;
+function bigText(t, sub, red) {
+  if (CLEAN) return;
+  bigEl.innerHTML = `${t}${sub ? `<small>${sub}</small>` : ''}`;
+  bigEl.className = ''; void bigEl.offsetWidth; bigEl.className = 'go' + (red ? ' red' : '');
+}
+
+/* ============ 卡片 ============ */
+function showCard(html, handlers) {
+  card.innerHTML = `<div class="panel">${html}</div>`;
+  card.classList.add('show');
+  card.querySelectorAll('button[data-a]').forEach(b => b.addEventListener('click', e => { e.stopPropagation(); audioInit(); handlers[b.dataset.a](); }));
+}
+function hideCard() { card.classList.remove('show'); }
+function profileSVG(st, w, h, stroke) {
+  const segs = SEGS;
+  const saveS = SEGS, saveN = N, saveF = FINISH;
+  buildCourse(st);
+  const n = Math.floor(st.finish / SEG);
+  let mn = 1e9, mx = -1e9; for (let i = 0; i <= n; i++) { mn = Math.min(mn, SEGS[i].y); mx = Math.max(mx, SEGS[i].y); }
+  const span = Math.max(mx - mn, 25), pts = [];
+  for (let i = 0; i <= n; i += 3) pts.push(`${(SEGS[i].z / st.finish * w).toFixed(1)},${(h - 3 - (SEGS[i].y - mn) / span * (h - 8)).toFixed(1)}`);
+  const info = { climb: 0, max: 0, len: st.finish };
+  for (let i = 1; i <= n; i++) { const d = SEGS[i].y - SEGS[i - 1].y; if (d > 0) info.climb += d; info.max = Math.max(info.max, SEGS[i].g); }
+  SEGS = saveS; N = saveN; FINISH = saveF;
+  void segs;
+  const svg = `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polygon points="0,${h} ${pts.join(' ')} ${w},${h}" fill="rgba(255,181,71,.22)"/><polyline points="${pts.join(' ')}" fill="none" stroke="${stroke}" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>`;
+  return { svg, info };
+}
+function controlsHTML() {
+  return TOUCH ? `
+      <li>左下 <b>◀ ▶</b> 走线、过弯；贴在别人<b>正后方</b>能少三成风阻</li>
+      <li>不按也在匀速踩；按住<b>「发力」</b>加速，<b>「冲刺」</b>拼命，<b>「刹车」</b>减速</li>
+      <li><b>体力</b>条用完会爆掉；变速是自动的</li>` : `
+      <li><kbd>←</kbd><kbd>→</kbd> 走线、过弯；贴在别人<b>正后方</b>能少三成风阻</li>
+      <li>不按也在匀速踩；按住 <kbd>↑</kbd> <b>发力</b>，按住 <kbd>空格</kbd> <b>冲刺</b>，<kbd>↓</kbd> 刹车</li>
+      <li><b>体力</b>条用完会爆掉；踏频保持 80–100 转，<kbd>Q</kbd><kbd>E</kbd> 换挡，<kbd>G</kbd> 切自动变速</li>`;
+}
+function showTitle() {
+  const best = loadBest();
+  const cards = STAGES.map((st, i) => { const { svg, info } = profileSVG(st, 120, 34, '#ffc25e'); return `<div class="sc">${svg}<b>${st.name}</b><span>${(info.len / 1000).toFixed(1)} km · 爬升 ${Math.round(info.climb)} m</span></div>`; }).join('');
+  showCard(`
+    <div class="en">THREE DAYS AROUND THE BAY</div>
+    <h1>环湾三日赛</h1>
+    <p>三站公路赛，十二个人同场。<br>平路比谁会躲风，爬坡比谁功率高，下坡比谁敢不刹车。</p>
+    <div class="stages">${cards}</div>
+    <ul>${controlsHTML()}</ul>
+    ${TOUCH ? '' : `<div class="toggle">变速<button class="ghost" data-a="gear">${G.autoGear ? '自动' : '手动'}</button></div>`}
+    <div class="row2"><button data-a="go">出发</button></div>
+    ${best ? `<div class="best">最好总成绩 第 ${best.gc} 名 · 最多赢下 ${best.wins} 站</div>` : ''}`, {
+    go: newTour,
+    gear: () => { G.autoGear = !G.autoGear; saveGear(G.autoGear); showTitle(); },
+  });
+}
+function showIntro() {
+  const st = STAGE, { svg, info } = profileSVG(st, 400, 80, '#ffc25e');
+  const gc = G.stageIdx > 0 ? gcTable() : null;
+  const me = gc ? gc.findIndex(x => x.isPlayer) : -1;
+  showCard(`
+    <div class="en">${st.en}</div>
+    <h2>${st.name}</h2>
+    <p>${st.blurb}</p>
+    <div class="facts">
+      <div><b class="num">${(info.len / 1000).toFixed(1)}</b><span>公里</span></div>
+      <div><b class="num">${Math.round(info.climb)}</b><span>爬升 米</span></div>
+      <div><b class="num">${(info.max * 100).toFixed(0)}%</b><span>最陡</span></div>
+    </div>
+    <div class="prof">${svg}</div>
+    <p style="margin-top:16px;font-size:14px">${st.tip}${gc ? `<br>总成绩你暂列 <b>第 ${me + 1} 名</b>${me > 0 ? `，落后 ${fmtGap(gc[me].total - gc[0].total).replace('+', '')}` : ''}。` : ''}</p>
+    <div class="row2"><button data-a="go">发车</button></div>`, { go: beginRace });
+}
+function resRows(list, valFn) {
+  const me = list.findIndex(x => x.isPlayer);
+  let rows = '';
+  list.forEach((x, i) => {
+    if (i < 5 || i === me) {
+      if (i === me && me > 5) rows += `<tr class="gap"><td colspan="4">⋯</td></tr>`;
+      rows += `<tr class="${x.isPlayer ? 'me' : ''}"><td class="num">${i + 1}</td><td><i style="background:${x.jersey}"></i>${x.name}</td>${valFn(x, i)}</tr>`;
+    }
+  });
+  return rows;
+}
+function showResult() {
+  const res = G.lastRes, me = res.findIndex(x => x.isPlayer), w = res[0];
+  const gc = gcTable(), gme = gc.findIndex(x => x.isPlayer);
+  const next = STAGES[G.stageIdx + 1];
+  const title = me === 0 ? '赢下这一站' : me < 3 ? '登上领奖台' : me < 6 ? '跟住了前面' : '掉队了';
+  showCard(`
+    <div class="en">${STAGE.en}</div>
+    <h2>${title}</h2>
+    <div class="bigrank">第<b class="num">${me + 1}</b>名</div>
+    <div class="sub num">${fmtT(res[me].time)}${me > 0 ? ` · 落后冠军 ${fmtGap(res[me].time - w.time).replace('+', '')}` : ''}${res[me].bonus ? ` · 奖励 ${res[me].bonus} 秒` : ''}</div>
+    <table><tr><th></th><th>本站</th><th class="r">用时</th><th class="r">奖励</th></tr>
+      ${resRows(res, (x, i) => `<td class="r num">${i ? fmtGap(x.time - w.time) : fmtT(x.time)}</td><td class="r num">${x.bonus ? '−' + x.bonus + '″' : ''}</td>`)}</table>
+    <table><tr><th></th><th>总成绩</th><th class="r" colspan="2">累计</th></tr>
+      ${resRows(gc, (x, i) => `<td class="r num" colspan="2">${i ? fmtGap(x.total - gc[0].total) : fmtT(x.total)}</td>`)}</table>
+    <div class="row2"><button class="ghost" data-a="retry">重骑这一站</button><button data-a="next">下一站 · ${next.name}</button></div>`, {
+    next: () => { startStage(G.stageIdx + 1, false); showIntro(); },
+    retry: retryStage,
+  });
+  void gme;
+}
+function retryStage() { G.gc = G.gcPrev; if (G.lastRes && G.lastRes[0].isPlayer) G.wins--; startStage(G.stageIdx, false); showIntro(); }
+function showFinal() {
+  const res = G.lastRes, me = res.findIndex(x => x.isPlayer), w = res[0];
+  const gc = gcTable(), gme = gc.findIndex(x => x.isPlayer);
+  const best = loadBest();
+  const nb = { gc: best ? Math.min(best.gc, gme + 1) : gme + 1, wins: best ? Math.max(best.wins, G.wins) : G.wins };
+  saveBest(nb);
+  const title = gme === 0 ? '总冠军' : gme < 3 ? '总成绩登上领奖台' : '骑完了三天';
+  const line = gme === 0 ? '三天累计用时最少，环湾三日赛是你的。' : `总成绩第 ${gme + 1} 名，落后冠军 ${gc[0].name} ${fmtGap(gc[gme].total - gc[0].total).replace('+', '')}。`;
+  showCard(`
+    <div class="en">FINAL CLASSIFICATION</div>
+    <h2>${title}</h2>
+    <div class="bigrank">总成绩 第<b class="num">${gme + 1}</b>名</div>
+    <div class="sub">${line}<br>最后一站第 ${me + 1} 名（${me ? fmtGap(res[me].time - w.time) : fmtT(res[me].time)}）· 三站赢了 ${G.wins} 站</div>
+    <table><tr><th></th><th>总成绩</th><th class="r" colspan="2">累计</th></tr>
+      ${resRows(gc, (x, i) => `<td class="r num" colspan="2">${i ? fmtGap(x.total - gc[0].total) : fmtT(x.total)}</td>`)}</table>
+    <div class="row2"><button class="ghost" data-a="retry">重骑这一站</button><button data-a="again">再骑一届</button></div>
+    <div class="best">最好总成绩 第 ${nb.gc} 名 · 最多赢下 ${nb.wins} 站</div>`, {
+    again: newTour, retry: retryStage,
+  });
+}
+function setPause(on) {
+  if (!['race', 'count', 'finish'].includes(G.mode) || G.paused === on) return;
+  G.paused = on;
+  if (on) {
+    for (const k in KEY) KEY[k] = false;
+    showCard(`<div class="en">PAUSED</div><h2>暂停</h2><p>大家都停在原地等你。</p><div class="row2"><button class="ghost" data-a="quit">退出到标题</button><button data-a="go">接着骑</button></div>`,
+      { go: () => setPause(false), quit: () => { G.paused = false; toTitle(); } });
+  } else hideCard();
+}
+function toTitle() {
+  document.body.classList.remove('playing'); hideHint();
+  startStage(DEMO_STAGE, true, STAGES[DEMO_STAGE].demoZ);
+  for (let i = 0; i < 60 * 12; i++) step(STEP);
+  showTitle();
+}
+
+/* ============ 声音 ============ */
+const AU = { ctx: null, master: null, muted: false, tickT: 0, beatT: 0, last: 0 };
+function audioInit() {
+  if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); return; }
+  try {
+    const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+    const a = AU.ctx = new C();
+    AU.master = a.createGain(); AU.master.gain.value = AU.muted ? 0 : 0.9; AU.master.connect(a.destination);
+    const len = a.sampleRate * 3, buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+    let br = 0;
+    for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; br = (br + 0.02 * w) / 1.02; d[i] = w * 0.4 + br * 3; }
+    AU.noise = buf;
+    const loop = (type, freq, q, off) => {
+      const s = a.createBufferSource(); s.buffer = buf; s.loop = true;
+      const f = a.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      const g = a.createGain(); g.gain.value = 0;
+      s.connect(f); f.connect(g); g.connect(AU.master); s.start(0, off);
+      return { f, g };
+    };
+    AU.wind = loop('bandpass', 500, 0.6, 0);        // 迎面风声
+    AU.tire = loop('highpass', 2600, 0.7, 1.1);      // 胎噪
+    AU.crowd = loop('bandpass', 1100, 0.9, 2.0);     // 观众
+    const lfo = a.createOscillator(); lfo.frequency.value = 0.7; const lg = a.createGain(); lg.gain.value = 0.03;
+    lfo.connect(lg); lg.connect(AU.crowd.g.gain); lfo.start();
+  } catch (e) { AU.ctx = null; }
+}
+const can = () => AU.ctx && AU.ctx.state === 'running';
+function tone(f, type, t0, dur, peak, f2) {
+  const a = AU.ctx, o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(AU.master); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noise(t0, dur, peak, ft, freq, atk = 0.005) {
+  const a = AU.ctx, s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  s.buffer = AU.noise; f.type = ft; f.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  s.connect(f); f.connect(g); g.connect(AU.master); s.start(t0, Math.random() * 2); s.stop(t0 + dur + 0.05);
+}
+function sfxShift() { if (!can()) return; const t = AU.ctx.currentTime; noise(t, 0.03, 0.12, 'highpass', 3000); tone(2400, 'square', t + 0.02, 0.025, 0.02); noise(t + 0.05, 0.04, 0.08, 'bandpass', 1800); }
+function sfxBump(k) { if (!can()) return; const t = AU.ctx.currentTime; noise(t, 0.16, 0.3 * k + 0.05, 'lowpass', 500); tone(140, 'sine', t, 0.18, 0.2 * k + 0.05, 60); }
+function sfxCrash() {
+  if (!can()) return; const t = AU.ctx.currentTime;
+  noise(t, 0.9, 0.5, 'lowpass', 1400, 0.01); noise(t + 0.05, 0.5, 0.25, 'bandpass', 3200);
+  tone(910, 'triangle', t + 0.02, 0.5, 0.06); tone(1370, 'triangle', t + 0.12, 0.4, 0.04); tone(90, 'sine', t, 0.4, 0.3, 40);
+}
+function sfxBell() { if (!can()) return; const t = AU.ctx.currentTime; for (const d of [0, 0.32]) { tone(1568, 'sine', t + d, 1.2, 0.08); tone(3136, 'sine', t + d, 0.6, 0.03); tone(2350, 'sine', t + d, 0.9, 0.025); } }
+function sfxBeep(go) { if (!can()) return; const t = AU.ctx.currentTime; tone(go ? 1320 : 660, 'square', t, go ? 0.5 : 0.18, 0.05); }
+function sfxFinish(win) {
+  if (!can()) return; const t = AU.ctx.currentTime;
+  noise(t, 2.6, 0.22, 'bandpass', 1200, 0.15);
+  const ch = win ? [523, 659, 784, 1047] : [440, 554, 659];
+  ch.forEach((f, i) => tone(f, 'triangle', t + i * 0.09, 1.4, 0.06));
+}
+function audioFrame() {
+  if (!can()) return;
+  const a = AU.ctx, t = a.currentTime, p = G.player; if (!p) return;
+  const live = G.mode === 'race' || G.mode === 'count' || G.mode === 'finish' || G.mode === 'demo';
+  const v = live ? p.v : 0;
+  if (t - AU.last > 0.05) {
+    AU.last = t;
+    AU.wind.g.gain.setTargetAtTime(Math.min(0.3, Math.pow(v / 20, 2) * 0.32 + segAt(p.z).w * 0.01), t, 0.15);
+    AU.wind.f.frequency.setTargetAtTime(280 + v * 42, t, 0.2);
+    const off = Math.abs(p.x) > ROAD_W + 0.15;
+    AU.tire.g.gain.setTargetAtTime(Math.min(0.06, v * 0.0028) * (off ? 3 : 1), t, 0.1);
+    AU.tire.f.frequency.setTargetAtTime(off ? 900 : 2600, t, 0.1);
+    AU.crowd.g.gain.setTargetAtTime(live ? G.crowdNear * 0.1 : 0, t, 0.4);
+  }
+  // 滑行时飞轮的棘轮声
+  const coast = live && v > 2 && p.P < 15 && p.crashT <= 0;
+  if (coast) {
+    if (AU.tickT < t) AU.tickT = t;
+    const rate = clamp(v * 2.4, 5, 28);
+    while (AU.tickT < t + 0.12) { const tt = AU.tickT; noise(tt, 0.012, 0.05, 'highpass', 4200, 0.001); AU.tickT += 1 / rate * rand(0.9, 1.1); }
+  } else AU.tickT = t;
+  // 体力见底：心跳
+  if (live && G.mode !== 'demo' && (p.bonk || p.wbal < p.wp * 0.2)) {
+    if (AU.beatT < t) AU.beatT = t + 0.05;
+    while (AU.beatT < t + 0.15) { const bt = AU.beatT; tone(62, 'sine', bt, 0.14, 0.28, 45); tone(58, 'sine', bt + 0.16, 0.12, 0.18, 42); AU.beatT += 60 / p.hr; }
+  } else AU.beatT = t;
+}
+
+/* ============ 输入 ============ */
+const KEYMAP = { ArrowLeft: 'l', KeyA: 'l', ArrowRight: 'r', KeyD: 'r', ArrowUp: 'up', KeyW: 'up', ArrowDown: 'down', KeyS: 'down', Space: 'sprint', ShiftLeft: 'sprint', ShiftRight: 'sprint' };
+addEventListener('keydown', e => {
+  const k = KEYMAP[e.code];
+  if (k) { KEY[k] = true; e.preventDefault(); audioInit(); }
+  if (e.repeat) return;
+  if (e.code === 'KeyQ') shift(-1);
+  if (e.code === 'KeyE') shift(1);
+  if (e.code === 'KeyG' && (G.mode === 'race' || G.mode === 'count')) { G.autoGear = !G.autoGear; saveGear(G.autoGear); updateHUD(true); showHintText(G.autoGear ? '自动变速' : '手动变速：Q 轻、E 重'); }
+  if (e.code === 'KeyP' || e.code === 'Escape') setPause(!G.paused);
+  if (e.code === 'Enter' && card.classList.contains('show')) { const bs = card.querySelectorAll('button[data-a]'); if (bs.length) bs[bs.length - 1].click(); }
+});
+addEventListener('keyup', e => { const k = KEYMAP[e.code]; if (k) KEY[k] = false; });
+addEventListener('blur', () => { for (const k in KEY) KEY[k] = false; });
+document.querySelectorAll('#touch button').forEach(b => {
+  const k = b.dataset.k;
+  const set = on => e => { e.preventDefault(); e.stopPropagation(); KEY[k] = on; b.classList.toggle('on', on); if (on) audioInit(); };
+  b.addEventListener('pointerdown', set(true));
+  for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) b.addEventListener(ev, set(false));
+});
+addEventListener('pointerdown', () => audioInit());
+document.addEventListener('visibilitychange', () => { if (document.hidden) setTimeout(() => { if (document.hidden) setPause(true); }, 400); });
+const muteBtn = $('#mute');
+muteBtn.addEventListener('click', e => {
+  e.stopPropagation(); AU.muted = !AU.muted; muteBtn.classList.toggle('off', AU.muted);
+  audioInit(); if (AU.master) AU.master.gain.setTargetAtTime(AU.muted ? 0 : 0.9, AU.ctx.currentTime, 0.05);
+});
+addEventListener('resize', resize);
+if (CLEAN) muteBtn.style.display = 'none';
+
+/* ============ 启动 ============ */
+const DEMO_STAGE = clamp((+params.get('stage') || 1) - 1, 0, STAGES.length - 1);
+buildVignette();
+resize();
+startStage(DEMO_STAGE, true, STAGES[DEMO_STAGE].demoZ);
+for (let i = 0; i < 60 * 12; i++) step(STEP);   // 先骑一会儿，打开就在集团里
+if (!CLEAN) showTitle();
+let last = performance.now(), acc = 0;
+function frame(now) {
+  let dt = (now - last) / 1000; last = now;
+  dt = Math.min(dt, 0.25); acc += dt;
+  while (acc >= STEP) { step(STEP); acc -= STEP; }
+  hudT -= dt; if (hudT <= 0 && (G.mode === 'race' || G.mode === 'count' || G.mode === 'finish')) { hudT = 0.1; updateHUD(); drawProfile(); }
+  stepHint(dt);
+  audioFrame();
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
