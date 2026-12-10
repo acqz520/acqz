@@ -5,14 +5,15 @@
   声音用 Web Audio 现合成，没有图片、模型和音频文件。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
 
   玩法：秋天黄昏的高原上一对一斗法。镜头始终锁定对手：W/S 前后、A/D 绕着对手转，鼠标瞄准（准星靠近对手会吸附并预判）。
-  五种元素：左键点一下是雷击，按住蓄火球（命中留灼烧）；E 霜息叠冰缓，叠满冻结；F 石墙；R 旋风，追着对手跑、把人掀飞。
-  元素反应：火打冰缓/冻结=融化，雷打冻结=碎冰，雷打灼烧=过载，冰浇灼烧=熄灭，旋风吞火球=火旋风，旋风卷着火的人=风助火势。
+  六种元素：左键点一下是雷击，按住蓄火球（命中留灼烧）；E 霜息叠冰缓，叠满冻结；F 石墙；R 旋风，追着对手跑、把人掀飞；T 藤缚，把对手定在原地。
+  元素反应：火打冰缓/冻结=融化，雷打冻结=碎冰，雷打灼烧=过载，冰浇灼烧=熄灭，旋风吞火球=火旋风，旋风卷着火的人=风助火势，
+  火烧被缠住的人（或藤打着火的人）=燃藤，旋风卷到被缠住的人=扯断（不掀飞）。
   右键护盾挡正面，刚举盾的一瞬间挨打会把法术弹回去；Q/滚轮 冲击波；空格二段跳，Shift 闪身（闪身那一下不吃法术）。
   三位对手一个比一个难，每位先赢两局算过关。手机上是摇杆加按钮，自动瞄准。
 
   改哪里（在文件里搜这些名字）：
   - 法术数值：SPELL（伤害 dmg、耗蓝 mana、冷却 cd、弹速 speed、爆炸半径 aoe、护盾弹反窗口 parry、石墙尺寸和寿命、
-    霜息叠冰缓的速度 chillRate 和冻结时长 freeze、旋风 gale 的追踪 turn 和掀飞力度 lift……）
+    霜息叠冰缓的速度 chillRate 和冻结时长 freeze、旋风 gale 的追踪 turn 和掀飞力度 lift、藤缚 vine 的定身时长 root……）
   - 元素反应：ELEM（灼烧时长和每秒伤害、融化倍率、碎冰和过载的额外伤害）；反应的规则都在 elemHit，旋风在 spawnGale / stepGale
   - 身法：SPELL.move（跑速、闪身速度和时长、跳跃）；HP_MAX、MANA_MAX、MANA_REGEN
   - 对手：RIVALS（名字、头衔、台词、配色，ai 里是反应时间 react、举盾概率 ward、闪避概率 dodge、弹反概率 parry、
@@ -76,9 +77,9 @@
   .st{display:flex;gap:8px;margin-top:9px;min-height:20px;font-size:12px;letter-spacing:.14em}
   .side.r .st{justify-content:flex-end}
   .st i{font-style:normal;padding:2px 9px 2px 10px;border-radius:999px;background:rgba(30,12,20,.5);border:1px solid currentColor}
-  .st .burn{color:#ffab5e}.st .chill{color:#a9e2ff}.st .frozen{color:#e8f8ff;background:rgba(120,180,220,.35)}
+  .st .root{color:#9ee07a}.st .burn{color:#ffab5e}.st .chill{color:#a9e2ff}.st .frozen{color:#e8f8ff;background:rgba(120,180,220,.35)}
   .fl.rx{font-family:inherit;font-size:24px;letter-spacing:.24em;font-weight:700;-webkit-text-stroke:.6px rgba(50,15,20,.7);text-shadow:0 0 4px rgba(50,12,20,.95),0 2px 14px rgba(0,0,0,.6)}
-  .fl.rx.fire{color:#ffb35c}.fl.rx.ice{color:#bfeaff}.fl.rx.volt{color:#d9ccff}
+  .fl.rx.fire{color:#ffb35c}.fl.rx.ice{color:#bfeaff}.fl.rx.volt{color:#d9ccff}.fl.rx.wood{color:#a6ec7e}
   .mid{text-align:center;padding-top:4px}
   .mid .rn{font-size:13px;letter-spacing:.4em;color:var(--dim)}
   .mid .tm{margin-top:6px;font:600 12px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.2em;color:rgba(255,236,200,.55)}
@@ -197,6 +198,7 @@
   <div class="sl" id="sWall"><kbd>F</kbd><svg viewBox="0 0 24 24"><path d="M3 20h18M4 20V9h16v11M4 14.5h16M9 9v5.5M15 9v5.5M12 14.5V20M7 4h10l3 5H4z"/></svg><span>石墙</span><i class="cd"></i></div>
   <div class="sl" id="sBlast"><kbd>Q</kbd><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg><span>冲击</span><i class="cd"></i></div>
   <div class="sl" id="sFrost"><kbd>E</kbd><svg viewBox="0 0 24 24"><path d="M12 2v20M3.5 7l17 10M20.5 7l-17 10M9 3.5l3 2.5 3-2.5M9 20.5l3-2.5 3 2.5"/></svg><span>霜息</span><i class="cd"></i></div>
+  <div class="sl" id="sVine"><kbd>T</kbd><svg viewBox="0 0 24 24"><path d="M5 21c0-7 4-12 12-15M17 6c1 4-1 7-5 8M9 13c-3-1-4-3-4-6 3 0 5 2 5 5"/></svg><span>藤缚</span><i class="cd"></i></div>
   <div class="sl" id="sGale"><kbd>R</kbd><svg viewBox="0 0 24 24"><path d="M4 5h16M6 9.5h12M8.5 14h8M10.5 18.5h4M12 22h1"/></svg><span>旋风</span><i class="cd"></i></div>
   <div class="sl" id="sDash"><kbd>Shift</kbd><svg viewBox="0 0 24 24"><path d="M4 12h12M12 6l6 6-6 6M4 7h5M4 17h5"/></svg><span>闪身</span><i class="cd"></i></div>
 </div>
@@ -212,7 +214,7 @@
   <div id="tbtns">
     <button data-t="wall">石墙</button><button data-t="frost">霜息</button><button data-t="blast">冲击</button>
     <button data-t="ward">护盾</button><button data-t="dash">闪身</button><button data-t="jump">跳</button>
-    <button data-t="gale">旋风</button><button data-t="fire" style="grid-column:span 2;width:100%;border-radius:31px">雷击 · 按住蓄火</button>
+    <button data-t="gale">旋风</button><button data-t="vine">藤缚</button><span></span><button data-t="fire" style="grid-column:span 3;width:100%;border-radius:31px">雷击 · 按住蓄火</button>
   </div>
 </div>
 
@@ -254,26 +256,28 @@ const SPELL = {
   wall:  { mana: 28, cd: 7, life: 6.5, hp: 70, w: 4.4, h: 2.9, d: .75, ahead: 2.7 },
   blast: { mana: 24, cd: 4.5, r: 4.6, dmg: 18, kb: 15, up: 6.5 },
   frost: { drain: 24, range: 9.5, halfAngle: .42, dps: 11, slow: 1.3, slowMul: .5, chillRate: .6, chillDecay: .4, freeze: 1.5 },
+  vine:  { mana: 22, cd: 6, speed: 20, turn: 5, r: .3, dmg: 6, root: 1.4, life: 1.6 },
   gale:  { mana: 26, cd: 6, speed: 9, turn: 1.3, life: 3.2, r: 1.25, h: 3.6, dmg: 10, fireDmg: 12, lift: 10, kb: 6 },
   move:  { speed: 6.4, dash: 19, dashT: .17, dashCd: .85, jump: 7.6, jump2: 6.8, up: 11 },
 };
 
 const PLAYER_LOOK = { name: '你', title: '游方巫师', robe: 0x2d4a8c, trim: 0xf3cf8a, hat: 0x1f3266, orb: 0x9fe8ff, skin: 0xf0c8a4 };
 const RIVALS = [
-  { name: '阿篱', title: '苔衣学徒', line: '刚学会把火球搓圆，最爱乱扔，几乎不会躲。',
+  { name: '阿篱', title: '苔衣学徒', line: '刚学会把火球搓圆，最爱乱扔，几乎不会躲；偶尔甩一根藤想绊住你。',
     robe: 0x5d8a45, trim: 0xe0c879, hat: 0x3c6630, orb: 0xa6ff7c, skin: 0xf3cfaa,
-    ai: { react: .62, ward: .22, dodge: .22, parry: 0, lead: 0, err: 1.4, rate: .75, maxCharge: .45, spells: ['bolt', 'fire'], want: 11, aggro: .5 } },
+    ai: { react: .62, ward: .22, dodge: .22, parry: 0, lead: 0, err: 1.4, rate: .75, maxCharge: .45, spells: ['bolt', 'fire', 'vine'], want: 11, aggro: .5 } },
   { name: '灰鹳', title: '守林人', line: '会砌墙、会结霜、会放旋风，看见你蓄火就往旁边闪。',
     robe: 0x56677e, trim: 0xc6dbe8, hat: 0x37465b, orb: 0x8fd8ff, skin: 0xe8c09c, beard: 0xd8d8d2,
     ai: { react: .42, ward: .42, dodge: .42, parry: .2, lead: .6, err: .8, rate: 1.05, maxCharge: .8, spells: ['bolt', 'fire', 'frost', 'wall', 'gale'], want: 9, aggro: .7 } },
-  { name: '赤枭', title: '枫原之主', line: '看得见你的每一发，会先把你冻住再烧化，还能原样弹回你的法术。',
+  { name: '赤枭', title: '枫原之主', line: '看得见你的每一发，会先把你冻住再烧化、缠住再点燃，还能原样弹回你的法术。',
     robe: 0x8e2430, trim: 0xf0b84d, hat: 0x5a121b, orb: 0xffb24a, skin: 0xeec3a0,
-    ai: { react: .3, ward: .48, dodge: .4, parry: .45, lead: .85, err: .62, rate: 1.12, maxCharge: 1, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale'], want: 8, aggro: .9 } },
+    ai: { react: .3, ward: .48, dodge: .4, parry: .45, lead: .85, err: .62, rate: 1.12, maxCharge: 1, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale', 'vine'], want: 8, aggro: .9 } },
 ];
-const DEMO_AI = { react: .34, ward: .45, dodge: .45, parry: .3, lead: .7, err: .6, rate: 1.25, maxCharge: .9, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale'], want: 9, aggro: .85 };
+const DEMO_AI = { react: .34, ward: .45, dodge: .45, parry: .3, lead: .7, err: .6, rate: 1.25, maxCharge: .9, spells: ['bolt', 'fire', 'frost', 'wall', 'blast', 'gale', 'vine'], want: 9, aggro: .85 };
 
-// 元素状态和反应：火留灼烧，冰叠冰缓到冻结；火遇冰=融化，雷遇冻结=碎冰，雷遇灼烧=过载，冰遇灼烧=熄灭，旋风吞火球=火旋风
-const ELEM = { burn: 3, burnDps: 4, burnHotDps: 7, melt: 1.6, shatter: 14, overload: 7, overloadKb: 9 };
+// 元素状态和反应：火留灼烧，冰叠冰缓到冻结，藤缚把人定在原地；火遇冰=融化，雷遇冻结=碎冰，雷遇灼烧=过载，冰遇灼烧=熄灭，
+// 旋风吞火球=火旋风，火遇藤（或藤打着火的人）=燃藤，旋风卷到被缠住的人=扯断藤、不掀飞
+const ELEM = { burn: 3, burnDps: 4, burnHotDps: 7, melt: 1.6, shatter: 14, overload: 7, overloadKb: 9, kindle: 1.4 };
 const SKY = { top: 0x3b4d8c, mid: 0xc98ea2, hor: 0xf5bd8f, low: 0xa97862, sun: 0xffad66, fog: 0xebb294 };
 const SUN_DIR = new THREE.Vector3(.72, .2, -.66).normalize();
 const ORB_LOCAL = new THREE.Vector3(-.34, 1.95, .5);
@@ -795,8 +799,8 @@ function updateLeaves(dt, t) {
 /* ============================================================ 巫师模型 */
 // 巫师模型来自 Quaternius「Animated Wizard」（CC-BY 3.0），袍子颜色在着色器里按对手换色；尖帽是代码做的，挂在头骨上
 const RIM = { uRimCol: { value: new THREE.Color(0xffc08a) }, uRim: { value: .32 } };
-const WIZ_CLIPS = { idle: 'Idle_Weapon', run: 'Run_Weapon', walk: 'Walk', chan: 'Idle_Attacking', bolt: 'Staff_Attack', fire: 'Spell1', gale: 'Spell1', blast: 'Spell2', wall: 'Spell2', hit: 'RecieveHit', die: 'Death' };
-const SHOT = { bolt: { t: .36, sp: 2.1 }, fire: { t: .62, sp: 1.9 }, gale: { t: .62, sp: 1.9 }, blast: { t: .62, sp: 2.2 }, wall: { t: .62, sp: 2.2 }, hit: { t: .42, sp: 1.5 } };
+const WIZ_CLIPS = { vine: 'Spell1', idle: 'Idle_Weapon', run: 'Run_Weapon', walk: 'Walk', chan: 'Idle_Attacking', bolt: 'Staff_Attack', fire: 'Spell1', gale: 'Spell1', blast: 'Spell2', wall: 'Spell2', hit: 'RecieveHit', die: 'Death' };
+const SHOT = { vine: { t: .5, sp: 2.2 }, bolt: { t: .36, sp: 2.1 }, fire: { t: .62, sp: 1.9 }, gale: { t: .62, sp: 1.9 }, blast: { t: .62, sp: 2.2 }, wall: { t: .62, sp: 2.2 }, hit: { t: .42, sp: 1.5 } };
 function std(color, extra = {}) { return new THREE.MeshStandardMaterial(Object.assign({ color, roughness: .82 }, extra)); }
 function rimify(m, extra) {
   m.onBeforeCompile = sh => {
@@ -865,6 +869,17 @@ function makeWizard(look) {
   const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: look.orb, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .8 }));
   glow.scale.setScalar(.8); orbG.add(glow);
   const light = new THREE.PointLight(look.orb, 6, 7, 2); orbG.add(light);
+  // 被藤缚时缠在腿上的藤：两股螺旋加几片叶子
+  const vineMat = new THREE.MeshStandardMaterial({ color: 0x4f8a2c, roughness: .7, emissive: 0x1c3a0c });
+  const vine = new THREE.Group();
+  for (let k = 0; k < 2; k++) {
+    const pts = []; for (let i = 0; i <= 40; i++) { const t = i / 40, a = t * 6.28 * 2.6 + k * Math.PI; pts.push(new V3(Math.cos(a) * (.34 - t * .08), .02 + t * 1.05, Math.sin(a) * (.34 - t * .08))); }
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 80, .035, 6), vineMat); tube.castShadow = true; vine.add(tube);
+  }
+  const leafG = new THREE.PlaneGeometry(.16, .1); leafG.translate(.08, 0, 0);
+  const leafM = new THREE.MeshStandardMaterial({ color: 0x7cc44a, side: THREE.DoubleSide, roughness: .6 });
+  for (let i = 0; i < 9; i++) { const a = i * 2.1, y = .1 + i * .11, l = new THREE.Mesh(leafG, leafM); l.position.set(Math.cos(a) * .32, y, Math.sin(a) * .32); l.rotation.set(rnd(-.5, .5), -a, rnd(-.4, .4)); vine.add(l); }
+  vine.visible = false; root.add(vine);
   const anim = { key: null, act: null, shot: null, shotT: 0, restart: false, lastCast: 0, hitN: 0, yawOff: 0 };
   const allMats = [...mats.values()];
   // 护盾
@@ -888,7 +903,7 @@ function makeWizard(look) {
   const ballGlow = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xff7a2a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .75 }));
   ball.visible = ballGlow.visible = false; scene.add(ball, ballGlow);
   scene.add(root);
-  return { root, body, model, mixer, acts, anim, mats: allMats, robeMat, orb, orbMat, glow, light, ward, wardMat, ball, ballGlow, hat, ice };
+  return { vine, root, body, model, mixer, acts, anim, mats: allMats, robeMat, orb, orbMat, glow, light, ward, wardMat, ball, ballGlow, hat, ice };
 }
 
 /* ============================================================ 巫师状态 */
@@ -898,11 +913,11 @@ function makeWiz(id, look) {
     hp: HP_MAX, hpShow: HP_MAX, mana: MANA_MAX, manaDelay: 0, onGround: true, jumps: 0,
     dashT: 0, dashCd: 0, dashDir: new V3(), stunT: 0, slowT: 0, hitT: 0, castAnim: 0, wardLock: 0,
     ward: { on: false, t: 0, flash: 0 }, charging: false, chargeT: 0, frosting: false,
-    cd: { bolt: 0, fire: 0, wall: 0, blast: 0, gale: 0 }, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, dmgAcc: 0, dmgAccT: 0,
+    cd: { bolt: 0, fire: 0, wall: 0, blast: 0, gale: 0, vine: 0 }, rooted: 0, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, dmgAcc: 0, dmgAccT: 0,
     intent: blankIntent(), ai: null, foe: null, visYaw: 0, wins: 0,
   };
 }
-function blankIntent() { return { mx: 0, mz: 0, jump: false, dash: false, up: false, fire: false, ward: false, frost: false, wall: false, blast: false, gale: false, aim: new V3() }; }
+function blankIntent() { return { mx: 0, mz: 0, jump: false, dash: false, up: false, fire: false, ward: false, frost: false, wall: false, blast: false, gale: false, vine: false, aim: new V3() }; }
 const chest = (w, out = new V3()) => out.set(w.pos.x, w.pos.y + 1.05, w.pos.z);
 function orbPos(w, out = new V3()) {
   const l = ORB_LOCAL, c = Math.cos(w.yaw), s = Math.sin(w.yaw);
@@ -985,6 +1000,20 @@ function spawnFire(w, aim, c) {
     aoe: lerp(S.aoe, S.aoeFull, c), kb: lerp(S.kb, S.kbFull, c), life: 3.2, mesh, color: 0xff8a3a, em: 0, dead: false });
   sfx.fireLaunch(o, c); w.castAnim = .35; w.castKind = 'fire';
 }
+function spawnVine(w, aim) {
+  const S = SPELL.vine, o = orbPos(w), foe = w.foe;
+  // 瞄准点按雷击的弹速算过提前量；藤慢一些，瞄着对手时把差的那段提前量补上（AI 按自己的预判能力打折）
+  const fc = chest(foe), target = aim.clone();
+  if (target.distanceTo(fc) < 2.5) { const d = fc.distanceTo(o); target.addScaledVector(new V3(foe.vel.x, 0, foe.vel.z), (d / S.speed - d / SPELL.bolt.speed) * (w.ai ? w.ai.cfg.lead : 1)); }
+  const dir = target.sub(o).normalize();
+  const mesh = new THREE.Group();
+  const core = new THREE.Mesh(new THREE.IcosahedronGeometry(S.r * .8, 1), new THREE.MeshBasicMaterial({ color: new THREE.Color(.9, 2.6, .5) }));
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0x7ee05a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+  halo.scale.setScalar(S.r * 5); mesh.add(core, halo); mesh.position.copy(o); scene.add(mesh);
+  projs.push({ type: 'vine', owner: w, pos: o, vel: dir.multiplyScalar(S.speed), r: S.r, dmg: S.dmg, kb: 0, life: S.life, mesh, core, color: 0x8be05a, em: 0, dead: false, spin: 0 });
+  for (let i = 0; i < 12; i++) fx.emit(o.x, o.y, o.z, rnd(-2, 2), rnd(-1, 2), rnd(-2, 2), .35, .25, .05, 0x9cf070, 1, 4);
+  sfx.vine(o); w.castAnim = .35; w.castKind = 'vine';
+}
 function spawnGale(w) {
   const S = SPELL.gale, pos = w.pos.clone().addScaledVector(w.fwd, 1.3); pos.y = 0;
   const dir = w.foe.pos.clone().sub(pos).setY(0).normalize();
@@ -1024,9 +1053,8 @@ function stepGale(p, dt) {
     const dir = w.pos.clone().sub(p.pos).setY(0); if (dir.lengthSq() < 1e-4) dir.copy(p.vel); dir.normalize();
     if (w.ward.on && -dir.dot(w.fwd) > .2) { absorbWard(w, p.dmg, p.pos); w.vel.addScaledVector(dir, 4); }
     else {
-      let dmg = p.dmg;
-      if (p.fire) dmg = elemHit(w, 'fire', dmg).dmg; else dmg = elemHit(w, 'gale', dmg).dmg;
-      hurt(w, dmg, dir.multiplyScalar(S.kb).setY(S.lift), p.owner); w.stunT = .6;
+      const e = elemHit(w, p.fire ? 'fire' : 'gale', p.dmg);
+      hurt(w, e.dmg, dir.multiplyScalar(S.kb).setY(S.lift * e.lift), p.owner); w.stunT = e.lift ? .6 : .25;
     }
     p.spent = true; p.life = Math.min(p.life, .45); shake(.2, p.pos);
   }
@@ -1066,12 +1094,16 @@ const _rx = new V3();
 function rxText(w, text, cls) { floater(chest(w, _rx).add(new V3(0, 1.45, 0)), text, 'rx ' + cls); }
 // 元素命中：按目标身上的状态改伤害、触发反应，再挂上新状态。返回改过的伤害和额外击退倍数
 function elemHit(w, kind, dmg) {
-  let kb = 1;
+  let kb = 1, lift = 1;
   if (kind === 'fire') {
+    if (w.rooted > 0) { dmg *= ELEM.kindle; w.rooted = 0; w.burnHot = true; rxText(w, '燃藤', 'wood'); kindleFx(w); }
     if (w.frozen > 0 || w.slowT > 0 || w.chill > .15) {
       dmg *= ELEM.melt; w.frozen = 0; w.slowT = 0; w.chill = 0; rxText(w, '融化', 'fire'); sfx.melt(w.pos); steam(w);
     }
-    w.burn = ELEM.burn;
+    w.burn = Math.max(w.burn, w.burnHot ? ELEM.burn + 1 : ELEM.burn);
+  } else if (kind === 'vine') {
+    if (w.burn > 0) { dmg *= ELEM.kindle; w.burn = ELEM.burn + 1; w.burnHot = true; rxText(w, '燃藤', 'wood'); kindleFx(w); }
+    else { w.rooted = SPELL.vine.root; w.dashT = 0; rxText(w, '缠绕', 'wood'); sfx.root(w.pos); }
   } else if (kind === 'bolt') {
     if (w.frozen > 0) {
       dmg += ELEM.shatter; w.frozen = 0; w.chill = 0; rxText(w, '碎冰', 'ice'); sfx.shatter(w.pos); hitstop(.07);
@@ -1082,10 +1114,12 @@ function elemHit(w, kind, dmg) {
       arcBurst(c, 0xd6c8ff);
     }
   } else if (kind === 'gale') {
+    if (w.rooted > 0) { w.rooted = 0; lift = 0; rxText(w, '扯断', 'wood'); for (let i = 0; i < 24; i++) dust.emit(w.pos.x, rnd(.1, 1), w.pos.z, rnd(-4, 4), rnd(1, 4), rnd(-4, 4), rnd(.6, 1.1), .14, .1, 0x5cb83a, 1, 1, 8); }
     if (w.burn > 0) { w.burn = ELEM.burn + 1; w.burnHot = true; rxText(w, '风助火势', 'fire'); }
   }
-  return { dmg, kb };
+  return { dmg, kb, lift };
 }
+function kindleFx(w) { sfx.fireLaunch(w.pos, .6); for (let i = 0; i < 40; i++) { const a = rnd(6.28), r = rnd(.2, .5); fx.emit(w.pos.x + Math.cos(a) * r, rnd(.05, 1.1), w.pos.z + Math.sin(a) * r, Math.cos(a) * rnd(.5, 2), rnd(2, 5), Math.sin(a) * rnd(.5, 2), rnd(.4, .8), .5, .1, i % 3 ? 0xff7a28 : 0xffd070, 1, 1, -2); } }
 function steam(w) { const c = chest(w); for (let i = 0; i < 24; i++) dust.emit(c.x + rnd(-.5, .5), c.y + rnd(-.5, .8), c.z + rnd(-.5, .5), rnd(-1, 1), rnd(1, 3), rnd(-1, 1), rnd(.8, 1.4), .5, 1.8, 0xf2ece6, .55, 1.5, -.6); }
 // 闪电电弧
 const arcs = [];
@@ -1137,6 +1171,7 @@ function stepWizard(w, it, dt) {
     if (Math.random() < (w.burnHot ? .9 : .5)) fx.emit(w.pos.x + rnd(-.35, .35), w.pos.y + rnd(.1, 1.5), w.pos.z + rnd(-.35, .35), rnd(-.3, .3), rnd(1, 2.5), rnd(-.3, .3), rnd(.3, .55), .45, .1, Math.random() < .5 ? 0xff6a20 : 0xffb040, .9, 1, -1);
     if (w.burn <= 0) w.burnHot = false;
   }
+  if (w.rooted > 0) { w.rooted -= dt; it.jump = false; it.dash = false; }
   if (w.frozen > 0) { w.frozen -= dt; const aim = it.aim; it = blankIntent(); it.aim.copy(aim); w.ward.on = false; w.charging = false; w.dashT = 0; }
   if (w.dead) { it = blankIntent(); }
 
@@ -1195,6 +1230,9 @@ function stepWizard(w, it, dt) {
   if (it.gale && w.cd.gale <= 0 && !w.dead) {
     if (w.mana >= S.gale.mana) { w.mana -= S.gale.mana; w.manaDelay = .4; w.cd.gale = S.gale.cd; spawnGale(w); } else if (w === P) fizzle(w);
   }
+  if (it.vine && w.cd.vine <= 0 && !w.dead && !w.ward.on) {
+    if (w.mana >= S.vine.mana) { w.mana -= S.vine.mana; w.manaDelay = .4; w.cd.vine = S.vine.cd; spawnVine(w, it.aim); } else if (w === P) fizzle(w);
+  }
   if (it.blast && w.cd.blast <= 0 && !w.dead) {
     if (w.mana >= S.blast.mana) { w.mana -= S.blast.mana; w.manaDelay = .4; w.cd.blast = S.blast.cd; castBlast(w); } else if (w === P) fizzle(w);
   }
@@ -1226,6 +1264,7 @@ function stepWizard(w, it, dt) {
     else if (w.jumps < 2) { w.vel.y = mv.jump2; w.jumps = 2; sfx.jump(w.pos, 1.3);
       for (let i = 0; i < 14; i++) { const a = i / 14 * 6.28; fx.emit(w.pos.x, w.pos.y, w.pos.z, Math.cos(a) * 3, -.5, Math.sin(a) * 3, .35, .35, .1, w.look.orb, .8, 4); } }
   }
+  if (w.rooted > 0) { w.vel.x = 0; w.vel.z = 0; w.dashT = 0; }
   w.vel.y -= GRAV * dt;
   w.pos.addScaledVector(w.vel, dt);
   if (w.pos.y <= 0) {
@@ -1275,6 +1314,8 @@ function stepProjectiles(dt) {
   for (const p of projs) {
     if (p.dead) continue;
     if (p.type === 'gale') { stepGale(p, dt); continue; }
+    // 藤会拐向对手（只在对手还在前方时）；对手一闪身就跟丢，不再拐
+    if (p.type === 'vine') { const f = p.owner.foe; if (f.dashT > 0) p.lost = true; if (!f.dead && !p.lost) { const to = chest(f, _b).sub(p.pos), d0 = to.length(); to.x += f.vel.x * d0 / SPELL.vine.speed; to.z += f.vel.z * d0 / SPELL.vine.speed; const d = to.length(); if (d0 > .5 && to.dot(p.vel) > 0) p.vel.lerp(to.multiplyScalar(SPELL.vine.speed / d), 1 - Math.exp(-SPELL.vine.turn * dt)).setLength(SPELL.vine.speed); } }
     p.life -= dt; p.pos.addScaledVector(p.vel, dt);
     if (p.type === 'fire') p.vel.y -= 1.6 * dt;
     p.em += dt;
@@ -1283,6 +1324,9 @@ function stepProjectiles(dt) {
       p.em -= iv;
       if (p.type === 'fire') { fx.emit(p.pos.x + rnd(-p.r, p.r) * .6, p.pos.y + rnd(-p.r, p.r) * .6, p.pos.z + rnd(-p.r, p.r) * .6, rnd(-.6, .6), rnd(.3, 1.5), rnd(-.6, .6), rnd(.25, .5), p.r * 3, p.r * .6, Math.random() < .5 ? 0xff6a20 : 0xffb040, .9, 2, -2);
         if (Math.random() < .15) dust.emit(p.pos.x, p.pos.y, p.pos.z, rnd(-.3, .3), rnd(.5, 1.2), rnd(-.3, .3), rnd(.5, .8), p.r * 1.2, p.r * 2.6, 0x7a6058, .22, 1, -.5); }
+      else if (p.type === 'vine') { p.spin += .55; const a = p.spin, rr = .22;
+        fx.emit(p.pos.x + Math.cos(a) * rr, p.pos.y + Math.sin(a) * rr, p.pos.z + Math.sin(a * .7) * rr, rnd(-.3, .3), rnd(-.3, .3), rnd(-.3, .3), rnd(.25, .4), .26, .05, Math.random() < .3 ? 0xd8ff9a : 0x5cc23c, 1, 2);
+        if (Math.random() < .12) dust.emit(p.pos.x, p.pos.y, p.pos.z, rnd(-.5, .5), rnd(-.2, .6), rnd(-.5, .5), rnd(.6, 1), .12, .08, 0x6aa83a, .9, .5, 3); }
       else fx.emit(p.pos.x + rnd(-.05, .05), p.pos.y + rnd(-.05, .05), p.pos.z + rnd(-.05, .05), rnd(-.8, .8), rnd(-.8, .8), rnd(-.8, .8), rnd(.15, .3), .32, .04, p.color, 1, 3);
     }
     if (p.type === 'bolt' && Math.random() < dt * 30) arcFx(p.pos.clone(), p.pos.clone().addScaledVector(p.vel, -.03).add(new V3(rnd(-.3, .3), rnd(-.3, .3), rnd(-.3, .3))), 0xd6dcff, .06);
@@ -1301,6 +1345,7 @@ function stepProjectiles(dt) {
       if (capsuleDist(p.pos, w) < .44 + p.r) {
         if (w.dashT > 0) { if (!p.dodged) { p.dodged = true; floater(chest(w).add(new V3(0, 1, 0)), '闪', 'blk'); } continue; }
         if (p.type === 'fire') explode(p.pos, p.aoe, p.dmg, p.owner, p.kb, .7 + p.c);
+        else if (p.type === 'vine') { const e = elemHit(w, 'vine', p.dmg); hurt(w, e.dmg, null, p.owner); for (let i = 0; i < 22; i++) dust.emit(w.pos.x + rnd(-.4, .4), rnd(.1, .9), w.pos.z + rnd(-.4, .4), rnd(-1.5, 1.5), rnd(.5, 2.5), rnd(-1.5, 1.5), rnd(.6, 1.1), .14, .1, i % 3 ? 0x5cb83a : 0xa8e070, 1, .5, 6); }
         else { const e = elemHit(w, 'bolt', p.dmg); hurt(w, e.dmg, p.vel.clone().setY(0).normalize().multiplyScalar(p.kb * e.kb).setY(.8 * e.kb), p.owner); sparks(p.pos, p.color, 16, 6); arcBurst(p.pos, 0xd6dcff); }
         killProj(p); break;
       }
@@ -1315,6 +1360,7 @@ function blockProj(p, w) {
     const sp = p.vel.length() * 1.15; p.vel.copy(target).sub(p.pos).normalize().multiplyScalar(sp); p.dmg *= 1.25;
     p.color = new THREE.Color(w.look.orb).getHex();
     if (p.type === 'bolt') p.mesh.material.color.set(p.color);
+    if (p.type === 'vine') p.mesh.children[1].material.color.set(p.color);
     w.ward.flash = 1.4; floater(chest(w).add(new V3(0, 1.1, 0)), '弹反', 'par'); sfx.parry(w.pos); hitstop(.06);
     sparks(p.pos, 0xfff2b0, 26, 8);
     return;
@@ -1328,7 +1374,7 @@ function blockProj(p, w) {
 function makeAI(cfg) { return { cfg, t: 0, strafe: 1, strafeT: 0, mzBias: 0, castCd: 1, mode: null, modeEnd: 0, chargeGoal: 0, queue: [], seen: new WeakSet(), wardFrom: -1, wardUntil: -1, dashSide: 0, err: new V3(), jumpT: 0 }; }
 function aiIntent(w, dt) {
   const A = w.ai, cfg = A.cfg, foe = w.foe, it = w.intent;
-  it.jump = it.dash = it.wall = it.blast = it.up = it.gale = false;
+  it.jump = it.dash = it.wall = it.blast = it.up = it.gale = it.vine = false;
   A.t += dt;
   if (w.dead || foe.dead) { it.mx = it.mz = 0; it.fire = it.ward = it.frost = false; return; }
   const d = Math.hypot(foe.pos.x - w.pos.x, foe.pos.z - w.pos.z);
@@ -1362,7 +1408,7 @@ function aiIntent(w, dt) {
     if (roll < cfg.ward && w.mana > 18 && w.wardLock <= 0 && !(big && Math.random() < .5)) {
       const parry = Math.random() < cfg.parry;
       A.wardFrom = parry ? A.t + Math.max(0, tti - .13) : A.t; A.wardUntil = A.t + tti + .25; A.mode = null; it.fire = false; it.frost = false;
-    } else if (roll < cfg.ward + cfg.dodge && w.dashCd <= 0) {
+    } else if (roll < cfg.ward + cfg.dodge && w.dashCd <= 0 && w.rooted <= 0) {
       const side = Math.sign(_b.copy(myC).sub(p.pos).cross(p.vel).y) || 1;
       it.dash = true; it.mx = -side; it.mz = 0; if (big && Math.random() < .4) it.up = true;
     } else if (roll < cfg.ward + cfg.dodge + .12 && w.onGround) it.jump = true;
@@ -1385,9 +1431,11 @@ function aiIntent(w, dt) {
       if (has('blast') && d < 3.8 && w.cd.blast <= 0) opts.push(['blast', 2.5]);
       if (has('wall') && w.cd.wall <= 0 && (w.hp < 50 || foe.charging) && d > 5) opts.push(['wall', .5]);
       if (has('gale') && w.cd.gale <= 0 && d > 5 && d < 18) opts.push(['gale', .5]);
-      // 会凑元素反应：对手冰缓/冻结就上火，冻住了就雷击碎冰，着火了就雷击过载
+      if (has('vine') && w.cd.vine <= 0 && !blocked && d < 16 && foe.rooted <= 0) opts.push(['vine', .55 + (Math.hypot(foe.vel.x, foe.vel.z) > 3 ? .3 : 0)]);
+      // 会凑元素反应：对手冰缓/冻结就上火，冻住了就雷击碎冰，着火了就雷击过载，被缠住就点火（燃藤），着火了就甩藤
       for (const o of opts) {
-        if (o[0] === 'fire' && (foe.slowT > 0 || foe.frozen > 0)) o[1] *= 3;
+        if (o[0] === 'fire' && (foe.slowT > 0 || foe.frozen > 0 || foe.rooted > 0)) o[1] *= 3;
+        if (o[0] === 'vine' && foe.burn > 0) o[1] *= 2;
         if (o[0] === 'bolt' && (foe.frozen > 0 || foe.burn > 0)) o[1] *= foe.frozen > 0 ? 4 : 1.6;
       }
       let tot = opts.reduce((s, o) => s + o[1], 0), pick = Math.random() * tot, ch = null;
@@ -1399,6 +1447,7 @@ function aiIntent(w, dt) {
       else if (ch === 'blast') { it.blast = true; A.castCd = .5; }
       else if (ch === 'wall') { it.wall = true; A.castCd = .4; }
       else if (ch === 'gale') { it.gale = true; A.castCd = .5; }
+      else if (ch === 'vine') { it.vine = true; A.castCd = .5; }
       else A.castCd = .3;
     }
   }
@@ -1440,12 +1489,12 @@ function playerIntent() {
   it.mz = (K('KeyW') || K('ArrowUp') ? 1 : 0) - (K('KeyS') || K('ArrowDown') ? 1 : 0);
   it.jump = Ed('Space'); it.dash = Ed('ShiftLeft') || Ed('ShiftRight'); it.up = K('Space');
   it.fire = mouse.l; it.ward = mouse.r; it.frost = K('KeyE');
-  it.wall = Ed('KeyF'); it.blast = Ed('KeyQ') || Ed('Wheel'); it.gale = Ed('KeyR');
+  it.wall = Ed('KeyF'); it.blast = Ed('KeyQ') || Ed('Wheel'); it.gale = Ed('KeyR'); it.vine = Ed('KeyT');
   if (touch.on) {
     if (Math.abs(touch.mx) + Math.abs(touch.mz) > .1) { it.mx = touch.mx; it.mz = touch.mz; }
     const b = touch.btn; it.fire = it.fire || !!b.fire; it.ward = it.ward || !!b.ward; it.frost = it.frost || !!b.frost;
-    if (b.jumpE) it.jump = true; if (b.dashE) it.dash = true; if (b.wallE) it.wall = true; if (b.blastE) it.blast = true; if (b.galeE) it.gale = true;
-    b.jumpE = b.dashE = b.wallE = b.blastE = b.galeE = false;
+    if (b.jumpE) it.jump = true; if (b.dashE) it.dash = true; if (b.wallE) it.wall = true; if (b.blastE) it.blast = true; if (b.galeE) it.gale = true; if (b.vineE) it.vine = true;
+    b.jumpE = b.dashE = b.wallE = b.blastE = b.galeE = b.vineE = false;
   }
   edges.clear();
   // 瞄准
@@ -1541,6 +1590,8 @@ const sfx = {
   thud: p => noise({ dur: .12, vol: .12, f0: 600, f1: 150, pos: p }),
   jump: (p, k = 1) => tone({ f0: 300 * k, f1: 520 * k, dur: .1, vol: .035, pos: p }),
   dash: p => noise({ dur: .2, vol: .12, f0: 700, f1: 2600, type: 'bandpass', q: 1.2, pos: p }),
+  vine: p => { noise({ dur: .3, vol: .12, f0: 900, f1: 300, type: 'bandpass', q: 3, pos: p, attack: .02 }); tone({ type: 'triangle', f0: 330, f1: 520, dur: .18, vol: .06, pos: p }); },
+  root: p => { noise({ dur: .5, vol: .18, f0: 500, f1: 160, type: 'bandpass', q: 2.5, pos: p, attack: .03 }); tone({ type: 'triangle', f0: 180, f1: 120, dur: .4, vol: .08, pos: p }); },
   gale: p => { noise({ dur: 1.1, vol: .2, f0: 300, f1: 1400, type: 'bandpass', q: 1.5, pos: p, attack: .15 }); },
   melt: p => { noise({ dur: .5, vol: .16, f0: 5000, f1: 2500, type: 'highpass', pos: p, attack: .02 }); },
   freeze: p => { [2093, 2637, 3136].forEach((f, i) => tone({ type: 'triangle', f0: f, f1: f * .98, dur: .5, vol: .06, when: i * .05, pos: p })); noise({ dur: .25, vol: .1, f0: 7000, type: 'highpass', pos: p }); },
@@ -1654,6 +1705,8 @@ function updateWizardVisual(w, dt, t) {
   const pulse = 1 + Math.sin(t * 6 + w.id) * .08;
   m.glow.scale.setScalar((.8 + c * 1.2 + (w.frosting ? .6 : 0)) * pulse);
   m.light.intensity = 5 + c * 25 + (w.frosting ? 10 : 0) + (w.ward.on ? 6 : 0);
+  // 法球离身体只有半米，灯放在法球上会把自己整个人照成法球的颜色：把灯往身体外推 0.7
+  { const o = m.orb.getWorldPosition(_a); _b.set(o.x - w.pos.x, 0, o.z - w.pos.z); if (_b.lengthSq() > 1e-4) _b.setLength(.7); o.add(_b); m.light.parent.worldToLocal(m.light.position.copy(o)); }
   m.orbMat.emissiveIntensity = 1.4 + c * 3;
   // 蓄火球
   if (w.charging && w.chargeT > SPELL.fire.minHold && !w.dead) {
@@ -1662,6 +1715,9 @@ function updateWizardVisual(w, dt, t) {
     m.ball.visible = m.ballGlow.visible = true; m.ball.position.copy(o); m.ball.scale.setScalar(r); m.ballGlow.position.copy(o); m.ballGlow.scale.setScalar(r * 3.2);
     if (Math.random() < .6) { const a = rnd(6.28), b = rnd(-1, 1), rr = 1.2; fx.emit(o.x + Math.cos(a) * rr, o.y + b * rr, o.z + Math.sin(a) * rr, -Math.cos(a) * rr * 3, -b * rr * 3, -Math.sin(a) * rr * 3, .32, .25, .05, c > .99 ? 0xffffff : 0xffa040, 1); }
   } else { m.ball.visible = m.ballGlow.visible = false; }
+  // 藤缚：长出来、缠紧，快到时间时缩回去
+  m.vine.visible = w.rooted > 0 && !w.dead;
+  if (m.vine.visible) { const k = Math.min(1, (SPELL.vine.root - w.rooted) / .15) * Math.min(1, w.rooted / .2); m.vine.scale.set(1, Math.max(.01, k), 1); m.vine.rotation.y = t * .4; }
   // 护盾
   m.ward.visible = w.ward.on || w.ward.flash > 0;
   m.wardMat.uniforms.uA.value = w.ward.on ? (w.ward.t < SPELL.ward.parry ? 1.3 : .75) : 0;
@@ -1700,7 +1756,7 @@ function resetRound() {
   for (const wl of walls) scene.remove(wl.mesh); walls.length = 0;
   for (const f of floaters) f.el.remove(); floaters.length = 0;
   for (const w of [P, E]) {
-    Object.assign(w, { hp: HP_MAX, hpShow: HP_MAX, mana: MANA_MAX, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, charging: false, frosting: false, dashT: 0, dashCd: 0, slowT: 0, hitT: 0, stunT: 0, wardLock: 0, dmgAcc: 0 });
+    Object.assign(w, { hp: HP_MAX, hpShow: HP_MAX, mana: MANA_MAX, rooted: 0, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, charging: false, frosting: false, dashT: 0, dashCd: 0, slowT: 0, hitT: 0, stunT: 0, wardLock: 0, dmgAcc: 0 });
     w.ward.on = false; w.ward.flash = 0; for (const k in w.cd) w.cd[k] = 0; w.vel.set(0, 0, 0); w.intent = blankIntent();
     resetAnim(w.m);
   }
@@ -1794,8 +1850,8 @@ function showHelp(back = 'title') {
       <li><b>左键</b><span>点一下是雷击；按住蓄火球，越久越大，落地会炸，打中会留下灼烧</span></li>
       <li><b>右键</b><span>护盾，挡正面，耗蓝；刚举起的一瞬间挨打，会把法术原样弹回去</span></li>
       <li><b>空格 / Shift</b><span>跳，空中能再跳一次；闪身那一下不吃法术，按住空格再按 Shift 往上闪</span></li>
-      <li><b>F · Q · E · R</b><span>石墙挡在身前；冲击波推开近身的对手；按住 E 吐霜息，叠满冰缓会冻结；R 放旋风，追着对手跑、把人掀飞</span></li>
-      <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风</span></li>
+      <li><b>F · Q · E · R · T</b><span>石墙挡在身前；冲击波推开近身的对手；按住 E 吐霜息，叠满冰缓会冻结；R 放旋风，追着对手跑、把人掀飞；T 甩出藤缚，缠住对手 1.4 秒走不动、闪不了，但还能施法举盾</span></li>
+      <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风；火烧藤 = 燃藤（伤害 ×1.4，变烈焰）；旋风卷到被缠住的人 = 扯断藤，不掀飞</span></li>
       <li><b>手机</b><span>左下摇杆走路，右下按钮施法，自动瞄准</span></li>
     </ul>
     <p class="credit">巫师模型 Animated Wizard、枫树 Maple Trees 均出自 Quaternius（巫师为 CC-BY 3.0，枫树为 CC0）</p>
@@ -1867,10 +1923,11 @@ const hud = {
   pHp: document.getElementById('pHp'), pTrail: document.getElementById('pTrail'), pMp: document.getElementById('pMp'),
   eHp: document.getElementById('eHp'), eTrail: document.getElementById('eTrail'), eMp: document.getElementById('eMp'),
   timer: document.getElementById('timer'), pSt: document.getElementById('pSt'), eSt: document.getElementById('eSt'), reticle: document.getElementById('reticle'), charge: document.getElementById('charge'),
-  slots: Object.fromEntries(['bolt', 'fire', 'ward', 'wall', 'blast', 'frost', 'gale', 'dash'].map(k => [k, document.getElementById('s' + k[0].toUpperCase() + k.slice(1))])),
+  slots: Object.fromEntries(['bolt', 'fire', 'ward', 'wall', 'blast', 'frost', 'vine', 'gale', 'dash'].map(k => [k, document.getElementById('s' + k[0].toUpperCase() + k.slice(1))])),
 };
 function statusHTML(w) {
   let h = '';
+  if (w.rooted > 0) h += '<i class="root">缠绕</i>';
   if (w.burn > 0) h += `<i class="burn">${w.burnHot ? '烈焰' : '灼烧'}</i>`;
   if (w.frozen > 0) h += '<i class="frozen">冻结</i>'; else if (w.slowT > 0 || w.chill > .1) h += `<i class="chill">冰缓${w.chill > .1 ? ' ' + Math.round(w.chill * 100) + '%' : ''}</i>`;
   return h;
@@ -1894,6 +1951,7 @@ function updateHUD(dt) {
   set(sl.blast, P.cd.blast / S.blast.cd, P.mana < S.blast.mana, false);
   set(sl.frost, 0, P.mana < 5, P.frosting);
   set(sl.gale, P.cd.gale / S.gale.cd, P.mana < S.gale.mana, false);
+  set(sl.vine, P.cd.vine / S.vine.cd, P.mana < S.vine.mana, false);
   set(sl.dash, Math.max(0, P.dashCd) / S.move.dashCd, false, P.dashT > 0);
 }
 
