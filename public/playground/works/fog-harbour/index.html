@@ -1,0 +1,1261 @@
+<!doctype html>
+<!--
+  改造说明：雾港守灯人 · Fog Harbour
+  单文件，不依赖任何脚本库：画面全是 Canvas 2D 现画的，声音用 Web Audio 现合成，没有图片和音频文件。
+
+  玩法：夜里一艘艘船从海平线驶向港口，海面下藏着暗礁。玩家转动灯塔的光，被照亮的礁石会被附近的船记住、绕开；
+  没照到的，船看不见，会一头撞上。沉三艘就输。一夜比一夜船多、船快；第二夜起有雷雨（闪电一瞬照亮整片海），
+  第三夜起起雾（雾里的礁只有聚光照得透）。每夜开始前有一眼暮光，能看见当夜礁石的大致位置。
+
+  改哪里（在文件里搜这些名字）：
+  - 船的种类：SHIPS（长 len、宽 beam、速度 speed、转向 turn、前方看多远 look、靠港得分 pts）
+  - 每一夜的难度：NIGHTS（船数、出船间隔 gap、货轮比例、礁石数、雷雨、雾团数、速度倍率）
+  - 灯光：BEAM（宽光和聚光的张角、射程、转速，灯油消耗和回复，礁石余辉消退 glowFade）；LIVES 几次机会；PERFECT_BONUS 一夜平安的奖励分
+  - 礁石怎么摆：makeReefs（六成摆在船的必经航线上）、makeReef（礁石形状）
+  - 船怎么绕礁：steerShip；船怎么记住礁石：learnReefs
+  - 标题页背后的自动演示：autoAim
+  - 提示文案：HINTS；卡片文案在 showTitle、showNightEnd、showOver
+  - 声音：sfxHorn 雾笛、sfxChime 靠港铃、sfxCrash 触礁、sfxThunder 雷、sfxTick 记住礁石；海浪和雨声在 audioInit
+  - 画面：drawLighthouse 灯塔、drawShip 船、drawReefs 礁石、drawBeam 光束、buildLand 海岸和小镇
+
+  别改坏：
+  - 尺寸和速度都乘了 S（按屏幕短边缩放），新加的距离也要乘 S，否则手机上会失衡
+  - 模拟按真实时间、固定步长 STEP 推进，不要改成按帧推进；页面切到后台会自动暂停
+  - 船只有「记住」了礁石才会绕开（ship.known），礁石要被照亮（reef.glow）才能被记住；这条规则就是整个游戏
+  - 最佳成绩存在 localStorage 的 fog-harbour-best，读写都包了 try/catch（试玩窗口是 sandbox="allow-scripts"）
+  - 网址加 ?clean 只放自动演示、不弹标题卡（展厅封面用）
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>雾港守灯人</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{--gold:#f3cf8a;--ink:#ece5d5;--dim:rgba(236,229,213,.62);--line:rgba(243,207,138,.22)}
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;overflow:hidden;background:#050b17;color:var(--ink);
+    font-family:"Songti SC","Noto Serif SC","Source Han Serif SC","STSong",serif;
+    -webkit-user-select:none;user-select:none;touch-action:none;-webkit-tap-highlight-color:transparent}
+  canvas{position:fixed;inset:0;display:block;cursor:crosshair}
+
+  #hud{position:fixed;left:0;right:0;top:0;display:flex;justify-content:space-between;align-items:flex-start;
+    padding:24px 30px;pointer-events:none;opacity:0;transition:opacity .6s}
+  body.playing #hud,body.playing #oil{opacity:1}
+  .night{font-size:20px;letter-spacing:.14em;text-shadow:0 2px 12px rgba(0,0,0,.6)}
+  .night b{color:var(--gold);font-size:30px;font-weight:700;margin:0 .18em;letter-spacing:0}
+  .sub{margin-top:10px;font-size:13px;color:var(--dim);letter-spacing:.1em}
+  .sub em{font-style:normal;color:#a9c4e6;margin-left:.8em}
+  .hud-r{text-align:right}
+  .lives{display:flex;gap:12px;justify-content:flex-end;height:22px;align-items:center}
+  .lives i{display:block;width:12px;height:18px;border-radius:4px 4px 6px 6px;
+    background:radial-gradient(circle at 50% 62%,#fff0c4,#f2a447 55%,#7a3e12);
+    box-shadow:0 0 14px rgba(255,186,90,.75);transition:all .5s}
+  .lives i.off{background:#24211e;box-shadow:none;opacity:.55}
+  .score{margin-top:12px;font-size:13px;color:var(--dim);letter-spacing:.14em}
+  .score b{font-size:26px;color:var(--ink);margin-left:.35em;letter-spacing:0;font-weight:700}
+
+  #oil{position:fixed;left:30px;bottom:28px;display:flex;align-items:center;gap:12px;pointer-events:none;
+    opacity:0;transition:opacity .6s;font-size:13px;letter-spacing:.16em;color:var(--dim)}
+  #oil .bar{width:132px;height:6px;border-radius:3px;background:rgba(255,255,255,.1);overflow:hidden}
+  #oil .bar i{display:block;height:100%;width:100%;background:linear-gradient(90deg,#c8782e,#ffd58a);border-radius:3px}
+  #oil.low .bar i{background:linear-gradient(90deg,#8a2e22,#e0684a);animation:blink .5s infinite alternate}
+  @keyframes blink{to{opacity:.35}}
+
+  #hint{position:fixed;left:50%;top:26px;transform:translate(-50%,-8px);max-width:calc(100vw - 420px);
+    padding:11px 22px;border-radius:999px;background:rgba(7,13,25,.72);border:1px solid var(--line);
+    backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
+    font-size:14px;letter-spacing:.08em;line-height:1.6;text-align:center;color:var(--ink);
+    opacity:0;transition:opacity .45s,transform .45s;pointer-events:none}
+  #hint.show{opacity:1;transform:translate(-50%,0)}
+
+  #card{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;
+    pointer-events:none;opacity:0;transition:opacity .5s}
+  #card.show{opacity:1;pointer-events:auto}
+  .panel{width:min(460px,100%);padding:44px 42px 38px;background:rgba(7,13,25,.74);
+    backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);
+    border:1px solid var(--line);border-radius:20px;text-align:center;box-shadow:0 30px 90px rgba(0,0,0,.55)}
+  .panel h1{font-size:40px;letter-spacing:.32em;margin-right:-.32em;font-weight:700;line-height:1.2}
+  .panel h2{font-size:28px;letter-spacing:.24em;margin-right:-.24em;font-weight:700}
+  .panel .en{margin-top:14px;font:600 11px/1 ui-sans-serif,system-ui,sans-serif;letter-spacing:.5em;margin-right:-.5em;color:var(--gold);opacity:.85}
+  .panel p{margin-top:24px;line-height:1.95;font-size:15px;color:var(--dim)}
+  .panel ul{list-style:none;text-align:left;margin:26px 0 0;padding:20px 22px;border-radius:12px;
+    background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.06)}
+  .panel li{font-size:14px;line-height:1.75;color:var(--dim);padding-left:22px;position:relative}
+  .panel li+li{margin-top:10px}
+  .panel li::before{content:"";position:absolute;left:4px;top:.62em;width:7px;height:7px;border-radius:50%;
+    background:#f2b45f;box-shadow:0 0 8px rgba(255,190,100,.8)}
+  .panel li b{color:var(--ink);font-weight:600}
+  .stats{display:flex;justify-content:center;gap:38px;margin-top:28px}
+  .stat b{display:block;font-size:32px;line-height:1.1;color:var(--ink);font-weight:700}
+  .stat span{display:block;margin-top:8px;font-size:12px;color:var(--dim);letter-spacing:.16em}
+  .note{margin-top:22px;font-size:14px;color:var(--gold);letter-spacing:.08em;line-height:1.7}
+  .panel button{margin-top:32px;padding:14px 44px;border-radius:999px;border:1px solid rgba(255,214,150,.55);
+    background:linear-gradient(180deg,rgba(255,206,128,.24),rgba(255,170,80,.12));color:#fff2d8;
+    font:inherit;font-size:17px;letter-spacing:.4em;text-indent:.4em;cursor:pointer;
+    box-shadow:0 0 30px rgba(255,180,90,.18);transition:transform .15s,box-shadow .2s}
+  .panel button:hover{transform:translateY(-1px);box-shadow:0 0 42px rgba(255,180,90,.35)}
+  .best{margin-top:18px;font-size:12px;color:var(--dim);letter-spacing:.14em}
+
+  .corner{position:fixed;right:24px;bottom:24px;width:42px;height:42px;border-radius:50%;
+    border:1px solid var(--line);background:rgba(7,13,25,.6);color:var(--ink);font-size:17px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center}
+  .corner.off{opacity:.45;text-decoration:line-through}
+  #focusBtn{display:none;position:fixed;right:24px;bottom:84px;width:84px;height:84px;border-radius:50%;
+    border:1px solid rgba(255,214,150,.5);background:radial-gradient(circle,rgba(255,200,120,.22),rgba(7,13,25,.7));
+    color:#fff0d0;font:inherit;font-size:15px;letter-spacing:.2em;text-indent:.2em}
+  #focusBtn.on{background:radial-gradient(circle,rgba(255,214,150,.55),rgba(120,70,20,.6))}
+  body.touch.playing #focusBtn{display:block}
+
+  @media (max-width:720px){
+    #hud{padding:18px 18px}
+    .night{font-size:16px}.night b{font-size:24px}
+    .score b{font-size:22px}
+    #hint{top:auto;bottom:182px;max-width:calc(100vw - 36px);font-size:13px;border-radius:14px}
+    #oil{left:18px;bottom:22px}
+    #oil .bar{width:96px}
+    .panel{padding:34px 24px 30px}
+    .panel h1{font-size:32px}
+    .stats{gap:24px}
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud">
+  <div class="hud-l">
+    <div class="night">第<b id="hNight">1</b>夜</div>
+    <div class="sub" id="hSub"></div>
+  </div>
+  <div class="hud-r">
+    <div class="lives" id="hLives"></div>
+    <div class="score">得分<b id="hScore">0</b></div>
+  </div>
+</div>
+<div id="oil"><span>灯油</span><div class="bar"><i id="oilBar"></i></div></div>
+<div id="hint"></div>
+<div id="card"></div>
+<button id="focusBtn">聚光</button>
+<button id="mute" class="corner" title="声音">♪</button>
+
+<script>
+'use strict';
+/* ============ 可调参数 ============ */
+const SHIPS = {
+  skiff:     { name: '渔船', len: 25, beam: 9,  speed: 30, turn: 1.9, look: 95,  pts: 1 },
+  freighter: { name: '货轮', len: 48, beam: 14, speed: 19, turn: 0.8, look: 155, pts: 3 },
+};
+const NIGHTS = n => ({
+  ships: 4 + 2 * n,                              // 这一夜要回港的船
+  gap: Math.max(3, 8.5 - 0.8 * n),               // 平均出船间隔（秒）
+  freighter: n < 2 ? 0 : Math.min(0.45, 0.12 + 0.08 * n),
+  reefs: Math.min(20, 6 + 2 * n),
+  storm: n >= 2,
+  fog: n >= 3 ? Math.min(5, n - 1) : 0,          // 雾团数
+  speed: Math.min(1.5, 1 + 0.07 * (n - 1)),
+});
+const BEAM = {
+  wideHalf: 0.36, focusHalf: 0.12,     // 半张角（弧度）
+  wideRange: 0.46, focusRange: 1.05,   // 射程，占「灯塔到最远海角」的比例
+  turnWide: 1.9, turnFocus: 1.15,      // 转速（弧度/秒）
+  drain: 0.3, regen: 0.11,             // 灯油每秒消耗 / 回复
+  glowFade: 0.4,                       // 光移开后礁石余辉每秒消退
+};
+const LIVES = 3;
+const PERFECT_BONUS = 5;
+const STEP = 1 / 60;
+const HINTS = {
+  aim:       ['移动鼠标，转动灯塔的光', '手指在海面上拖动，转动灯塔的光'],
+  reef:      ['暗礁藏在黑水里，被光扫到才会现形'],
+  ship:      ['有船来了：赶在它撞上之前，照亮它前方的水面'],
+  learn:     ['船看见了那块礁，会自己绕开'],
+  focus:     ['按住鼠标或空格聚光：照得更远，但费灯油', '按住右下角「聚光」：照得更远，但费灯油'],
+  wreck:     ['没被照到的礁，船看不见'],
+  freighter: ['货轮转向慢，要早些替它照路（靠港 +3）'],
+  storm:     ['雷雨夜：闪电会照亮整片海，船会趁那一瞬记下礁石'],
+  fog:       ['起雾了：雾里的礁石，只有聚光才照得透'],
+  oil:       ['灯油见底了，松开一会儿让它慢慢回满'],
+};
+
+/* ============ 工具 ============ */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const rand = (a, b) => a + Math.random() * (b - a);
+const angDiff = (a, b) => { let d = a - b; while (d > Math.PI) d -= TAU; while (d < -Math.PI) d += TAU; return d; };
+const smooth = (e0, e1, x) => { const t = clamp((x - e0) / (e1 - e0), 0, 1); return t * t * (3 - 2 * t); };
+const mix = (c1, c2, t) => `rgb(${(c1[0] + (c2[0] - c1[0]) * t) | 0},${(c1[1] + (c2[1] - c1[1]) * t) | 0},${(c1[2] + (c2[2] - c1[2]) * t) | 0})`;
+const $ = s => document.querySelector(s);
+const params = new URLSearchParams(location.search);
+const CLEAN = params.has('clean');
+const TOUCH = matchMedia('(pointer: coarse)').matches;
+if (TOUCH) document.body.classList.add('touch');
+const hintText = k => { const v = HINTS[k]; return (TOUCH && v[1]) ? v[1] : v[0]; };
+
+function loadBest() { try { return +localStorage.getItem('fog-harbour-best') || 0; } catch (e) { return 0; } }
+function saveBest(v) { try { localStorage.setItem('fog-harbour-best', String(v)); } catch (e) {} }
+
+/* ============ 画布与布局 ============ */
+const cv = $('#c'), ctx = cv.getContext('2d');
+let W = 0, H = 0, DPR = 1, S = 1, D = 1, CH = 30;
+let LAMP = { x: 0, y: 0 }, HB = { x: 0, y: 0 }, AP = { x: 0, y: 0 };
+let bgC, landC, vigC, COAST = [], PIER = [], TOWN = [], WAVES = [], DROPS = [];
+
+const B = { a: -Math.PI / 2, f: 0, half: BEAM.wideHalf, range: 300, power: 0.55 };
+const G = {
+  mode: 'title', paused: false, auto: true, night: 1, cfg: NIGHTS(1),
+  ships: [], reefs: [], pend: [], fog: [], parts: [], texts: [], fx: [],
+  spawned: 0, spawnT: 0, nightT: 0, t: 0,
+  score: 0, lives: LIVES, docked: 0, wrecked: 0, nightDocked: 0, nightWrecked: 0,
+  oil: 1, oilLock: false, focusHeld: false, autoFocus: false, aimT: -Math.PI / 2,
+  flash: 0, bolt: null, boltT: 0, nextBolt: 20, thunderT: 0, rain: 0,
+  shake: 0, overT: 0, hints: {}, seq: 0,
+};
+window.__fog = { G, B, SHIPS };
+
+function mk(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w * DPR)); c.height = Math.max(1, Math.round(h * DPR)); const x = c.getContext('2d'); x.setTransform(DPR, 0, 0, DPR, 0, 0); return [c, x]; }
+
+function layout() {
+  S = clamp(Math.min(W, H) / 760, 0.7, 1.35);
+  CH = 30 * S;
+  HB = { x: W * 0.5 + 50 * S, y: H - 24 * S };
+  AP = { x: HB.x, y: H - 178 * S };
+  LAMP = { x: HB.x - 140 * S, y: H - 208 * S };
+  D = Math.max(Math.hypot(LAMP.x, LAMP.y), Math.hypot(W - LAMP.x, LAMP.y));
+}
+function coastY(x) {
+  const head = 78 * S * Math.exp(-(((x - LAMP.x) / (80 * S)) ** 2));
+  const n = Math.sin(x * 0.021) * 5 * S + Math.sin(x * 0.057 + 1.3) * 3 * S + Math.sin(x * 0.009 + 4) * 8 * S;
+  return H - 62 * S - head + n;
+}
+const inChannel = x => Math.abs(x - HB.x) < CH;
+
+function resize() {
+  const oW = W, oH = H;
+  W = innerWidth; H = innerHeight; DPR = Math.min(2, devicePixelRatio || 1);
+  cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+  cv.style.width = W + 'px'; cv.style.height = H + 'px';
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  layout();
+  if (oW && (oW !== W || oH !== H)) {
+    const kx = W / oW, ky = H / oH;
+    for (const r of G.reefs) { r.x *= kx; r.y *= ky; }
+    for (const s of G.ships) { s.x *= kx; s.y *= ky; for (const p of s.trail) { p.x *= kx; p.y *= ky; } }
+    for (const f of G.fog) { f.x *= kx; f.y *= ky; }
+    for (const p of G.pend) p.x *= kx;
+  }
+  buildBG(); buildLand(); buildWaves(); buildRain();
+}
+
+/* ============ 预渲染：海、海岸、小镇 ============ */
+function glowSprite(r, g, b) {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const x = c.getContext('2d'); const gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, `rgba(${r},${g},${b},1)`); gr.addColorStop(0.22, `rgba(${r},${g},${b},.45)`);
+  gr.addColorStop(0.55, `rgba(${r},${g},${b},.1)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  x.fillStyle = gr; x.fillRect(0, 0, 64, 64); return c;
+}
+const GLOW = { warm: glowSprite(255, 196, 118), white: glowSprite(232, 240, 255), red: glowSprite(255, 72, 58), green: glowSprite(90, 255, 160), gold: glowSprite(255, 222, 150) };
+function fogSprite(r, g, b) {
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const x = c.getContext('2d'); const gr = x.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, `rgba(${r},${g},${b},1)`); gr.addColorStop(0.5, `rgba(${r},${g},${b},.5)`); gr.addColorStop(1, `rgba(${r},${g},${b},0)`);
+  x.fillStyle = gr; x.fillRect(0, 0, 128, 128); return c;
+}
+const FOG_COOL = fogSprite(150, 168, 192), FOG_WARM = fogSprite(255, 226, 180);
+
+function buildBG() {
+  let x; [bgC, x] = mk(W, H);
+  const g = x.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#040914'); g.addColorStop(0.55, '#07132a'); g.addColorStop(1, '#0b1d35');
+  x.fillStyle = g; x.fillRect(0, 0, W, H);
+  const m = Math.max(W, H);
+  const mg = x.createRadialGradient(W * 0.8, H * 0.14, 0, W * 0.8, H * 0.14, m * 0.55);
+  mg.addColorStop(0, 'rgba(120,152,205,.13)'); mg.addColorStop(1, 'rgba(120,152,205,0)');
+  x.fillStyle = mg; x.fillRect(0, 0, W, H);
+  for (let i = 0; i < 260; i++) {
+    const px = Math.random() * W, py = Math.random() * H, r = rand(20, 90) * S;
+    const gg = x.createRadialGradient(px, py, 0, px, py, r);
+    const c = Math.random() < 0.5 ? '255,255,255' : '0,0,0', a = c[0] === '2' ? 0.014 : 0.06;
+    gg.addColorStop(0, `rgba(${c},${a})`); gg.addColorStop(1, `rgba(${c},0)`);
+    x.fillStyle = gg; x.fillRect(px - r, py - r, r * 2, r * 2);
+  }
+  let v; [vigC, v] = mk(W, H);
+  const vg = v.createRadialGradient(W / 2, H * 0.45, m * 0.3, W / 2, H * 0.45, m * 0.82);
+  vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(0,0,0,.6)');
+  v.fillStyle = vg; v.fillRect(0, 0, W, H);
+}
+
+function buildLand() {
+  let x; [landC, x] = mk(W, H);
+  const cl = HB.x - CH, cr = HB.x + CH;
+  COAST = [];
+  for (let px = 0; px <= W + 4; px += 4) COAST.push([px, coastY(px)]);
+  const side = (x0, x1) => { x.beginPath(); x.moveTo(x0, H + 4); for (let px = x0; px < x1; px += 4) x.lineTo(px, coastY(px)); x.lineTo(x1, coastY(x1)); x.lineTo(x1, H + 4); x.closePath(); };
+  const g = x.createLinearGradient(0, H - 220 * S, 0, H);
+  g.addColorStop(0, '#16201c'); g.addColorStop(1, '#070b0a');
+  x.fillStyle = g;
+  side(0, cl); x.fill(); side(cr, W); x.fill();
+  // 地面纹理 + 树丛
+  x.save(); side(0, cl); x.clip(); landTex(x); x.restore();
+  x.save(); side(cr, W); x.clip(); landTex(x); x.restore();
+  // 防波堤
+  PIER = [];
+  for (const [px, dir, col] of [[cl, -1, 'red'], [cr, 1, 'green']]) {
+    const top = coastY(px) - 30 * S;
+    const x0 = dir < 0 ? px - 8 * S : px;
+    const pg = x.createLinearGradient(x0, 0, x0 + 8 * S, 0);
+    pg.addColorStop(0, '#26302c'); pg.addColorStop(1, '#141a18');
+    x.fillStyle = pg; x.fillRect(x0, top, 8 * S, H - top);
+    x.fillStyle = 'rgba(200,215,230,.08)'; x.fillRect(x0, top, 8 * S, 1.5 * S);
+    PIER.push({ x: x0 + 4 * S, y: top + 2 * S, col });
+  }
+  // 海岸亮边
+  x.strokeStyle = 'rgba(165,190,215,.16)'; x.lineWidth = 1.3 * S;
+  for (const [x0, x1] of [[0, cl], [cr, W]]) { x.beginPath(); for (let px = x0; px <= x1; px += 4) { const y = coastY(px); px === x0 ? x.moveTo(px, y) : x.lineTo(px, y); } x.stroke(); }
+  // 小镇灯火
+  TOWN = [];
+  const centers = [];
+  for (let i = 0; i < 7; i++) {
+    let cx; let k = 0;
+    do { cx = rand(20 * S, W - 20 * S); k++; } while ((Math.abs(cx - HB.x) < CH + 30 * S || Math.abs(cx - LAMP.x) < 50 * S) && k < 40);
+    centers.push(cx);
+  }
+  for (const cx of centers) {
+    const n = 5 + (Math.random() * 6 | 0);
+    for (let j = 0; j < n; j++) {
+      const px = cx + rand(-34, 34) * S;
+      if (inChannel(px) || px < 4 || px > W - 4) continue;
+      const top = coastY(px) + 16 * S; if (top > H - 8 * S) continue;
+      const py = rand(top, H - 6 * S);
+      TOWN.push({ x: px, y: py, ph: rand(0, TAU), sp: rand(0.3, 1.4), r: rand(0.8, 1.6), warm: Math.random() < 0.85 });
+      x.fillStyle = '#1d2321'; x.fillRect(px - 3 * S, py - 2.5 * S, 6 * S, 5 * S);
+    }
+  }
+}
+function landTex(x) {
+  for (let i = 0; i < W * 0.6; i++) {
+    const px = Math.random() * W, py = H - Math.random() * 220 * S;
+    x.fillStyle = Math.random() < 0.5 ? 'rgba(255,255,255,.025)' : 'rgba(0,0,0,.18)';
+    x.fillRect(px, py, rand(1, 3) * S, rand(1, 3) * S);
+  }
+  for (let i = 0; i < W / 22; i++) {
+    const px = Math.random() * W, py = coastY(px) + rand(8, 60) * S, r = rand(3, 8) * S;
+    x.fillStyle = Math.random() < 0.6 ? '#0b1310' : '#1a2520';
+    x.beginPath(); x.arc(px, py, r, 0, TAU); x.arc(px + r * 0.8, py + r * 0.3, r * 0.7, 0, TAU); x.fill();
+  }
+}
+function buildWaves() {
+  const n = clamp(Math.round(W * H / 2100), 160, 760);
+  WAVES = [];
+  for (let i = 0; i < n; i++) WAVES.push({ x: Math.random() * W, y: Math.random() * H, l: rand(6, 18) * S, ph: rand(0, TAU), sp: rand(0.5, 1.1) });
+}
+function buildRain() {
+  DROPS = [];
+  for (let i = 0; i < 240; i++) DROPS.push({ x: Math.random() * (W + 200), y: Math.random() * H, l: rand(10, 22) * S, sp: rand(420, 640) * S });
+}
+
+/* ============ 礁石与雾 ============ */
+function makeReef(x, y, r) {
+  const rocks = [], k = 1 + (Math.random() * 3 | 0);
+  for (let i = 0; i < k; i++) {
+    const rr = i === 0 ? r * 0.75 : r * rand(0.36, 0.52);
+    const a = rand(0, TAU), d = i === 0 ? 0 : r * rand(0.3, 0.5);
+    const n = 7 + (Math.random() * 4 | 0), pts = [];
+    for (let j = 0; j < n; j++) { const aa = j / n * TAU + rand(-0.25, 0.25); const rad = rr * rand(0.68, 1.05); pts.push([Math.cos(aa) * rad, Math.sin(aa) * rad]); }
+    rocks.push({ dx: Math.cos(a) * d, dy: Math.sin(a) * d, pts, rr });
+  }
+  const flecks = [];
+  for (let i = 0; i < 7; i++) { const a = rand(0, TAU), d = r * rand(1.05, 1.55); flecks.push([Math.cos(a) * d, Math.sin(a) * d, rand(0.8, 1.8)]); }
+  return { x, y, r, rocks, flecks, ph: rand(0, TAU), glow: 0, revealed: false, mast: rand(-0.8, 0.8) };
+}
+function makeReefs(n) {
+  const area = clamp(W * H / (1280 * 800), 0.45, 1.6);
+  const count = Math.round(n * Math.sqrt(area));
+  const reefs = []; let tries = 0;
+  while (reefs.length < count && tries < 5000) {
+    tries++;
+    const r = rand(11, 21) * S * (Math.random() < 0.2 ? 1.35 : 1);
+    let x, y;
+    if (Math.random() < 0.6) {   // 摆在某条航线上
+      const sx = rand(W * 0.1, W * 0.9), t = rand(0.18, 0.86);
+      x = lerp(sx, AP.x, t); y = lerp(-24 * S, AP.y, t);
+      let nx = -(AP.y + 24 * S), ny = AP.x - sx; const L = Math.hypot(nx, ny) || 1; nx /= L; ny /= L;
+      const j = rand(-26, 26) * S; x += nx * j; y += ny * j;
+    } else { x = rand(30 * S, W - 30 * S); y = rand(80 * S, AP.y - 50 * S); }
+    if (y < 72 * S || y > AP.y - 40 * S || x < 26 * S || x > W - 26 * S) continue;
+    if (Math.hypot(x - AP.x, y - AP.y) < 115 * S || Math.hypot(x - LAMP.x, y - LAMP.y) < 120 * S) continue;
+    if (y > coastY(x) - 70 * S) continue;
+    if (reefs.some(o => Math.hypot(o.x - x, o.y - y) < o.r + r + 62 * S)) continue;
+    reefs.push(makeReef(x, y, r));
+  }
+  return reefs;
+}
+function makeFog(n) {
+  const fog = [];
+  for (let i = 0; i < n; i++) {
+    const r = rand(120, 210) * S;
+    const blobs = [];
+    for (let j = 0; j < 4; j++) blobs.push([rand(-0.45, 0.45) * r, rand(-0.25, 0.25) * r, rand(0.6, 1) * r]);
+    fog.push({ x: rand(0, W), y: rand(H * 0.12, Math.max(H * 0.2, AP.y - 80 * S)), r, dens: rand(0.6, 0.85), vx: rand(5, 11) * S * (Math.random() < 0.5 ? -1 : 1), blobs });
+  }
+  return fog;
+}
+function fogAt(x, y) {
+  let v = 0;
+  for (const f of G.fog) {
+    const dx = (x - f.x) / (f.r * 1.1), dy = (y - f.y) / (f.r * 0.72), q = dx * dx + dy * dy;
+    if (q < 1) v = Math.max(v, f.dens * clamp((1 - q) / 0.55, 0, 1));
+  }
+  return v;
+}
+
+/* ============ 光束 ============ */
+function beamAt(x, y, rad) {
+  const dx = x - LAMP.x, dy = y - LAMP.y, d = Math.hypot(dx, dy);
+  if (d > B.range + rad) return 0;
+  const da = Math.abs(angDiff(Math.atan2(dy, dx), B.a));
+  const tol = B.half + Math.asin(Math.min(1, rad / Math.max(d, 1)));
+  if (da > tol) return 0;
+  const edge = 1 - smooth(0.65, 1, da / tol);
+  const fall = 1 - (d / B.range) ** 2 * 0.6;
+  return B.power * edge * fall;
+}
+function clampAim(a) {
+  a = angDiff(a, 0);
+  const lo = -Math.PI + 0.06, hi = -0.06;
+  if (a > hi && a <= Math.PI / 2) return hi;
+  if (a > Math.PI / 2 || a < lo) return lo;
+  return a;
+}
+function aimAt(px, py) { G.aimT = clampAim(Math.atan2(py - LAMP.y, px - LAMP.x)); }
+
+/* ============ 一夜的开始和结束 ============ */
+function startNight(n, demo) {
+  G.night = n; G.cfg = NIGHTS(n);
+  G.ships = []; G.pend = []; G.fx = []; G.spawned = 0; G.nightT = 0;
+  G.spawnT = demo ? 0.6 : 3.2;
+  G.nightDocked = 0; G.nightWrecked = 0;
+  G.reefs = makeReefs(G.cfg.reefs);
+  G.fog = makeFog(G.cfg.fog);
+  G.nextBolt = rand(9, 18);
+  if (!demo) for (const r of G.reefs) r.glow = 0.95;   // 天黑前最后一眼
+  if (!demo) {
+    if (n === 2) hint('storm');
+    if (n === 3) hint('fog');
+  }
+  updateHUD(true);
+}
+function startGame() {
+  audioInit(); sfxClick();
+  G.mode = 'play'; G.auto = false; G.paused = false;
+  G.score = 0; G.lives = LIVES; G.docked = 0; G.wrecked = 0;
+  G.oil = 1; G.oilLock = false; G.focusHeld = false; G.overT = 0; G.hints = {};
+  G.parts = []; G.texts = [];
+  hintQ.length = 0; hideHint();
+  document.body.classList.add('playing');
+  hideCard();
+  startNight(1);
+}
+function nextNight() {
+  sfxClick();
+  G.mode = 'play'; hideCard();
+  startNight(G.night + 1);
+}
+function endNight() {
+  G.mode = 'nightEnd';
+  const perfect = G.nightWrecked === 0;
+  let refill = false;
+  if (perfect) { G.score += PERFECT_BONUS; if (G.lives < LIVES) { G.lives++; refill = true; } }
+  updateHUD(true);
+  showNightEnd(perfect, refill);
+}
+function gameOver() {
+  G.mode = 'over';
+  const best = loadBest(), isNew = G.score > best;
+  if (isNew) saveBest(G.score);
+  showOver(isNew ? G.score : best, isNew);
+}
+
+/* ============ 船 ============ */
+function spawnShip(p) {
+  const T = SHIPS[p.type];
+  const x = p.x, y = -26 * S;
+  const s = {
+    id: ++G.seq, type: p.type, x, y, h: Math.atan2(AP.y - y, AP.x - x), v: T.speed * S * G.cfg.speed,
+    known: new Set(), passedAP: false, trail: [], trailT: 0, state: 'sail', t: 0, lit: 0,
+    tilt: Math.random() < 0.5 ? -1 : 1,
+    boxes: Array.from({ length: 8 }, () => ['#b5523b', '#3d6f8e', '#c49a3a', '#5d7f4f', '#8a4b6b', '#9a9389'][Math.random() * 6 | 0]),
+  };
+  G.ships.push(s); G.spawned++;
+  if (G.mode === 'play') { hint('ship'); if (p.type === 'freighter') hint('freighter'); }
+}
+function steerShip(s, dt) {
+  const T = SHIPS[s.type];
+  if (!s.passedAP && (Math.hypot(s.x - AP.x, s.y - AP.y) < 46 * S || s.y > AP.y - 4 * S)) s.passedAP = true;
+  const tgt = s.passedAP ? HB : AP;
+  let want = Math.atan2(tgt.y - s.y, tgt.x - s.x);
+  const dx = Math.cos(s.h), dy = Math.sin(s.h);
+  const look = T.look * S, clr = T.beam * S * 0.5;
+  let th = null;
+  for (const r of G.reefs) {
+    if (!s.known.has(r)) continue;
+    const rx = r.x - s.x, ry = r.y - s.y, ahead = rx * dx + ry * dy;
+    if (ahead < -r.r * 0.5 || ahead > look + r.r) continue;
+    const lat = dx * ry - dy * rx, need = r.r + clr + 16 * S;
+    if (Math.abs(lat) < need && (!th || ahead < th.ahead)) th = { r, lat, ahead, need };
+  }
+  let slow = 1;
+  if (th) {
+    let side = th.lat > 0 ? -1 : 1;              // 礁在右舷就往左打舵
+    if (Math.abs(th.lat) < 3 * S) side = angDiff(want, s.h) >= 0 ? 1 : -1;
+    const urg = 1 - clamp(th.ahead / (look + th.r.r), 0, 1);
+    want = s.h + side * (0.6 + 1.2 * urg);
+    slow = 0.7;
+  }
+  const d = angDiff(want, s.h);
+  s.h += clamp(d, -T.turn * dt, T.turn * dt);
+  const vt = T.speed * S * G.cfg.speed * slow;
+  s.v += (vt - s.v) * Math.min(1, dt * 1.5);
+  s.x += Math.cos(s.h) * s.v * dt; s.y += Math.sin(s.h) * s.v * dt;
+  s.x = clamp(s.x, 12 * S, W - 12 * S);
+  if (!inChannel(s.x)) { const cy = coastY(s.x) - 12 * S; if (s.y > cy) s.y = cy; }
+}
+function learnReefs(s) {
+  const R = SHIPS[s.type].look * S * 1.8;
+  for (const r of G.reefs) {
+    if (r.glow < 0.3 || s.known.has(r)) continue;
+    if (Math.hypot(r.x - s.x, r.y - s.y) < R) {
+      s.known.add(r);
+      G.fx.push({ s, r, t: 0 });
+      if (G.mode === 'play' && G.nightT > 1) { sfxTick(); hint('learn'); }
+    }
+  }
+}
+function wreck(s, r) {
+  s.state = 'sink'; s.t = 0; r.revealed = true; r.glow = 1;
+  G.shake = Math.max(G.shake, 1);
+  for (let i = 0; i < 16; i++) G.parts.push({ k: 'debris', x: s.x, y: s.y, vx: rand(-40, 40) * S, vy: rand(-40, 40) * S, life: rand(2, 4), max: 4, sz: rand(1.5, 3.5) * S, rot: rand(0, TAU) });
+  for (let i = 0; i < 3; i++) G.parts.push({ k: 'ring', x: s.x, y: s.y, r: 4 * S, vr: (30 + i * 22) * S, life: 1.6, max: 1.6 });
+  G.texts.push({ x: s.x, y: s.y - 18 * S, txt: SHIPS[s.type].name + '触礁', col: '255,140,110', t: 0, dur: 2 });
+  sfxCrash();
+  if (G.mode === 'play') {
+    G.lives--; G.wrecked++; G.nightWrecked++;
+    hint('wreck'); updateHUD(true);
+    if (G.lives <= 0) G.overT = 1.8;
+  }
+}
+function dock(s) {
+  const T = SHIPS[s.type];
+  s.state = 'dock'; s.t = 0;
+  for (let i = 0; i < 18; i++) { const a = rand(0, TAU), v = rand(20, 70) * S; G.parts.push({ k: 'spark', x: s.x, y: s.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 20 * S, life: rand(0.8, 1.6), max: 1.6, sz: rand(1, 2.2) * S }); }
+  if (G.mode === 'play') {
+    G.score += T.pts; G.docked++; G.nightDocked++;
+    G.texts.push({ x: s.x, y: s.y - 22 * S, txt: '+' + T.pts, col: '255,214,140', t: 0, dur: 1.6 });
+    sfxChime(T.pts > 1);
+    updateHUD(true);
+  }
+}
+
+/* ============ 自动演示 ============ */
+function autoAim() {
+  let best = null, bt = Infinity;
+  for (const s of G.ships) {
+    if (s.state !== 'sail') continue;
+    const T = SHIPS[s.type], dx = Math.cos(s.h), dy = Math.sin(s.h);
+    for (const r of G.reefs) {
+      if (s.known.has(r)) continue;
+      const rx = r.x - s.x, ry = r.y - s.y, ahead = rx * dx + ry * dy;
+      if (ahead < 0 || ahead > T.look * S * 3) continue;
+      const lat = Math.abs(dx * ry - dy * rx);
+      if (lat > r.r + T.beam * S * 0.5 + 22 * S) continue;
+      const tt = ahead / Math.max(1, s.v);
+      if (tt < bt) { bt = tt; best = r; }
+    }
+  }
+  if (best) return best;
+  let s0 = null;
+  for (const s of G.ships) if (s.state === 'sail' && (!s0 || s.y < s0.y)) s0 = s;
+  if (s0) return { x: s0.x + Math.cos(s0.h) * 90 * S, y: s0.y + Math.sin(s0.h) * 90 * S };
+  return { x: W * (0.5 + 0.35 * Math.sin(G.t * 0.25)), y: H * 0.35 };
+}
+
+/* ============ 模拟 ============ */
+function step(dt) {
+  if (G.paused) return;
+  G.t += dt; G.nightT += dt;
+  const playing = G.mode === 'play' || G.mode === 'title';
+
+  // 灯
+  if (G.auto) {
+    const a = autoAim(); aimAt(a.x, a.y);
+    G.autoFocus = Math.hypot(a.x - LAMP.x, a.y - LAMP.y) > BEAM.wideRange * D * 0.85;
+  }
+  if (KEY.left) G.aimT = clampAim(G.aimT - 2.2 * dt);
+  if (KEY.right) G.aimT = clampAim(G.aimT + 2.2 * dt);
+  const wantF = ((G.auto ? G.autoFocus : G.focusHeld) && !G.oilLock) ? 1 : 0;
+  B.f += clamp(wantF - B.f, -5 * dt, 5 * dt);
+  if (wantF && B.f > 0.3) {
+    G.oil = Math.max(0, G.oil - BEAM.drain * dt);
+    if (G.oil <= 0) { G.oilLock = true; hint('oil'); }
+  } else G.oil = Math.min(1, G.oil + BEAM.regen * dt);
+  if (G.oilLock && G.oil >= 0.3) G.oilLock = false;
+  B.half = lerp(BEAM.wideHalf, BEAM.focusHalf, B.f);
+  B.range = lerp(BEAM.wideRange, BEAM.focusRange, B.f) * D;
+  B.power = lerp(0.55, 1, B.f);
+  const turn = lerp(BEAM.turnWide, BEAM.turnFocus, B.f);
+  B.a += clamp(angDiff(G.aimT, B.a), -turn * dt, turn * dt);
+
+  // 海浪、雾、雨
+  const wind = 7 * S;
+  for (const w of WAVES) { w.x += wind * w.sp * dt; if (w.x > W + 10) w.x -= W + 20; }
+  for (const f of G.fog) { f.x += f.vx * dt; if (f.x > W + f.r * 1.4) f.x = -f.r * 1.4; if (f.x < -f.r * 1.4) f.x = W + f.r * 1.4; }
+  const rainT = G.cfg.storm ? 0.45 + 0.35 * Math.sin(G.t * 0.11) : 0;
+  G.rain += (rainT - G.rain) * Math.min(1, dt * 0.5);
+  if (G.rain > 0.02) for (const d of DROPS) { d.y += d.sp * dt; d.x -= d.sp * 0.25 * dt; if (d.y > H) { d.y = -d.l; d.x = Math.random() * (W + 200); } }
+
+  // 闪电
+  G.flash = Math.max(0, G.flash - dt * 2.4);
+  G.boltT = Math.max(0, G.boltT - dt);
+  if (G.thunderT > 0) { G.thunderT -= dt; if (G.thunderT <= 0) sfxThunder(); }
+  if (G.cfg.storm && playing) {
+    G.nextBolt -= dt;
+    if (G.nextBolt <= 0) {
+      G.nextBolt = rand(13, 26);
+      G.flash = 1; G.boltT = 0.22; G.bolt = makeBolt(); G.thunderT = rand(0.3, 1.1);
+      for (const r of G.reefs) r.glow = 1;
+    }
+  }
+
+  // 礁石亮度
+  for (const r of G.reefs) {
+    const lit = beamAt(r.x, r.y, r.r) > 0.12 + fogAt(r.x, r.y) * 0.75;
+    if (lit) r.glow = Math.min(1, r.glow + dt * 5);
+    else r.glow = Math.max(0, r.glow - BEAM.glowFade * dt);
+  }
+
+  // 出船
+  if (playing) {
+    if (G.spawned + G.pend.length < G.cfg.ships) {
+      G.spawnT -= dt;
+      if (G.spawnT <= 0) {
+        const type = Math.random() < G.cfg.freighter ? 'freighter' : 'skiff';
+        let x, k = 0;
+        const mx = W > 640 ? 200 : W * 0.1;   // 别出在左右上角的计分栏底下
+        do { x = rand(mx, W - mx); k++; } while (k < 12 && G.ships.some(s => s.state === 'sail' && s.y < 120 * S && Math.abs(s.x - x) < 60 * S));
+        G.pend.push({ x, type, t: 1.8 });
+        if (G.mode === 'play') sfxHorn(type === 'freighter');
+        G.spawnT = G.cfg.gap * rand(0.75, 1.25) * (type === 'freighter' ? 1.25 : 1);
+      }
+    }
+    for (let i = G.pend.length - 1; i >= 0; i--) { const p = G.pend[i]; p.t -= dt; if (p.t <= 0) { G.pend.splice(i, 1); spawnShip(p); } }
+  }
+
+  // 船
+  for (const s of G.ships) {
+    const T = SHIPS[s.type];
+    s.trailT -= dt;
+    if (s.trailT <= 0 && s.state !== 'sink') { s.trail.push({ x: s.x, y: s.y, h: s.h }); s.trailT = 0.1; if (s.trail.length > 20) s.trail.shift(); }
+    const bl = beamAt(s.x, s.y, T.len * S * 0.5);
+    s.lit += (Math.max(bl / 0.55, G.flash) - s.lit) * Math.min(1, dt * 8);
+    if (s.state === 'sail') {
+      steerShip(s, dt);
+      learnReefs(s);
+      for (const r of G.reefs) if (Math.hypot(r.x - s.x, r.y - s.y) < r.r + T.beam * S * 0.6) { wreck(s, r); break; }
+      if (s.state === 'sail' && s.passedAP && Math.hypot(s.x - HB.x, s.y - HB.y) < 22 * S + T.len * S * 0.3) dock(s);
+    } else if (s.state === 'dock') {
+      s.t += dt;
+      s.h += angDiff(Math.PI / 2, s.h) * Math.min(1, dt * 3);
+      s.x += (HB.x - s.x) * Math.min(1, dt * 2);
+      s.y += s.v * 0.55 * dt;
+    } else {
+      s.t += dt; s.v *= Math.pow(0.3, dt);
+      s.x += Math.cos(s.h) * s.v * dt; s.y += Math.sin(s.h) * s.v * dt;
+      if (Math.random() < dt * 6) G.parts.push({ k: 'bubble', x: s.x + rand(-6, 6) * S, y: s.y + rand(-6, 6) * S, r: 1 * S, vr: 10 * S, life: 0.9, max: 0.9 });
+    }
+  }
+  // 船与船别叠在一起
+  for (let i = 0; i < G.ships.length; i++) for (let j = i + 1; j < G.ships.length; j++) {
+    const a = G.ships[i], b = G.ships[j];
+    if (a.state !== 'sail' || b.state !== 'sail') continue;
+    const md = (SHIPS[a.type].len + SHIPS[b.type].len) * 0.5 * S;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d < md && d > 0.01) { const p = (md - d) * 0.5 * Math.min(1, dt * 4); a.x -= dx / d * p; a.y -= dy / d * p; b.x += dx / d * p; b.y += dy / d * p; }
+  }
+  G.ships = G.ships.filter(s => !(s.state === 'dock' && s.t > 2.4) && !(s.state === 'sink' && s.t > 3.2));
+
+  // 粒子、文字、记住礁石的连线
+  for (const p of G.parts) {
+    p.life -= dt;
+    if (p.k === 'ring' || p.k === 'bubble') p.r += p.vr * dt;
+    else { p.x += p.vx * dt; p.y += p.vy * dt; p.vx *= Math.pow(0.4, dt); p.vy *= Math.pow(0.4, dt); }
+  }
+  G.parts = G.parts.filter(p => p.life > 0);
+  for (const t of G.texts) { t.t += dt; t.y -= 16 * S * dt; }
+  G.texts = G.texts.filter(t => t.t < t.dur);
+  for (const f of G.fx) f.t += dt;
+  G.fx = G.fx.filter(f => f.t < 1.3);
+  G.shake = Math.max(0, G.shake - dt * 2.5);
+
+  // 一夜结束
+  if (playing && G.spawned >= G.cfg.ships && !G.pend.length && !G.ships.length) {
+    if (G.mode === 'title') startNight(2 + (Math.random() * 3 | 0), true);
+    else if (G.lives > 0) endNight();
+  }
+  if (G.overT > 0) { G.overT -= dt; if (G.overT <= 0) gameOver(); }
+
+  // 提示时间线
+  if (G.mode === 'play' && G.night === 1) {
+    if (G.nightT > 0.6) hint('aim');
+    if (G.nightT > 7) hint('reef');
+    if (G.nightT > 32) hint('focus');
+  }
+  stepHint(dt);
+  updateHUD(false);
+}
+function makeBolt() {
+  const pts = []; let x = rand(W * 0.15, W * 0.85), y = -10;
+  pts.push([x, y]);
+  while (y < H * 0.42) { y += rand(14, 30) * S; x += rand(-20, 20) * S; pts.push([x, y]); }
+  return pts;
+}
+
+/* ============ 绘制 ============ */
+function beamPath(k) {
+  const h = B.half * k;
+  ctx.beginPath(); ctx.moveTo(LAMP.x, LAMP.y);
+  ctx.arc(LAMP.x, LAMP.y, B.range * (k > 1 ? 1.03 : 1), B.a - h, B.a + h); ctx.closePath();
+}
+function glow(spr, x, y, r, a) { if (a <= 0.004) return; ctx.globalAlpha = Math.min(1, a); ctx.drawImage(spr, x - r, y - r, r * 2, r * 2); }
+
+function render() {
+  const t = G.t;
+  ctx.save();
+  if (G.shake > 0) ctx.translate(rand(-1, 1) * G.shake * 5 * S, rand(-1, 1) * G.shake * 5 * S);
+  ctx.drawImage(bgC, 0, 0, W, H);
+  drawWaves(t);
+  drawReefs(t);
+  drawWakes();
+  for (const s of G.ships) drawShip(s, t);
+  drawFog();
+  drawBeam();
+  drawFogLit();
+  drawRain();
+  drawParts();
+  ctx.drawImage(landC, 0, 0, W, H);
+  drawCoast(t);
+  drawLighthouse(t);
+  drawLearn();
+  drawWarn(t);
+  drawTexts();
+  drawBolt();
+  ctx.restore();
+  ctx.drawImage(vigC, 0, 0, W, H);
+  if (G.flash > 0) { ctx.fillStyle = `rgba(196,212,255,${G.flash * 0.3})`; ctx.fillRect(0, 0, W, H); }
+}
+
+function drawWaves(t) {
+  ctx.lineCap = 'round'; ctx.lineWidth = 1.1 * S;
+  ctx.strokeStyle = `rgba(150,180,222,${0.075 + G.flash * 0.35})`;
+  ctx.beginPath();
+  const lits = [];
+  for (const w of WAVES) {
+    const f = 0.5 + 0.5 * Math.sin(t * 1.6 * w.sp + w.ph);
+    if (f < 0.3) continue;
+    const L = w.l * f;
+    ctx.moveTo(w.x - L / 2, w.y); ctx.quadraticCurveTo(w.x, w.y - 1.8 * S * f, w.x + L / 2, w.y);
+    const b = beamAt(w.x, w.y, 0);
+    if (b > 0.02) lits.push(w, b * f, L);
+  }
+  ctx.stroke();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < lits.length; i += 3) {
+    const w = lits[i], a = lits[i + 1], L = lits[i + 2];
+    ctx.strokeStyle = `rgba(255,226,176,${Math.min(0.75, a * 0.95)})`;
+    ctx.beginPath(); ctx.moveTo(w.x - L / 2, w.y); ctx.quadraticCurveTo(w.x, w.y - 1.8 * S, w.x + L / 2, w.y); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawReefs(t) {
+  for (const r of G.reefs) {
+    const vis = Math.max(r.glow, r.revealed ? 0.6 : 0);
+    // 月光下偶尔泛起的白沫：细心的人能看出端倪
+    const hintA = Math.pow(Math.max(0, Math.sin(t * 0.55 + r.ph)), 14) * 0.32 * (1 - vis);
+    if (hintA > 0.01) {
+      ctx.fillStyle = `rgba(220,232,255,${hintA})`;
+      for (const f of r.flecks) { ctx.beginPath(); ctx.arc(r.x + f[0], r.y + f[1], f[2] * S, 0, TAU); ctx.fill(); }
+    }
+    if (vis < 0.01) continue;
+    ctx.save(); ctx.globalAlpha = vis;
+    ctx.lineWidth = 1.3 * S; ctx.setLineDash([3 * S, 5 * S]);
+    ctx.strokeStyle = 'rgba(226,238,255,.6)'; ctx.lineDashOffset = -t * 7 * S;
+    ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r * 1.3, r.r * 1.16, 0, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = 'rgba(226,238,255,.25)'; ctx.lineDashOffset = t * 5 * S;
+    ctx.beginPath(); ctx.ellipse(r.x, r.y, r.r * 1.62, r.r * 1.45, 0, 0, TAU); ctx.stroke();
+    ctx.setLineDash([]);
+    const ldx = LAMP.x - r.x, ldy = LAMP.y - r.y, ll = Math.hypot(ldx, ldy) || 1;
+    for (const k of r.rocks) {
+      const cx = r.x + k.dx, cy = r.y + k.dy;
+      ctx.beginPath(); k.pts.forEach((p, i) => i ? ctx.lineTo(cx + p[0], cy + p[1]) : ctx.moveTo(cx + p[0], cy + p[1])); ctx.closePath();
+      ctx.fillStyle = '#25221f'; ctx.fill();
+      ctx.save(); ctx.clip();
+      ctx.fillStyle = 'rgba(150,128,104,.75)';
+      const ox = ldx / ll * k.rr * 0.35, oy = ldy / ll * k.rr * 0.35;
+      ctx.beginPath(); ctx.arc(cx + ox, cy + oy, k.rr * 0.8, 0, TAU); ctx.fill();
+      ctx.restore();
+      ctx.strokeStyle = 'rgba(255,232,196,.35)'; ctx.lineWidth = 1 * S;
+      ctx.beginPath(); k.pts.forEach((p, i) => i ? ctx.lineTo(cx + p[0], cy + p[1]) : ctx.moveTo(cx + p[0], cy + p[1])); ctx.closePath(); ctx.stroke();
+    }
+    if (r.revealed) {   // 沉船露出的桅杆
+      ctx.strokeStyle = '#6b5a48'; ctx.lineWidth = 1.6 * S;
+      const mx = r.x + r.r * 0.9, my = r.y + r.r * 0.2;
+      ctx.beginPath(); ctx.moveTo(mx, my); ctx.lineTo(mx + Math.sin(r.mast) * 14 * S, my - 14 * S); ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
+
+function drawWakes() {
+  ctx.lineCap = 'round';
+  for (const s of G.ships) {
+    const T = SHIPS[s.type], n = s.trail.length, bw = T.beam * S;
+    for (let i = 1; i < n; i++) {
+      const p = s.trail[i], q = s.trail[i - 1], a = i / n;
+      const spread = (1 - a) * bw * 1.8 + bw * 0.35;
+      const nx = -Math.sin(p.h), ny = Math.cos(p.h), qx = -Math.sin(q.h), qy = Math.cos(q.h);
+      const sp2 = (1 - (i - 1) / n) * bw * 1.8 + bw * 0.35;
+      ctx.strokeStyle = `rgba(210,226,250,${a * 0.2 * (s.state === 'dock' ? 1 - s.t / 2.4 : 1)})`;
+      ctx.lineWidth = (0.8 + (1 - a) * 1.2) * S;
+      ctx.beginPath();
+      ctx.moveTo(q.x + qx * sp2, q.y + qy * sp2); ctx.lineTo(p.x + nx * spread, p.y + ny * spread);
+      ctx.moveTo(q.x - qx * sp2, q.y - qy * sp2); ctx.lineTo(p.x - nx * spread, p.y - ny * spread);
+      ctx.stroke();
+    }
+  }
+}
+
+function drawShip(s, t) {
+  const T = SHIPS[s.type], L = T.len * S, Bw = T.beam * S;
+  const lit = clamp(s.lit * 1.4, 0, 1);
+  let alpha = 1, sc = 1, rot = 0;
+  if (s.state === 'dock') alpha = 1 - clamp((s.t - 0.8) / 1.6, 0, 1);
+  if (s.state === 'sink') { const k = clamp(s.t / 3, 0, 1); sc = 1 - 0.4 * k; alpha = 1 - clamp((s.t - 0.5) / 2.4, 0, 1); rot = s.tilt * k * 0.6; }
+  if (alpha <= 0) return;
+  ctx.save();
+  ctx.translate(s.x, s.y); ctx.rotate(s.h + rot); ctx.scale(sc, sc);
+  ctx.globalAlpha = alpha;
+  // 船体
+  ctx.beginPath();
+  if (s.type === 'skiff') {
+    ctx.moveTo(L / 2, 0); ctx.quadraticCurveTo(L * 0.2, -Bw / 2, -L * 0.42, -Bw * 0.42); ctx.lineTo(-L / 2, -Bw * 0.3);
+    ctx.lineTo(-L / 2, Bw * 0.3); ctx.lineTo(-L * 0.42, Bw * 0.42); ctx.quadraticCurveTo(L * 0.2, Bw / 2, L / 2, 0);
+  } else {
+    ctx.moveTo(L / 2, 0); ctx.quadraticCurveTo(L * 0.4, -Bw / 2, L * 0.24, -Bw / 2); ctx.lineTo(-L / 2, -Bw / 2);
+    ctx.lineTo(-L / 2, Bw / 2); ctx.lineTo(L * 0.24, Bw / 2); ctx.quadraticCurveTo(L * 0.4, Bw / 2, L / 2, 0);
+  }
+  ctx.closePath();
+  ctx.fillStyle = s.type === 'skiff' ? mix([50, 48, 56], [150, 98, 58], lit) : mix([48, 52, 62], [128, 58, 44], lit);
+  ctx.fill();
+  ctx.strokeStyle = lit > 0.1 ? `rgba(255,232,196,${0.12 + lit * 0.35})` : 'rgba(176,202,238,.45)';   // 月光勾出的船沿
+  ctx.lineWidth = 1.1 * S; ctx.stroke();
+  if (s.type === 'skiff') {
+    ctx.fillStyle = mix([22, 22, 26], [196, 160, 112], lit);
+    ctx.fillRect(-L * 0.3, -Bw * 0.27, L * 0.3, Bw * 0.54);
+    ctx.fillStyle = mix([40, 36, 34], [230, 214, 186], lit);
+    ctx.fillRect(-L * 0.26, -Bw * 0.18, L * 0.18, Bw * 0.36);
+  } else {
+    const cw = L * 0.105, chh = Bw * 0.36;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
+      ctx.fillStyle = lit > 0.05 ? s.boxes[i * 2 + j] : '#1c1e24';
+      ctx.globalAlpha = alpha * (0.35 + 0.65 * lit);
+      ctx.fillRect(-L * 0.2 + i * (cw + 1.2 * S), -Bw * 0.4 + j * (chh + 1.2 * S), cw, chh);
+    }
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = mix([46, 48, 54], [226, 220, 208], lit);
+    ctx.fillRect(-L * 0.46, -Bw * 0.38, L * 0.16, Bw * 0.76);
+  }
+  ctx.restore();
+  // 灯：左红右绿、桅灯、舱灯
+  const c = Math.cos(s.h), sn = Math.sin(s.h);
+  const P = (ox, oy) => [s.x + (c * ox - sn * oy) * sc, s.y + (sn * ox + c * oy) * sc];
+  let flick = 1;
+  if (s.state === 'sink') flick = (Math.random() < 0.25 ? 0.25 : 1) * clamp(1 - s.t / 1.8, 0, 1);
+  if (s.state === 'dock') flick = alpha;
+  if (flick <= 0) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const [rx, ry] = P(L * 0.12, -Bw * 0.5), [gx, gy] = P(L * 0.12, Bw * 0.5);
+  glow(GLOW.red, rx, ry, 7 * S, 0.9 * flick); glow(GLOW.green, gx, gy, 7 * S, 0.9 * flick);
+  if (s.type === 'skiff') {
+    const [lx, ly] = P(-L * 0.15, 0);
+    glow(GLOW.warm, lx, ly, 30 * S, 0.5 * flick); glow(GLOW.gold, lx, ly, 6 * S, flick);
+  } else {
+    const [bx, by] = P(L * 0.42, 0), [sx, sy] = P(-L * 0.38, 0);
+    glow(GLOW.white, bx, by, 8 * S, 0.9 * flick);
+    glow(GLOW.warm, sx, sy, 28 * S, 0.5 * flick);
+    for (let i = -1; i <= 1; i++) { const [wx, wy] = P(-L * 0.38, i * Bw * 0.25); glow(GLOW.gold, wx, wy, 4 * S, 0.9 * flick); }
+  }
+  ctx.restore();
+}
+
+function drawFog() {
+  if (!G.fog.length) return;
+  for (const f of G.fog) {
+    ctx.globalAlpha = f.dens * (0.34 + G.flash * 0.3);
+    for (const b of f.blobs) ctx.drawImage(FOG_COOL, f.x + b[0] - b[2] * 1.3, f.y + b[1] - b[2] * 0.75, b[2] * 2.6, b[2] * 1.5);
+  }
+  ctx.globalAlpha = 1;
+}
+function drawFogLit() {
+  if (!G.fog.length) return;
+  ctx.save(); beamPath(1.25); ctx.clip(); ctx.globalCompositeOperation = 'lighter';
+  for (const f of G.fog) {
+    const d = Math.hypot(f.x - LAMP.x, f.y - LAMP.y), fall = clamp(1 - d / (B.range + f.r), 0.15, 1);
+    ctx.globalAlpha = f.dens * 0.4 * B.power * fall;
+    for (const b of f.blobs) ctx.drawImage(FOG_WARM, f.x + b[0] - b[2] * 1.3, f.y + b[1] - b[2] * 0.75, b[2] * 2.6, b[2] * 1.5);
+  }
+  ctx.restore();
+}
+function drawBeam() {
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  const p = B.power;
+  for (const [k, a] of [[1.9, 0.03], [1.35, 0.06], [1, 0.15], [0.35, 0.1]]) {
+    const g = ctx.createRadialGradient(LAMP.x, LAMP.y, 4 * S, LAMP.x, LAMP.y, B.range);
+    g.addColorStop(0, `rgba(255,238,200,${a * p * 2.2})`);
+    g.addColorStop(0.35, `rgba(255,222,168,${a * p})`);
+    g.addColorStop(1, 'rgba(255,210,150,0)');
+    ctx.fillStyle = g; beamPath(k); ctx.fill();
+  }
+  ctx.restore();
+}
+function drawRain() {
+  if (G.rain < 0.02) return;
+  ctx.lineWidth = 1 * S;
+  const path = () => { ctx.beginPath(); for (const d of DROPS) { ctx.moveTo(d.x, d.y); ctx.lineTo(d.x - d.l * 0.25, d.y + d.l); } };
+  ctx.strokeStyle = `rgba(170,192,225,${0.13 * G.rain})`; path(); ctx.stroke();
+  ctx.save(); beamPath(1.1); ctx.clip(); ctx.globalCompositeOperation = 'lighter';
+  ctx.strokeStyle = `rgba(255,230,184,${0.42 * G.rain * B.power})`; path(); ctx.stroke();
+  ctx.restore();
+}
+function drawParts() {
+  for (const p of G.parts) {
+    const a = clamp(p.life / p.max, 0, 1);
+    if (p.k === 'ring' || p.k === 'bubble') {
+      ctx.strokeStyle = `rgba(220,234,255,${a * (p.k === 'ring' ? 0.5 : 0.35)})`; ctx.lineWidth = 1.2 * S;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.stroke();
+    } else if (p.k === 'debris') {
+      ctx.fillStyle = `rgba(120,88,60,${a})`;
+      ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot + p.life); ctx.fillRect(-p.sz, -p.sz * 0.4, p.sz * 2, p.sz * 0.8); ctx.restore();
+    } else {
+      ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(GLOW.gold, p.x, p.y, p.sz * 4, a); ctx.restore();
+    }
+  }
+}
+function drawCoast(t) {
+  ctx.save();
+  ctx.setLineDash([5 * S, 9 * S]); ctx.lineDashOffset = -t * 5 * S; ctx.lineWidth = 1.4 * S;
+  ctx.strokeStyle = `rgba(214,230,252,${0.13 + 0.05 * Math.sin(t * 0.8) + G.flash * 0.3})`;
+  ctx.beginPath();
+  let pen = false;
+  for (const [x, y] of COAST) { if (inChannel(x)) { pen = false; continue; } const yy = y - 4 * S; if (!pen) { ctx.moveTo(x, yy); pen = true; } else ctx.lineTo(x, yy); }
+  ctx.stroke();
+  ctx.restore();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  for (const l of TOWN) { const a = 0.55 + 0.35 * Math.sin(t * l.sp + l.ph); glow(l.warm ? GLOW.warm : GLOW.white, l.x, l.y, 9 * S * l.r, a * 0.6); glow(GLOW.gold, l.x, l.y, 2.4 * S, a); }
+  for (const p of PIER) { const on = (Math.sin(t * Math.PI) > -0.2) ? 1 : 0.15; glow(GLOW[p.col], p.x, p.y, 16 * S, 0.85 * on); glow(GLOW.white, p.x, p.y, 3 * S, 0.7 * on); }
+  ctx.restore();
+}
+function drawLighthouse(t) {
+  const bx = LAMP.x, by = coastY(LAMP.x) + 8 * S, top = LAMP.y + 8 * S, wb = 12 * S, wt = 7.5 * S;
+  // 守灯人小屋
+  const hx = bx + 24 * S, hy = coastY(hx) + 14 * S;
+  ctx.fillStyle = '#2b2925'; ctx.fillRect(hx - 11 * S, hy - 12 * S, 22 * S, 12 * S);
+  ctx.fillStyle = '#3d1f1a'; ctx.beginPath(); ctx.moveTo(hx - 13 * S, hy - 12 * S); ctx.lineTo(hx, hy - 21 * S); ctx.lineTo(hx + 13 * S, hy - 12 * S); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#ffd08a'; ctx.fillRect(hx - 6 * S, hy - 8 * S, 4 * S, 4 * S);
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; glow(GLOW.warm, hx - 4 * S, hy - 6 * S, 14 * S, 0.6); ctx.restore();
+  // 塔身
+  ctx.fillStyle = 'rgba(0,0,0,.35)'; ctx.beginPath(); ctx.ellipse(bx + 4 * S, by, wb * 1.5, 4 * S, 0, 0, TAU); ctx.fill();
+  const g = ctx.createLinearGradient(bx - wb, 0, bx + wb, 0);
+  g.addColorStop(0, '#ddd6c8'); g.addColorStop(0.55, '#a29b90'); g.addColorStop(1, '#4b4845');
+  ctx.beginPath(); ctx.moveTo(bx - wb, by); ctx.lineTo(bx - wt, top); ctx.lineTo(bx + wt, top); ctx.lineTo(bx + wb, by); ctx.closePath();
+  ctx.fillStyle = g; ctx.fill();
+  ctx.save(); ctx.clip();
+  const rg = ctx.createLinearGradient(bx - wb, 0, bx + wb, 0);
+  rg.addColorStop(0, '#c2483a'); rg.addColorStop(0.55, '#8c2c22'); rg.addColorStop(1, '#3e140f');
+  ctx.fillStyle = rg;
+  for (let i = 0; i < 3; i++) { const y0 = lerp(by, top, (i * 2 + 0.6) / 6.2), y1 = lerp(by, top, (i * 2 + 1.6) / 6.2); ctx.fillRect(bx - wb, y1, wb * 2, y0 - y1); }
+  ctx.restore();
+  ctx.fillStyle = '#1b1a19'; ctx.fillRect(bx - wt - 3 * S, top - 2 * S, (wt + 3 * S) * 2, 3 * S);
+  ctx.fillStyle = '#fff2cf'; ctx.fillRect(bx - 5 * S, LAMP.y - 6 * S, 10 * S, 12 * S);
+  ctx.fillStyle = 'rgba(40,30,20,.5)'; ctx.fillRect(bx - 0.6 * S, LAMP.y - 6 * S, 1.2 * S, 12 * S);
+  ctx.fillStyle = '#2b1512';
+  ctx.beginPath(); ctx.moveTo(bx - 7.5 * S, LAMP.y - 6 * S); ctx.lineTo(bx, LAMP.y - 15 * S); ctx.lineTo(bx + 7.5 * S, LAMP.y - 6 * S); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.arc(bx, LAMP.y - 16 * S, 1.6 * S, 0, TAU); ctx.fill();
+  ctx.save(); ctx.globalCompositeOperation = 'lighter';
+  glow(GLOW.warm, bx, LAMP.y, (40 + 34 * B.power) * S, 0.5 + 0.4 * B.power);
+  glow(GLOW.white, bx, LAMP.y, 11 * S, 0.95);
+  // 灯头朝向
+  glow(GLOW.gold, bx + Math.cos(B.a) * 7 * S, LAMP.y + Math.sin(B.a) * 7 * S, 9 * S, 0.8);
+  ctx.restore();
+}
+function drawLearn() {
+  for (const f of G.fx) {
+    const a = 1 - f.t / 1.3;
+    if (f.s.state === 'sink') continue;
+    ctx.save();
+    ctx.setLineDash([2 * S, 4 * S]); ctx.lineWidth = 1.2 * S;
+    ctx.strokeStyle = `rgba(255,214,140,${a * 0.65})`;
+    ctx.beginPath(); ctx.moveTo(f.s.x, f.s.y); ctx.lineTo(f.r.x, f.r.y); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.strokeStyle = `rgba(255,214,140,${a * 0.8})`;
+    ctx.beginPath(); ctx.arc(f.r.x, f.r.y, f.r.r * (1.5 + f.t * 0.8), 0, TAU); ctx.stroke();
+    ctx.fillStyle = `rgba(255,226,170,${a})`; ctx.font = `700 ${13 * S + 2}px ui-sans-serif,system-ui,sans-serif`; ctx.textAlign = 'center';
+    ctx.fillText('!', f.s.x, f.s.y - 13 * S - f.t * 6 * S);
+    ctx.restore();
+  }
+}
+function drawWarn(t) {
+  for (const p of G.pend) {
+    const a = 0.45 + 0.55 * Math.abs(Math.sin(t * 6));
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    glow(p.type === 'freighter' ? GLOW.white : GLOW.warm, p.x, 6 * S, 26 * S, a * 0.5);
+    ctx.restore();
+    ctx.fillStyle = `rgba(255,220,160,${a})`;
+    ctx.beginPath(); ctx.moveTo(p.x - 6 * S, 9 * S); ctx.lineTo(p.x + 6 * S, 9 * S); ctx.lineTo(p.x, 17 * S); ctx.closePath(); ctx.fill();
+    ctx.font = `${11 * S + 2}px "Songti SC","Noto Serif SC",serif`; ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(236,229,213,${0.5 + a * 0.4})`;
+    ctx.fillText(SHIPS[p.type].name, p.x, 34 * S);
+  }
+}
+function drawTexts() {
+  ctx.textAlign = 'center';
+  for (const x of G.texts) {
+    const a = 1 - x.t / x.dur;
+    ctx.font = `700 ${15 * S + 3}px "Songti SC","Noto Serif SC",serif`;
+    ctx.fillStyle = `rgba(0,0,0,${a * 0.5})`; ctx.fillText(x.txt, x.x + 1, x.y + 1.5);
+    ctx.fillStyle = `rgba(${x.col},${a})`; ctx.fillText(x.txt, x.x, x.y);
+  }
+}
+function drawBolt() {
+  if (G.boltT <= 0 || !G.bolt) return;
+  ctx.save(); ctx.globalCompositeOperation = 'lighter'; ctx.lineJoin = 'round';
+  for (const [w, a] of [[9, 0.15], [3, 0.5], [1.4, 1]]) {
+    ctx.strokeStyle = `rgba(214,226,255,${a * G.boltT / 0.22})`; ctx.lineWidth = w * S;
+    ctx.beginPath(); G.bolt.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+/* ============ 界面 ============ */
+const hudEls = { night: $('#hNight'), sub: $('#hSub'), score: $('#hScore'), lives: $('#hLives'), oil: $('#oil'), oilBar: $('#oilBar') };
+let hudCache = '';
+for (let i = 0; i < LIVES; i++) hudEls.lives.appendChild(document.createElement('i'));
+function updateHUD(force) {
+  const left = G.cfg.ships - G.nightDocked - G.nightWrecked;
+  const tags = (G.cfg.storm ? '<em>雷雨</em>' : '') + (G.cfg.fog ? '<em>起雾</em>' : '');
+  const key = [G.night, left, G.score, G.lives, tags].join('|');
+  if (force || key !== hudCache) {
+    hudCache = key;
+    hudEls.night.textContent = G.night;
+    hudEls.sub.innerHTML = (G.mode === 'nightEnd' ? '天快亮了' : G.mode === 'over' ? '灯已熄' : `今夜还有 ${left} 艘船未归`) + tags;
+    hudEls.score.textContent = G.score;
+    [...hudEls.lives.children].forEach((el, i) => el.classList.toggle('off', i >= G.lives));
+  }
+  hudEls.oilBar.style.width = (G.oil * 100).toFixed(1) + '%';
+  hudEls.oil.classList.toggle('low', G.oilLock);
+}
+const hintEl = $('#hint'), hintQ = []; let hintT = 0, hintGap = 0;
+function hint(k) { if (G.mode !== 'play' || G.hints[k]) return; G.hints[k] = 1; hintQ.push(hintText(k)); }
+function hideHint() { hintEl.classList.remove('show'); hintT = 0; }
+function stepHint(dt) {
+  if (hintT > 0) { hintT -= dt; if (hintT <= 0) { hintEl.classList.remove('show'); hintGap = 0.6; } return; }
+  if (hintGap > 0) { hintGap -= dt; return; }
+  if (hintQ.length) { const txt = hintQ.shift(); hintEl.textContent = txt; hintEl.classList.add('show'); hintT = Math.max(3.6, txt.length * 0.24); }
+}
+
+const card = $('#card');
+function showCard(html, onBtn) {
+  card.innerHTML = `<div class="panel">${html}</div>`;
+  card.classList.add('show');
+  const b = card.querySelector('button');
+  if (b) b.addEventListener('click', e => { e.stopPropagation(); onBtn(); });
+}
+function hideCard() { card.classList.remove('show'); }
+function showTitle() {
+  const best = loadBest();
+  showCard(`
+    <h1>雾港守灯人</h1>
+    <div class="en">FOG HARBOUR</div>
+    <p>今夜有船要回港。海面下藏着暗礁，<br>船上的人看不见它——除非你的灯照到它。</p>
+    <ul>
+      <li>${TOUCH ? '手指拖动' : '移动鼠标'}转动灯塔的光；${TOUCH ? '按住<b>聚光</b>' : '按住鼠标或空格<b>聚光</b>'}，照得更远，但费灯油</li>
+      <li>被光扫过的礁石，附近的船会<b>记住并绕开</b></li>
+      <li>沉了 ${LIVES} 艘船，灯就熄了</li>
+    </ul>
+    <button>点灯</button>
+    ${best ? `<div class="best">最佳 ${best} 分</div>` : ''}`, startGame);
+}
+function showNightEnd(perfect, refill) {
+  const note = perfect ? `一夜平安：+${PERFECT_BONUS} 分${refill ? '，添回一盏灯' : ''}` : `${G.nightWrecked} 艘船没能回来`;
+  showCard(`
+    <h2>第 ${G.night} 夜过去了</h2>
+    <div class="en">NIGHT ${G.night} · DAWN</div>
+    <div class="stats">
+      <div class="stat"><b>${G.nightDocked}</b><span>靠港</span></div>
+      <div class="stat"><b>${G.nightWrecked}</b><span>触礁</span></div>
+      <div class="stat"><b>${G.score}</b><span>得分</span></div>
+    </div>
+    <div class="note">${note}</div>
+    <button>迎接第 ${G.night + 1} 夜</button>`, nextNight);
+}
+function showOver(best, isNew) {
+  showCard(`
+    <h2>灯熄了</h2>
+    <div class="en">THE LIGHT IS OUT</div>
+    <div class="stats">
+      <div class="stat"><b>${G.night}</b><span>守到第几夜</span></div>
+      <div class="stat"><b>${G.docked}</b><span>送船回港</span></div>
+      <div class="stat"><b>${G.score}</b><span>得分</span></div>
+    </div>
+    <div class="note">${isNew ? '新纪录' : `最佳 ${best} 分`}</div>
+    <button>重新点灯</button>`, startGame);
+}
+function setPause(on) {
+  if (G.mode !== 'play' || G.paused === on) return;
+  G.paused = on;
+  if (on) showCard(`<h2>暂停</h2><div class="en">PAUSED</div><p>船都停在原地等你。</p><button>继续守灯</button>`, () => setPause(false));
+  else { hideCard(); G.focusHeld = false; }
+}
+
+/* ============ 声音 ============ */
+const AU = { ctx: null, master: null, muted: false, rainG: null };
+function audioInit() {
+  if (AU.ctx) { if (AU.ctx.state === 'suspended') AU.ctx.resume(); return; }
+  try {
+    const C = window.AudioContext || window.webkitAudioContext; if (!C) return;
+    const a = AU.ctx = new C();
+    AU.master = a.createGain(); AU.master.gain.value = AU.muted ? 0 : 0.9; AU.master.connect(a.destination);
+    const len = a.sampleRate * 3, buf = a.createBuffer(1, len, a.sampleRate), d = buf.getChannelData(0);
+    let br = 0;
+    for (let i = 0; i < len; i++) { const w = Math.random() * 2 - 1; br = (br + 0.02 * w) / 1.02; d[i] = w * 0.35 + br * 3.2; }
+    AU.noise = buf;
+    // 海浪
+    const sea = a.createBufferSource(); sea.buffer = buf; sea.loop = true;
+    const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420;
+    const sg = a.createGain(); sg.gain.value = 0.07;
+    const lfo = a.createOscillator(); lfo.frequency.value = 0.09; const lg = a.createGain(); lg.gain.value = 0.045;
+    lfo.connect(lg); lg.connect(sg.gain); lfo.start();
+    sea.connect(lp); lp.connect(sg); sg.connect(AU.master); sea.start();
+    // 雨
+    const rn = a.createBufferSource(); rn.buffer = buf; rn.loop = true;
+    const hp = a.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 1800;
+    AU.rainG = a.createGain(); AU.rainG.gain.value = 0;
+    rn.connect(hp); hp.connect(AU.rainG); AU.rainG.connect(AU.master); rn.start(0, 1.3);
+  } catch (e) { AU.ctx = null; }
+}
+function tone(f, type, t0, dur, peak, f2) {
+  const a = AU.ctx, o = a.createOscillator(), g = a.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t0);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + 0.015);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  o.connect(g); g.connect(AU.master); o.start(t0); o.stop(t0 + dur + 0.05);
+}
+function noise(t0, dur, peak, ft, freq, atk = 0.01) {
+  const a = AU.ctx, s = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  s.buffer = AU.noise; f.type = ft; f.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(peak, t0 + atk);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  s.connect(f); f.connect(g); g.connect(AU.master); s.start(t0, Math.random() * 2); s.stop(t0 + dur + 0.1);
+  return g;
+}
+const can = () => AU.ctx && AU.ctx.state === 'running';
+function sfxHorn(big) {
+  if (!can()) return; const a = AU.ctx, t = a.currentTime, base = big ? 69 : 104, dur = big ? 2.2 : 1.5;
+  const lp = a.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 360;
+  const g = a.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.06, t + 0.3);
+  g.gain.setValueAtTime(0.06, t + dur - 0.5); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  lp.connect(g); g.connect(AU.master);
+  for (const k of [1, 1.006, 2.003]) { const o = a.createOscillator(); o.type = 'sawtooth'; o.frequency.value = base * k; o.connect(lp); o.start(t); o.stop(t + dur + 0.05); }
+}
+function sfxChime(big) {
+  if (!can()) return; const t = AU.ctx.currentTime;
+  const scale = [659, 784, 880, 988, 1175], n = scale[Math.random() * scale.length | 0];
+  tone(n, 'sine', t, 1.8, 0.07); tone(n * 2.01, 'sine', t, 0.7, 0.018);
+  tone(n * 1.5, 'sine', t + 0.13, 1.6, 0.045);
+  if (big) tone(n * 2, 'sine', t + 0.26, 1.8, 0.04);
+}
+function sfxCrash() {
+  if (!can()) return; const t = AU.ctx.currentTime;
+  noise(t, 0.8, 0.4, 'lowpass', 900); tone(70, 'sine', t, 0.6, 0.3, 38);
+  tone(180, 'triangle', t + 0.04, 0.7, 0.05, 70); noise(t + 0.1, 1.6, 0.06, 'bandpass', 420, 0.2);
+}
+function sfxThunder() {
+  if (!can()) return; const t = AU.ctx.currentTime;
+  const g = noise(t, 3.4, 0.38, 'lowpass', 160, 0.06);
+  for (let i = 1; i < 6; i++) g.gain.setValueAtTime(rand(0.08, 0.35), t + i * rand(0.2, 0.45));
+  noise(t, 0.4, 0.12, 'lowpass', 900, 0.005);
+}
+function sfxTick() { if (!can()) return; const t = AU.ctx.currentTime; tone(1480, 'sine', t, 0.14, 0.03); tone(2220, 'sine', t + 0.06, 0.12, 0.02); }
+function sfxClick() { if (!can()) return; const t = AU.ctx.currentTime; tone(520, 'triangle', t, 0.2, 0.05); tone(780, 'sine', t + 0.05, 0.3, 0.03); }
+function audioFrame() {
+  if (!AU.ctx || !AU.rainG) return;
+  AU.rainG.gain.setTargetAtTime(G.rain * 0.06, AU.ctx.currentTime, 0.3);
+}
+
+/* ============ 输入 ============ */
+const KEY = { left: false, right: false };
+cv.addEventListener('pointermove', e => { if (!G.auto && !G.paused) aimAt(e.clientX, e.clientY); });
+cv.addEventListener('pointerdown', e => {
+  audioInit();
+  if (G.auto || G.paused) return;
+  aimAt(e.clientX, e.clientY);
+  if (e.pointerType === 'mouse' && e.button === 0) G.focusHeld = true;
+  try { cv.setPointerCapture(e.pointerId); } catch (err) {}
+});
+addEventListener('pointerup', e => { if (e.pointerType === 'mouse') G.focusHeld = false; });
+addEventListener('blur', () => { G.focusHeld = false; KEY.left = KEY.right = false; });
+const fb = $('#focusBtn');
+const fbOn = on => e => { e.preventDefault(); e.stopPropagation(); G.focusHeld = on; fb.classList.toggle('on', on); };
+fb.addEventListener('pointerdown', fbOn(true));
+for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) fb.addEventListener(ev, fbOn(false));
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { e.preventDefault(); if (!G.auto) G.focusHeld = true; }
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') KEY.left = true;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') KEY.right = true;
+  if (e.code === 'KeyP' || e.code === 'Escape') setPause(!G.paused);
+  if (e.code === 'Enter' && card.classList.contains('show')) { const b = card.querySelector('button'); if (b) b.click(); }
+});
+addEventListener('keyup', e => {
+  if (e.code === 'Space') G.focusHeld = false;
+  if (e.code === 'ArrowLeft' || e.code === 'KeyA') KEY.left = false;
+  if (e.code === 'ArrowRight' || e.code === 'KeyD') KEY.right = false;
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) setTimeout(() => { if (document.hidden) setPause(true); }, 400); });
+const muteBtn = $('#mute');
+muteBtn.addEventListener('click', e => {
+  e.stopPropagation(); AU.muted = !AU.muted; muteBtn.classList.toggle('off', AU.muted);
+  audioInit(); if (AU.master) AU.master.gain.setTargetAtTime(AU.muted ? 0 : 0.9, AU.ctx.currentTime, 0.05);
+});
+addEventListener('resize', resize);
+if (CLEAN) muteBtn.style.display = 'none';
+
+/* ============ 启动 ============ */
+resize();
+startNight(2, true);
+for (let i = 0; i < 60 * 16; i++) step(STEP);   // 先让演示跑一会儿，打开就有船在海上
+if (!CLEAN) showTitle();
+let last = performance.now(), acc = 0, aT = 0;
+function frame(now) {
+  let dt = (now - last) / 1000; last = now;
+  dt = Math.min(dt, 0.25); acc += dt;
+  while (acc >= STEP) { step(STEP); acc -= STEP; }
+  aT += dt; if (aT > 0.25) { aT = 0; audioFrame(); }
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
