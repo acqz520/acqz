@@ -19,6 +19,8 @@
   - 元素反应：ELEM（灼烧时长和每秒伤害、融化倍率、碎冰和过载的额外伤害）；反应的规则都在 elemHit，旋风在 spawnGale / stepGale
   - 大术：SPELL.array / SPELL.storm（吟唱时长 chant、半径 r、伤害 dmg、雷的频率 rate 和警告时长 warn），气的涨法在 QI；
     吟唱流程 startChant / breakChant / finishChant，焚天阵 castArray，雷雨 castStorm / stepStorm / strike，天色 updateWeather，雨 buildRain
+  - 自由探索：村子图纸在 buildVillage（house / tower / crates / well），四种料的血量和颜色在 MATS；打方块 hitBlock / blastBlocks，
+    支撑和坍塌 checkSupport / dropBlocks / stepChunks（SUPPORT 是横向最多撑几格），火 ignite / stepFires，人和方块碰撞 collideBlocks，视角 freeCamera
   - 身法：SPELL.move（跑速、闪身速度和时长、跳跃）；HP_MAX、MANA_MAX、MANA_REGEN
   - 对手：RIVALS（名字、头衔、台词、配色，ai 里是反应时间 react、举盾概率 ward、闪避概率 dodge、弹反概率 parry、
     预判 lead、瞄准误差 err、出手频率 rate、火球最多蓄几成 maxCharge、会用的法术 spells、喜欢的距离 want）；WINS_NEEDED 几局制
@@ -140,6 +142,14 @@
   .fl.blk{color:#bfe8ff;font-family:inherit;font-size:16px;letter-spacing:.1em}
   .fl.par{color:#fff2a8;font-family:inherit;font-size:22px;letter-spacing:.2em}
 
+  body.free .side.r,body.free .mid,body.free #mark{display:none}
+  #freeHud{position:fixed;top:22px;left:50%;transform:translateX(-50%);text-align:center;pointer-events:none;opacity:0;transition:opacity .5s;white-space:nowrap}
+  body.free.hud #freeHud{opacity:1}
+  #freeHud span{font-size:13px;letter-spacing:.2em;color:var(--dim)} #freeHud b{color:var(--gold);font-weight:600;margin:0 3px}
+  #freeHud small{display:block;margin-top:7px;font-size:11px;letter-spacing:.14em;color:rgba(244,236,224,.45)}
+  body.free.playing #reticle{opacity:1}
+  body.touch.free #freeHud{top:70px}
+  @media (max-width:760px){#freeHud{top:118px}}
   #banner{position:fixed;left:0;right:0;top:34%;text-align:center;pointer-events:none;opacity:0;
     font-size:54px;font-weight:700;letter-spacing:.3em;text-indent:.3em;color:#fff3dc;
     text-shadow:0 4px 30px rgba(120,30,20,.6),0 0 60px rgba(255,180,100,.35);transition:opacity .25s,transform .25s}
@@ -245,6 +255,7 @@
   <g class="hm"><path d="M17 17l7 7M39 17l-7 7M17 39l7-7M39 39l-7-7"/></g>
   <circle class="dot" cx="28" cy="28" r="1.8"/></svg></div>
 <div id="floaters"></div>
+<div id="freeHud"><span id="fStat"></span><small id="fHint"></small></div>
 <div id="banner"></div>
 <div id="card"></div>
 <button id="mute" title="声音（M）"><svg viewBox="0 0 24 24" id="muteIco"></svg></button>
@@ -1135,6 +1146,7 @@ function stepGale(p, dt) {
   if (!p.spent && !foe.dead) { const want = foe.pos.clone().sub(p.pos).setY(0).normalize().multiplyScalar(S.speed); p.vel.lerp(want, 1 - Math.exp(-S.turn * dt)); }
   p.pos.addScaledVector(p.vel, dt); p.pos.y = 0; p.life -= dt; p.age += dt; p.spin += dt * 9;
   p.mesh.position.copy(p.pos);
+  if (village.built) { p.gem = (p.gem || 0) + dt; if (p.gem > .15) { p.gem = 0; blastBlocks(_c.set(p.pos.x, S.h * .5, p.pos.z), S.r + .6, 4, 'gale', p.owner); } }
   // 壳：出生时从地面长起来，消散时塌下去
   const grow = Math.min(1, p.age / .3), fade = clamp(p.life / .45, 0, 1), t = performance.now() / 1000;
   p.mesh.scale.set(.6 + grow * .4, grow, .6 + grow * .4);
@@ -1155,7 +1167,7 @@ function stepGale(p, dt) {
     if (p.fire && Math.random() < .6) fx.emit(x, y, z, -Math.sin(a) * tv, rnd(2, 5), Math.cos(a) * tv, rnd(.25, .45), .4, .08, Math.random() < .5 ? 0xff6a20 : 0xffb040, .9, 3);
     else dust.emit(x, y, z, -Math.sin(a) * tv, rnd(1, 3), Math.cos(a) * tv, rnd(.25, .45), .3, .8, y < .7 ? 0xb9a07a : 0xe8dfcf, .4, 3);
   }
-  if (p.life <= 0 || Math.hypot(p.pos.x, p.pos.z) > ARENA_R + 2) { killProj(p); return; }
+  if (p.life <= 0 || Math.hypot(p.pos.x, p.pos.z) > (state === 'free' ? FREE_R : ARENA_R + 2)) { killProj(p); return; }
   // 吞火球
   for (const q of projs) if (!q.dead && q.type === 'fire' && Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < S.r + q.r + .45 && q.pos.y < S.h + .5) {
     killProj(q); if (!p.fire) { p.fire = true; p.dmg += S.fireDmg; p.ring.material.color.set(0xff7a30); floater(p.pos.clone().setY(S.h + .3), '火旋风', 'rx fire'); sfx.fireLaunch(p.pos, 1); }
@@ -1191,6 +1203,7 @@ function explode(pos, radius, dmg, owner, kb, big = 1) {
     hurt(w, e.dmg, dir.multiplyScalar(kb * f).setY(kb * .35 * f), owner);
   }
   for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(pos.x, 0, pos.z)) < radius + wl.hw) damageWall(wl, dmg * .9);
+  blastBlocks(pos, radius, dmg, 'fire', owner);
   // 视觉
   const n = Math.floor(40 * big);
   for (let i = 0; i < n; i++) { const v = new V3(rnd(-1, 1), rnd(-.3, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(2, 9) * Math.sqrt(big));
@@ -1306,7 +1319,7 @@ function runeDisc(hex, radius) { RUNE = RUNE || runeTexture(); return groundDisc
 function startChant(w, kind) {
   const S = SPELL[kind]; w.qi -= S.qi; w.charging = false; w.frosting = false; w.ward.on = false;
   if (w === P) sfx.chargeStop();
-  const C = w.chant = { kind, t: 0, dur: S.chant, pos: w.foe.pos.clone().setY(0), locked: false, fx: {} };
+  const C = w.chant = { kind, t: 0, dur: S.chant, pos: (state === 'free' ? free.center : w.foe.pos).clone().setY(0), locked: false, fx: {} };
   const hex = kind === 'array' ? 0xff9a3a : 0x9fd0ff;
   C.fx.small = runeDisc(hex, 1.6); C.fx.small2 = runeDisc(hex, 1.05);
   if (kind === 'array') { C.fx.big = runeDisc(0xff7a2a, SPELL.array.r); C.fx.big2 = runeDisc(0xffc060, SPELL.array.r * .62); }
@@ -1377,7 +1390,7 @@ function scorch(c, r) { const m = groundDisc(SOFT, 0x000000, r, .7); m.material.
 function castArray(w, pos) {
   const S = SPELL.array, c = pos.clone().setY(0);
   const pts = [c.clone()]; for (let i = 0; i < S.pillars; i++) { const a = i / S.pillars * 6.2832 + .4; pts.push(c.clone().add(new V3(Math.cos(a) * S.r * .58, 0, Math.sin(a) * S.r * .58))); }
-  pts.forEach((p, i) => after(i * .045, () => firePillar(p, i === 0 ? 1.5 : 1)));
+  pts.forEach((p, i) => after(i * .045, () => { firePillar(p, i === 0 ? 1.5 : 1); blastBlocks(p.clone().setY(1.5), 1.8, 14, 'fire', w); }));
   sfx.arrayRise(c);
   after(S.boom, () => {
     noQi = true; explode(c.clone().setY(.6), S.r, S.dmg, w, S.kb, 2.6); noQi = false;
@@ -1394,9 +1407,10 @@ const weather = { want: 0, v: 0 };
 const storm = { on: false, t: 0, owner: null, next: 0, warns: [] };
 function castStorm(w) {
   storm.on = true; storm.t = 0; storm.owner = w; storm.next = .35; weather.want = 1;
+  const tg = state === 'free' ? free.center.clone() : w.foe.pos.clone(); storm.center = tg;
   for (const x of [P, E]) x.wet = Math.max(x.wet, SPELL.storm.wet);
-  sfx.thunder(w.foe.pos, 1); flashScreen(.4, 0xdfeeff); shake(.4);
-  floater(chest(w.foe).add(new V3(0, 2.2, 0)), '雷雨', 'rx volt');
+  sfx.thunder(tg, 1); flashScreen(.4, 0xdfeeff); shake(.4);
+  floater(state === 'free' ? tg.clone().setY(2.5) : chest(w.foe).add(new V3(0, 2.2, 0)), '雷雨', 'rx volt');
 }
 function warnDisc(pos, r) {
   const g = new THREE.Group();
@@ -1413,11 +1427,13 @@ function stepStorm(dt) {
   for (const x of [P, E]) x.wet = Math.max(x.wet, S.wet);
   const foe = storm.owner.foe;
   storm.next -= dt;
-  if (storm.next <= 0 && storm.t < S.dur && !foe.dead) {
-    storm.next = rnd(.7, 1.3) / S.rate;
-    // 落点：对手预判位置附近，四成直接盯着人
-    const p = foe.pos.clone().setY(0).addScaledVector(_a.set(foe.vel.x, 0, foe.vel.z), S.warn * .8);
-    if (Math.random() > .4) { const a = rnd(6.28), r = rnd(.8, 3.2); p.x += Math.cos(a) * r; p.z += Math.sin(a) * r; }
+  if (storm.next <= 0 && storm.t < S.dur && (state === 'free' || !foe.dead)) {
+    storm.next = rnd(.7, 1.3) / S.rate * (state === 'free' ? .5 : 1);
+    // 落点：对手预判位置附近，四成直接盯着人；自由模式围着瞄准点落
+    let p;
+    if (state === 'free') { p = storm.center.clone(); const a = rnd(6.28), r = Math.sqrt(Math.random()) * 7; p.x += Math.cos(a) * r; p.z += Math.sin(a) * r; }
+    else { p = foe.pos.clone().setY(0).addScaledVector(_a.set(foe.vel.x, 0, foe.vel.z), S.warn * .8);
+      if (Math.random() > .4) { const a = rnd(6.28), r = rnd(.8, 3.2); p.x += Math.cos(a) * r; p.z += Math.sin(a) * r; } }
     warnStrike(p, S.warn);
   }
   for (let i = storm.warns.length - 1; i >= 0; i--) { const wn = storm.warns[i]; wn.t += dt; if (wn.t >= wn.life) { storm.warns.splice(i, 1); scene.remove(wn.g); wn.g.traverse(o => { if (o.geometry) o.geometry.dispose(); if (o.material) o.material.dispose(); }); strike(wn.pos, storm.owner); } }
@@ -1430,12 +1446,13 @@ function boltFx(a, b) {
   for (let i = 0; i < 24; i++) { const p = a.clone().lerp(b, i / 23); fx.emit(p.x + rnd(-.5, .5), p.y, p.z + rnd(-.5, .5), 0, 0, 0, .22, 1.6, .4, 0xdfefff, .9); }
 }
 function strike(pos, owner) {
-  const S = SPELL.storm, top = new V3(pos.x + rnd(-4, 4), 44, pos.z + rnd(-4, 4)), hit = new V3(pos.x, 0, pos.z);
+  const S = SPELL.storm, hy = village.built ? topAt(pos.x, pos.z) : 0, top = new V3(pos.x + rnd(-4, 4), 44, pos.z + rnd(-4, 4)), hit = new V3(pos.x, hy, pos.z);
   boltFx(top, hit);
-  flash.position.set(pos.x, 3, pos.z); flash.color.set(0xcfe6ff); flash.intensity = 180; flashScreen(.45, 0xe8f2ff);
+  flash.position.set(pos.x, hy + 3, pos.z); flash.color.set(0xcfe6ff); flash.intensity = 180; flashScreen(.45, 0xe8f2ff);
   sfx.thunder(pos, 0); shake(.5, pos);
-  sparks(hit.clone().setY(.3), 0xdfefff, 26, 9); ringFx(hit, S.r * 1.25, 0xbfe0ff); scorch(hit, S.r * .5);
-  for (let i = 0; i < 20; i++) dust.emit(pos.x, .1, pos.z, rnd(-4, 4), rnd(1, 4), rnd(-4, 4), rnd(.5, 1), .3, .9, 0x8a7a6a, .4, 2);
+  sparks(hit.clone().setY(hy + .3), 0xdfefff, 26, 9); ringFx(hit, S.r * 1.25, 0xbfe0ff); if (hy < .01) scorch(hit, S.r * .5);
+  blastBlocks(hit, S.r + .6, 44, 'bolt', owner);
+  for (let i = 0; i < 20; i++) dust.emit(pos.x, hy + .1, pos.z, rnd(-4, 4), rnd(1, 4), rnd(-4, 4), rnd(.5, 1), .3, .9, 0x8a7a6a, .4, 2);
   for (const w of [P, E]) {
     if (w === owner || w.dead) continue;
     if (Math.hypot(w.pos.x - pos.x, w.pos.z - pos.z) > S.r + .3) continue;
@@ -1484,19 +1501,359 @@ function updateWeather(rdt) {
 }
 
 /* ============================================================ 每步：巫师 */
-const _a = new V3(), _b = new V3(), _c = new V3();
+const _a = new V3(), _b = new V3(), _c = new V3(), _f = new V3();
+/* ============================================================ 自由探索：方块村子 */
+// 村子用 1 米见方的方块砌：石、木、瓦、灰泥四种料，各有血量。法术打到会崩角、碎掉；
+// 失去支撑的部分整块塌下来，落地摔碎、砸坏下面的东西；木头会着火，火顺着木头蔓延，下雨就灭。
+// 格子：x、z 在 [-40,40)，y 在 [0,24)，一个 Int32Array 存方块在 blocks 里的下标，-1 为空。
+const FREE_R = 58, VX = 80, VY = 24, VH = 40, SUPPORT = 6;
+const grid = new Int32Array(VX * VX * VY).fill(-1);
+const blocks = [];
+const MATS = {
+  stone: { hp: 36, col: [0xa89f93, 0xb8aea0, 0x9a9187], name: '石' },
+  wood: { hp: 18, col: [0x8a5a34, 0x9a6a3e, 0x7a4e2c], burn: true, name: '木' },
+  tile: { hp: 14, col: [0xa4422c, 0xb4503a, 0x8e3a26], name: '瓦' },
+  plaster: { hp: 22, col: [0xe6d9c0, 0xdccbb0, 0xeee2cc], name: '灰泥' },
+};
+const BLOCK_GEO = new THREE.BoxGeometry(.98, .98, .98);
+const village = { built: false, meshes: {}, broken: 0, fallen: 0, dirty: new Set(), chunks: [], fires: [], slow: 0 };
+const free = { yaw: 0, pitch: .2, dragId: null, lx: 0, ly: 0, center: new V3(), fallback: false };
+function tryLock() {
+  let r; try { r = canvas.requestPointerLock(); } catch (_) { free.fallback = true; }
+  if (r && r.catch) r.catch(() => { free.fallback = true; updateFreeHint(); });
+  setTimeout(() => { if (state === 'free' && !document.pointerLockElement) { free.fallback = true; updateFreeHint(); } }, 600);
+}
+const NOLOCK = Q.has('nolock');
+const gidx = (x, y, z) => (x < -VH || x >= VH || z < -VH || z >= VH || y < 0 || y >= VY) ? -1 : ((x + VH) * VX + (z + VH)) * VY + y;
+function blockAt(x, y, z) { const i = gidx(x, y, z); return i < 0 || grid[i] < 0 ? null : blocks[grid[i]]; }
+const solidAt = (x, y, z) => { const i = gidx(x, y, z); return i >= 0 && grid[i] >= 0; };
+const bc = (b, out = new V3()) => out.set(b.x + .5, b.y + .5, b.z + .5);
+function topAt(x, z) { const cx = Math.floor(x), cz = Math.floor(z); for (let y = VY - 1; y >= 0; y--) if (solidAt(cx, y, cz)) return y + 1; return hgt(x, z); }
+function placeBlock(b) { tmpM.makeTranslation(b.x + .5, b.y + .5, b.z + .5); b.mesh.setMatrixAt(b.inst, tmpM); b.mesh.instanceMatrix.needsUpdate = true; }
+function hideBlock(b) { tmpM.makeScale(0, 0, 0); b.mesh.setMatrixAt(b.inst, tmpM); b.mesh.instanceMatrix.needsUpdate = true; }
+
+function clearVillage() {
+  for (const k in village.meshes) { const m = village.meshes[k]; scene.remove(m); m.dispose(); m.material.dispose(); }
+  village.meshes = {}; blocks.length = 0; grid.fill(-1); village.chunks.length = 0; village.fires.length = 0; village.dirty.clear();
+  for (const f of floaters) f.el.remove(); floaters.length = 0;
+  debris.n = 0; debris.mesh.count = 0;
+  village.built = false;
+}
+// 村子的图纸：一座石塔、三间灰泥小屋、一间木头大谷仓、几摞木箱、一口井
+function buildVillage() {
+  clearVillage();
+  const spec = new Map(); let bid = 0;
+  const put = (x, y, z, mat) => { const i = gidx(x, y, z); if (i >= 0) spec.set(i, { x, y, z, mat, bid }); };
+  const del = (x, y, z) => spec.delete(gidx(x, y, z));
+  // 小屋：四面墙（底层石头、角柱和檐口木头、其余灰泥），门朝 doorSide，长边开窗；屋顶是一层层收进去的瓦，山墙补满
+  const house = (cx, cz, W, D, H, doorSide, wall = 'plaster', tile = 'tile') => {
+    bid++;
+    const x0 = cx - (W >> 1), z0 = cz - (D >> 1), x1 = x0 + W - 1, z1 = z0 + D - 1, mid = W >= 9;
+    for (let y = 0; y < H; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      const edge = x === x0 || x === x1 || z === z0 || z === z1 || (mid && x === cx);
+      if (!edge) continue;
+      const corner = (x === x0 || x === x1) && (z === z0 || z === z1);
+      put(x, y, z, y === 0 ? 'stone' : corner || y === H - 1 ? 'wood' : wall);
+    }
+    const dz = doorSide > 0 ? z1 : z0; del(cx, 0, dz); del(cx, 1, dz); if (mid) { del(cx, 0, cz); del(cx, 1, cz); }
+    for (let x = x0 + 2; x < x1 - 1; x += 2) { for (const z of [z0, z1]) if (!(x === cx && z === dz)) del(x, 2, z); }
+    for (let z = z0 + 2; z < z1 - 1; z += 2) { del(x0, 2, z); del(x1, 2, z); }
+    for (let k = 0; ; k++) {
+      const za = z0 - 1 + k, zb = z1 + 1 - k, y = H + k; if (za > zb) break;
+      for (let x = x0 - 1; x <= x1 + 1; x++) { put(x, y, za, tile); if (zb !== za) put(x, y, zb, tile); }
+      for (let z = za + 1; z < zb; z++) if (z >= z0 && z <= z1) { put(x0, y, z, wall); put(x1, y, z, wall); if (mid) put(cx, y, z, wall); }
+    }
+  };
+  // 石塔：方的，顶上一圈垛口，每三层一层木楼板，四面开箭窗
+  const tower = (cx, cz, W, H) => {
+    bid++;
+    const x0 = cx - (W >> 1), z0 = cz - (W >> 1), x1 = x0 + W - 1, z1 = z0 + W - 1;
+    for (let y = 0; y <= H; y++) for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+      const edge = x === x0 || x === x1 || z === z0 || z === z1; if (!edge) continue;
+      if (y === H && ((x + z) & 1)) continue;
+      put(x, y, z, 'stone');
+    }
+    for (let y = 2; y < H - 1; y += 3) { del(cx, y, z0); del(cx, y, z1); del(x0, y, cz); del(x1, y, cz); }
+    del(cx, 0, z1); del(cx, 1, z1);
+    for (let y = 3; y < H; y += 3) for (let x = x0 + 1; x < x1; x++) for (let z = z0 + 1; z < z1; z++) put(x, y, z, 'wood');
+  };
+  const crates = (x0, z0, n, h) => { bid++; for (let x = x0; x < x0 + n; x++) for (let z = z0; z < z0 + n; z++) for (let y = 0; y < h; y++) put(x, y, z, 'wood'); };
+  const well = (cx, cz) => { bid++; for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) if (x !== cx || z !== cz) put(x, 0, z, 'stone'); put(cx - 1, 1, cz, 'wood'); put(cx + 1, 1, cz, 'wood'); put(cx - 1, 2, cz, 'wood'); put(cx, 2, cz, 'wood'); put(cx + 1, 2, cz, 'wood'); };
+  tower(-10, -13, 5, 10);
+  house(11, -11, 7, 6, 4, 1);
+  house(13, 7, 6, 6, 4, -1);
+  house(-13, 9, 7, 5, 3, -1);
+  house(0, 16, 10, 6, 4, -1, 'wood');
+  crates(5, 10, 2, 2); crates(8, 11, 2, 3); crates(-6, 12, 2, 2);
+  well(2, -5);
+  const byMat = {}; for (const s of spec.values()) (byMat[s.mat] = byMat[s.mat] || []).push(s);
+  for (const mat in byMat) {
+    const list = byMat[mat], M = MATS[mat];
+    const mesh = new THREE.InstancedMesh(BLOCK_GEO, new THREE.MeshStandardMaterial({ roughness: .92, metalness: 0 }), list.length);
+    mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; scene.add(mesh); village.meshes[mat] = mesh;
+    list.forEach((s, i) => {
+      const col = new THREE.Color(M.col[Math.floor(Math.random() * 3)]).offsetHSL(0, 0, rnd(-.035, .035));
+      const b = { x: s.x, y: s.y, z: s.z, mat, hp: M.hp, hpMax: M.hp, bid: s.bid, inst: i, mesh, col, fire: 0, fireT: 0, chunk: null, dead: false };
+      b.i = blocks.length; blocks.push(b); grid[gidx(s.x, s.y, s.z)] = b.i; mesh.setColorAt(i, col); placeBlock(b);
+    });
+    mesh.instanceColor.needsUpdate = true;
+  }
+  village.built = true; village.broken = 0; village.fallen = 0;
+}
+
+// 碎块：一池小方块，摔到地上弹一下再滚、最后缩没
+const debris = (() => {
+  const N = LOW ? 220 : 520, mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: .95 }), N);
+  mesh.castShadow = true; mesh.frustumCulled = false; mesh.count = 0; scene.add(mesh);
+  for (let i = 0; i < N; i++) mesh.setColorAt(i, new THREE.Color(1, 1, 1));
+  return { mesh, N, n: 0, a: Array.from({ length: N }, () => ({ p: new V3(), v: new V3(), e: new THREE.Euler(), av: new V3(), s: .3, life: 0, col: new THREE.Color() })) };
+})();
+function debrisEmit(x, y, z, vx, vy, vz, col, s, life) {
+  if (debris.n >= debris.N) return;
+  const d = debris.a[debris.n++]; d.p.set(x, y, z); d.v.set(vx, vy, vz); d.e.set(rnd(6.28), rnd(6.28), rnd(6.28)); d.av.set(rnd(-8, 8), rnd(-8, 8), rnd(-8, 8)); d.s = s; d.life = life; d.col.copy(col);
+}
+function updateDebris(dt) {
+  const D = debris, m = D.mesh;
+  for (let i = D.n - 1; i >= 0; i--) {
+    const d = D.a[i]; d.life -= dt;
+    if (d.life <= 0) { D.n--; if (i !== D.n) { const t = D.a[i]; D.a[i] = D.a[D.n]; D.a[D.n] = t; } continue; }
+    d.v.y -= GRAV * .9 * dt; d.p.addScaledVector(d.v, dt); d.e.x += d.av.x * dt; d.e.y += d.av.y * dt; d.e.z += d.av.z * dt;
+    const g = hgt(d.p.x, d.p.z) + d.s * .5;
+    if (d.p.y < g) { d.p.y = g; if (d.v.y < -1) { d.v.y = -d.v.y * .28; d.v.x *= .55; d.v.z *= .55; d.av.multiplyScalar(.4); } else { d.v.y = 0; d.v.x *= .8; d.v.z *= .8; d.av.multiplyScalar(.7); } }
+  }
+  for (let i = 0; i < D.n; i++) { const d = D.a[i]; tmpQ.setFromEuler(d.e); tmpS.setScalar(d.s * Math.min(1, d.life / .45)); tmpM.compose(d.p, tmpQ, tmpS); m.setMatrixAt(i, tmpM); m.setColorAt(i, d.col); }
+  m.count = D.n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
+}
+
+const CHAR = new THREE.Color(0x2a2220);
+function chipFx(c, col, n, dir) {
+  const hex = col.getHex();
+  for (let i = 0; i < n; i++) dust.emit(c.x + rnd(-.4, .4), c.y + rnd(-.4, .4), c.z + rnd(-.4, .4), (dir ? dir.x * 2 : 0) + rnd(-2.5, 2.5), rnd(1, 4), (dir ? dir.z * 2 : 0) + rnd(-2.5, 2.5), rnd(.4, .8), .1, .07, hex, .9, 1.5, 9);
+}
+// 打方块：掉血、崩角、给打的人回气；打碎了就变碎块，并记下这座建筑要重新算支撑
+function hitBlock(b, dmg, kind, owner, dir) {
+  if (b.dead || b.chunk || dmg <= 0) return;
+  b.hp -= dmg;
+  if (owner === P && !noQi) owner.qi = Math.min(QI_MAX, owner.qi + dmg * QI.dealt * .45);
+  const c = bc(b, _c);
+  if (b.hp <= 0) destroyBlock(b, dir, kind, dmg);
+  else { chipFx(c, b.col, Math.min(7, 2 + (dmg / 5 | 0)), dir); sfx.brick(c, .45); }
+}
+function destroyBlock(b, dir, kind, dmg = 20) {
+  b.dead = true; { const gi = gidx(b.x, b.y, b.z); if (gi >= 0 && grid[gi] === b.i) grid[gi] = -1; } hideBlock(b); if (b.fire > 0) b.fire = 0;
+  village.broken++; village.dirty.add(b.bid);
+  const c = bc(b, _c), col = kind === 'fire' || b.charred ? CHAR : b.col, n = 4 + Math.min(4, dmg / 12 | 0), sp = Math.min(2.2, .8 + dmg / 25);
+  for (let i = 0; i < n; i++) debrisEmit(c.x + rnd(-.3, .3), c.y + rnd(-.3, .3), c.z + rnd(-.3, .3), (dir ? dir.x * 3 : 0) * sp + rnd(-2.5, 2.5), rnd(1, 5) * sp, (dir ? dir.z * 3 : 0) * sp + rnd(-2.5, 2.5), col, rnd(.16, .38), rnd(1.6, 3));
+  for (let i = 0; i < 5; i++) dust.emit(c.x + rnd(-.4, .4), c.y + rnd(-.4, .4), c.z + rnd(-.4, .4), rnd(-1.5, 1.5), rnd(.5, 2), rnd(-1.5, 1.5), rnd(.6, 1.1), .5, 1.3, b.mat === 'wood' ? 0x7a5a3a : 0xb8aa98, .45, 1.6, -.3);
+  sfx.brick(c, 1);
+}
+// 范围打击：pos 周围 r 米内的方块按距离衰减掉血；火系会点着木头
+function blastBlocks(pos, r, dmg, kind, owner) {
+  if (!village.built) return;
+  const x0 = Math.floor(pos.x - r), x1 = Math.floor(pos.x + r), y0 = Math.max(0, Math.floor(pos.y - r)), y1 = Math.min(VY - 1, Math.floor(pos.y + r)), z0 = Math.floor(pos.z - r), z1 = Math.floor(pos.z + r);
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
+    const b = blockAt(x, y, z); if (!b || b.chunk) continue;
+    const d = Math.hypot(x + .5 - pos.x, y + .5 - pos.y, z + .5 - pos.z); if (d > r) continue;
+    const f = 1 - .6 * d / r;
+    const dir = _b.set(x + .5 - pos.x, (y + .5 - pos.y) * .4, z + .5 - pos.z).normalize();
+    if (kind === 'fire' && MATS[b.mat].burn && Math.random() < .6 * f) ignite(b);
+    hitBlock(b, dmg * f, kind, owner, dir);
+  }
+}
+// 支撑：从贴地的方块出发走格子，往上走不花钱，横着走、往下吊每格花 1；走不到或者太远的那些就塌
+function checkSupport(bid) {
+  const bs = []; for (const b of blocks) if (b.bid === bid && !b.dead && !b.chunk) bs.push(b);
+  const dist = new Map(); let cur = [], nxt = [], d = 0;
+  for (const b of bs) if (b.y === 0) { dist.set(b, 0); cur.push(b); }
+  const NB = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, -1, 0]];
+  while (cur.length) {
+    for (let i = 0; i < cur.length; i++) {
+      const b = cur[i]; if (dist.get(b) !== d) continue;
+      const u = blockAt(b.x, b.y + 1, b.z); if (u && u.bid === bid && !u.chunk && (dist.has(u) ? dist.get(u) : 99) > d) { dist.set(u, d); cur.push(u); }
+      for (const [dx, dy, dz] of NB) { const n = blockAt(b.x + dx, b.y + dy, b.z + dz); if (n && n.bid === bid && !n.chunk && (dist.has(n) ? dist.get(n) : 99) > d + 1) { dist.set(n, d + 1); nxt.push(n); } }
+    }
+    cur = nxt; nxt = []; d++;
+  }
+  const loose = bs.filter(b => (dist.has(b) ? dist.get(b) : 99) > SUPPORT);
+  if (loose.length) dropBlocks(loose);
+}
+// 失去支撑的方块按相连分成几块，各自整块往下掉，掉的时候微微歪倒
+function dropBlocks(loose) {
+  const set = new Set(loose);
+  while (set.size) {
+    const seed = set.values().next().value, group = [seed]; set.delete(seed);
+    for (let i = 0; i < group.length; i++) { const b = group[i]; for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) { const n = blockAt(b.x + dx, b.y + dy, b.z + dz); if (n && set.has(n)) { set.delete(n); group.push(n); } } }
+    const ch = { blocks: group, dy: 0, vy: 0, t: 0, c: new V3(), axis: new V3(rnd(-1, 1), 0, rnd(-1, 1)).normalize(), tilt: rnd(.25, .6) * (Math.random() < .5 ? 1 : -1), low: 99 };
+    for (const b of group) { grid[gidx(b.x, b.y, b.z)] = -1; b.chunk = ch; ch.c.add(bc(b, _c)); ch.low = Math.min(ch.low, b.y); }
+    ch.c.divideScalar(group.length); village.chunks.push(ch);
+    if (group.length >= 6) { sfx.crumble(ch.c, Math.min(1, group.length / 30)); for (let i = 0; i < Math.min(30, group.length); i++) { const b = group[Math.floor(Math.random() * group.length)]; dust.emit(b.x + rnd(0, 1), b.y + rnd(0, 1), b.z + rnd(0, 1), rnd(-.5, .5), rnd(-1, .5), rnd(-.5, .5), rnd(.8, 1.4), .4, 1.2, 0xb0a494, .4, 1.2, 0); } }
+    if (group.length >= 12) floater(ch.c.clone(), '坍塌', 'rx dim');
+  }
+}
+function stepChunks(dt) {
+  for (let i = village.chunks.length - 1; i >= 0; i--) {
+    const ch = village.chunks[i]; ch.t += dt; ch.vy -= GRAV * dt; const prev = ch.dy; ch.dy += ch.vy * dt;
+    let land = false;
+    for (const b of ch.blocks) {
+      const yp = b.y + prev, yn = b.y + ch.dy, k = Math.ceil(yp - 1e-5);
+      if (yn < k && (k <= 0 || solidAt(b.x, k - 1, b.z))) { land = true; break; }
+    }
+    if (!land) continue;
+    const fall = -ch.dy, big = Math.min(1, ch.blocks.length / 25 + fall / 12);
+    for (const b of ch.blocks) {
+      b.chunk = null;
+      const under = blockAt(b.x, b.y - 1 + Math.round(ch.dy), b.z); if (under) hitBlock(under, 12 + fall * 6 + ch.blocks.length * .3, 'crush', null, null);
+      b.y = Math.max(0, b.y + Math.round(ch.dy)); b.dead = false; destroyBlock(b, null, 'crush', 10 + fall * 4);
+    }
+    village.fallen += ch.blocks.length; village.chunks.splice(i, 1);
+    sfx.crash(ch.c, big); shake(.25 + big * .6, ch.c);
+    const c = ch.c.clone(); c.y = Math.max(.3, c.y + ch.dy);
+    for (let j = 0; j < 20 + big * 40; j++) { const a = rnd(6.28), r = rnd(.5, 2 + big * 3); dust.emit(c.x + Math.cos(a) * r, .2, c.z + Math.sin(a) * r, Math.cos(a) * rnd(1, 4), rnd(.3, 2), Math.sin(a) * rnd(1, 4), rnd(1, 2), .6, 2.4 + big, 0xb0a494, .5, 1.6, -.2); }
+    if (ch.blocks.length >= 16) { village.slow = .7; timeScale = .3; }
+  }
+}
+function updateChunks() {
+  const touched = new Set();
+  for (const ch of village.chunks) {
+    const ang = ch.tilt * Math.min(1, ch.t * .8) * ch.t; tmpQ.setFromAxisAngle(ch.axis, ang);
+    for (const b of ch.blocks) {
+      tmpP.set(b.x + .5 - ch.c.x, b.y + .5 - ch.c.y, b.z + .5 - ch.c.z).applyQuaternion(tmpQ).add(ch.c); tmpP.y += ch.dy;
+      tmpS.setScalar(1); tmpM.compose(tmpP, tmpQ, tmpS); b.mesh.setMatrixAt(b.inst, tmpM); touched.add(b.mesh);
+    }
+  }
+  for (const m of touched) m.instanceMatrix.needsUpdate = true;
+}
+// 火：只有木头烧得起来，烧五六秒自己烧穿，期间不断把火传给挨着的木头；雨一淋就灭
+function ignite(b) {
+  if (b.dead || b.chunk || b.fire > 0 || !MATS[b.mat].burn || village.fires.length >= (LOW ? 50 : 90)) return;
+  b.fire = rnd(5, 7); b.fireT = 0; village.fires.push(b);
+}
+function stepFires(dt) {
+  const wet = weather.v > .45;
+  for (let i = village.fires.length - 1; i >= 0; i--) {
+    const b = village.fires[i];
+    if (b.dead || b.chunk) { b.fire = 0; village.fires.splice(i, 1); continue; }
+    b.fire -= dt * (wet ? 5 : 1); b.fireT += dt;
+    if (b.fireT >= .4) {
+      b.fireT -= .4; b.charred = true;
+      const k = 1 - Math.max(0, b.hp / b.hpMax) * .6; b.mesh.setColorAt(b.inst, _col.copy(b.col).lerp(CHAR, k * .8)); b.mesh.instanceColor.needsUpdate = true;
+      noQi = true; hitBlock(b, 1.6, 'fire', null, null); noQi = false;
+      if (!b.dead) for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1], [1, 1, 0], [-1, 1, 0], [0, 1, 1], [0, 1, -1]]) { const n = blockAt(b.x + dx, b.y + dy, b.z + dz); if (n && Math.random() < (dy > 0 ? .3 : .16)) ignite(n); }
+    }
+    if (b.fire <= 0) { b.fire = 0; village.fires.splice(i, 1); if (!b.dead) { const c = bc(b, _c); for (let j = 0; j < 6; j++) dust.emit(c.x + rnd(-.4, .4), c.y + .5, c.z + rnd(-.4, .4), rnd(-.3, .3), rnd(.8, 1.6), rnd(-.3, .3), rnd(1, 1.6), .35, .9, 0x8a8078, .35, .8, -.2); } }
+  }
+}
+const FACES = [[0, 1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]];
+function openFace(b) { for (let k = 0; k < 4; k++) { const f = FACES[Math.random() < .3 ? 0 : 1 + Math.floor(Math.random() * 4)]; if (!solidAt(b.x + f[0], b.y + f[1], b.z + f[2])) return f; } return null; }
+function updateFires(rdt) {
+  for (const b of village.fires) {
+    if (Math.random() < 26 * rdt) { const f = openFace(b); if (f) { const x = b.x + .5 + f[0] * .56 + (f[0] ? 0 : rnd(-.4, .4)), y = b.y + .5 + f[1] * .56 + (f[1] ? 0 : rnd(-.3, .4)), z = b.z + .5 + f[2] * .56 + (f[2] ? 0 : rnd(-.4, .4));
+      if (Math.random() < .12) fx.emit(x, y, z, f[0] * 1.2 + rnd(-1.2, 1.2), rnd(2, 4.5), f[2] * 1.2 + rnd(-1.2, 1.2), rnd(.5, .9), .14, .04, 0xffd080, 1, .8, 2);
+      else fx.emit(x, y, z, f[0] * .5 + rnd(-.25, .25), rnd(1.6, 3), f[2] * .5 + rnd(-.25, .25), rnd(.3, .5), rnd(.7, 1.1), .12, Math.random() < .6 ? 0xff5a18 : 0xffa030, .85, 2.2, -2.5); } }
+    if (Math.random() < 6 * rdt) { const f = openFace(b); if (f) dust.emit(b.x + .5 + f[0] * .6 + rnd(-.3, .3), b.y + .5 + f[1] * .6 + rnd(-.2, .3), b.z + .5 + f[2] * .6 + rnd(-.3, .3), f[0] * .5 + rnd(-.3, .3), rnd(1, 2), f[2] * .5 + rnd(-.3, .3), rnd(1.6, 2.6), .4, 2.4, 0x3a3230, .4, .6, -.25); }
+  }
+}
+const _col = new THREE.Color();
+function stepVillage(dt) {
+  if (!village.built) return;
+  if (village.dirty.size) { for (const bid of village.dirty) checkSupport(bid); village.dirty.clear(); }
+  stepChunks(dt); stepFires(dt);
+}
+// 线段和格子相交（Amanatides–Woo），返回打中的方块、位置、法线
+const vr = { b: null, pos: new V3(), n: new V3(), t: 0 };
+function voxelRay(a, b) {
+  if (!village.built) return null;
+  let x = Math.floor(a.x), y = Math.floor(a.y), z = Math.floor(a.z);
+  const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+  if (dx * dx + dy * dy + dz * dz < 1e-10) return null;
+  const sx = Math.sign(dx), sy = Math.sign(dy), sz = Math.sign(dz);
+  const tdx = sx ? Math.abs(1 / dx) : Infinity, tdy = sy ? Math.abs(1 / dy) : Infinity, tdz = sz ? Math.abs(1 / dz) : Infinity;
+  let tmx = sx > 0 ? (x + 1 - a.x) / dx : sx < 0 ? (x - a.x) / dx : Infinity;
+  let tmy = sy > 0 ? (y + 1 - a.y) / dy : sy < 0 ? (y - a.y) / dy : Infinity;
+  let tmz = sz > 0 ? (z + 1 - a.z) / dz : sz < 0 ? (z - a.z) / dz : Infinity;
+  let t = 0, nx = 0, ny = 0, nz = 0;
+  for (let i = 0; i < 260; i++) {
+    const bl = blockAt(x, y, z);
+    if (bl && !bl.chunk) { vr.b = bl; vr.t = t; vr.pos.set(a.x + dx * t, a.y + dy * t, a.z + dz * t); vr.n.set(nx, ny, nz); return vr; }
+    if (tmx < tmy && tmx < tmz) { if (tmx > 1) return null; x += sx; t = tmx; tmx += tdx; nx = -sx; ny = nz = 0; }
+    else if (tmy < tmz) { if (tmy > 1) return null; y += sy; t = tmy; tmy += tdy; ny = -sy; nx = nz = 0; }
+    else { if (tmz > 1) return null; z += sz; t = tmz; tmz += tdz; nz = -sz; nx = ny = 0; }
+    if ((y < 0 && sy <= 0) || (y >= VY && sy >= 0)) return null;
+  }
+  return null;
+}
+// 人和方块：脚下有块就站上去，头顶有块就碰头，四面有块就推出来
+function footOn(w, c, R) { const x0 = Math.floor(w.pos.x - R), x1 = Math.floor(w.pos.x + R), z0 = Math.floor(w.pos.z - R), z1 = Math.floor(w.pos.z + R); return solidAt(x0, c, z0) || solidAt(x1, c, z0) || solidAt(x0, c, z1) || solidAt(x1, c, z1); }
+function collideBlocks(w, prevY) {
+  const R = .3, H = 1.7; let landed = false;
+  if (w.vel.y <= 0) { const pc = Math.floor(prevY), nc = Math.floor(w.pos.y); if (nc < pc) for (let c = pc - 1; c >= nc; c--) if (footOn(w, c, R)) { w.pos.y = c + 1; w.vel.y = 0; landed = true; break; } }
+  else { const hc = Math.floor(w.pos.y + H), ph = Math.floor(prevY + H); if (hc > ph && footOn(w, hc, R)) { w.pos.y = hc - H - .001; w.vel.y = 0; } }
+  const y0 = Math.floor(w.pos.y + .08), y1 = Math.floor(w.pos.y + H - .08), p = w.pos;
+  for (let yc = y0; yc <= y1; yc++) {
+    const zz = [Math.floor(p.z - R * .7), Math.floor(p.z + R * .7)], xx = [Math.floor(p.x - R * .7), Math.floor(p.x + R * .7)];
+    for (const zc of zz) { if (solidAt(Math.floor(p.x + R), yc, zc)) { p.x = Math.floor(p.x + R) - R - .001; if (w.vel.x > 0) w.vel.x = 0; } if (solidAt(Math.floor(p.x - R), yc, zc)) { p.x = Math.floor(p.x - R) + 1 + R + .001; if (w.vel.x < 0) w.vel.x = 0; } }
+    for (const xc of xx) { if (solidAt(xc, yc, Math.floor(p.z + R))) { p.z = Math.floor(p.z + R) - R - .001; if (w.vel.z > 0) w.vel.z = 0; } if (solidAt(xc, yc, Math.floor(p.z - R))) { p.z = Math.floor(p.z - R) + 1 + R + .001; if (w.vel.z < 0) w.vel.z = 0; } }
+  }
+  return landed;
+}
+// 自由模式的输入：视角跟着鼠标（指针锁定）或触屏拖动，准星永远在画面正中，瞄准点是准星射线打到的方块或地面
+function playerIntentFree() {
+  const it = P.intent; readInputs(it);
+  ndc.set(0, 0); ray.setFromCamera(ndc, camera);
+  const o = ray.ray.origin, dir = ray.ray.direction, far = _a.copy(o).addScaledVector(dir, 70);
+  const hv = voxelRay(o, far);
+  if (hv) it.aim.copy(hv.pos).addScaledVector(dir, .02);
+  else if (dir.y < -1e-3) { const t = -o.y / dir.y; if (t < 70) it.aim.copy(o).addScaledVector(dir, t); else it.aim.copy(far); }
+  else it.aim.copy(far);
+  if (it.aim.distanceTo(orbPos(P, _b)) < 1.6) it.aim.copy(orbPos(P, _b)).addScaledVector(dir, 3);
+  free.center.copy(it.aim).setY(0);
+  aimScr.set(innerWidth / 2, innerHeight / 2, 1); aimLocked = false; foeScr.z = 0;
+}
+function freeCamera() {
+  const cy = free.yaw, cp = free.pitch, cpc = Math.cos(cp);
+  const f = _a.set(Math.sin(cy) * cpc, -Math.sin(cp), Math.cos(cy) * cpc), rt = _b.set(Math.cos(cy), 0, -Math.sin(cy));
+  const tall = camera.aspect < 1, back = (tall ? 6.4 : 5.2) + (storm.on ? 1.2 : 0) + (P.chant ? .8 : 0);
+  const target = _c.copy(P.pos).addScaledVector(rt, tall ? .35 : .7); target.y += 1.35;
+  const want = target.clone().addScaledVector(f, -back);
+  const hv = voxelRay(target, want);
+  if (hv) want.copy(target).addScaledVector(f, -Math.max(1.1, back * hv.t - .45));
+  want.y = Math.max(want.y, hgt(want.x, want.z) + .35);
+  camS.pos.copy(want); camS.look.copy(target).addScaledVector(f, 12);
+}
+function startFree() {
+  state = 'free'; paused = false; timeScale = 1; rivalIdx = 0; setLooks(); resetRound();
+  E.dead = true; E.pos.set(0, -40, 300); for (const o of [E.m.root, E.m.ball, E.m.ballGlow]) o.visible = false;
+  P.ai = null; E.ai = null; P.qi = QI_MAX; P.pos.set(2, 0, 2);
+  free.yaw = Math.atan2(-10 - 2, -13 - 2); free.pitch = .16; free.fallback = false;
+  buildVillage();
+  camS.pos.copy(P.pos).add(new V3(0, 3, 6)); camS.look.copy(P.pos);
+  edges.clear(); mouse.l = mouse.r = false;
+  document.body.classList.add('hud', 'playing', 'free');
+  showBanner('自由探索', '随便拆 · Esc 暂停'); setTimeout(hideBanner, 1800);
+  updateFreeHint();
+}
+function leaveFree() {
+  if (document.pointerLockElement) document.exitPointerLock();
+  clearVillage(); timeScale = 1; village.slow = 0;
+  document.body.classList.remove('free');
+}
+function updateFreeHint() {
+  const h = document.getElementById('fHint'); if (!h) return;
+  h.textContent = touch.on ? '左边摇杆走，右边拖动转视角' : free.fallback ? '鼠标往画面边上挪就转视角 · Esc 暂停' : (document.pointerLockElement || NOLOCK) ? 'Esc 暂停 · 暂停菜单里能重建村子' : '点一下画面，鼠标就锁进游戏里';
+}
+
 function stepWizard(w, it, dt) {
   const S = SPELL, foe = w.foe;
   // 朝向锁定对手
   const dx = foe.pos.x - w.pos.x, dz = foe.pos.z - w.pos.z;
-  if (dx * dx + dz * dz > .04) w.yaw = Math.atan2(dx, dz);
+  if (state === 'free' && w === P) w.yaw = free.yaw; else if (dx * dx + dz * dz > .04) w.yaw = Math.atan2(dx, dz);
   w.fwd.set(Math.sin(w.yaw), 0, Math.cos(w.yaw)); w.right.set(-w.fwd.z, 0, w.fwd.x);
   // 计时
   for (const k in w.cd) w.cd[k] = Math.max(0, w.cd[k] - dt);
   w.dashCd -= dt; w.stunT -= dt; w.slowT -= dt; w.hitT -= dt; w.castAnim -= dt; w.wardLock -= dt; w.manaDelay -= dt;
   w.ward.flash = Math.max(0, w.ward.flash - dt * 4);
   if (w.manaDelay <= 0) w.mana = Math.min(MANA_MAX, w.mana + MANA_REGEN * dt);
-  if (!w.dead && !w.chant) w.qi = Math.min(QI_MAX, w.qi + QI.regen * dt);
+  if (!w.dead && !w.chant) w.qi = Math.min(QI_MAX, w.qi + QI.regen * (state === 'free' ? 5 : 1) * dt);
   if (w.wet > 0) w.wet -= dt;
   if (w.dmgAcc > 0) { w.dmgAccT += dt; if (w.dmgAccT > .4 && w.dmgAcc >= 1) { floater(chest(w).add(new V3(rnd(-.3, .3), 1, 0)), Math.round(w.dmgAcc), 'blk' + (w === P ? ' me' : '')); w.dmgAcc = 0; w.dmgAccT = 0; } }
   // 元素状态
@@ -1522,7 +1879,7 @@ function stepWizard(w, it, dt) {
     if (w.frozen > 0 || w.dead) breakChant(w, false);
     else {
       if (C.kind === 'array') { // 大阵跟着对手挪，最后 lock 秒定住
-        if (C.t < C.dur - S.array.lock) { const to = _a.set(foe.pos.x - C.pos.x, 0, foe.pos.z - C.pos.z), l = to.length(), mv = S.array.track * dt; if (l > mv) to.multiplyScalar(mv / l); C.pos.add(to); }
+        if (C.t < C.dur - S.array.lock) { const tg = state === 'free' ? free.center : foe.pos, to = _a.set(tg.x - C.pos.x, 0, tg.z - C.pos.z), l = to.length(), mv = S.array.track * dt; if (l > mv) to.multiplyScalar(mv / l); C.pos.add(to); }
         else if (!C.locked) { C.locked = true; sfx.chantLock(C.pos); }
       }
       if (C.t >= C.dur) finishChant(w);
@@ -1541,6 +1898,7 @@ function stepWizard(w, it, dt) {
     w.mana -= S.frost.drain * dt; w.manaDelay = .4;
     const o = orbPos(w, _a), aimDir = _b.copy(it.aim).sub(o).normalize(), tc = chest(foe, _c), to = tc.clone().sub(o), d = to.length();
     to.divideScalar(d);
+    if (state === 'free') for (const b of village.fires) { const c = bc(b, _f).sub(o), d2 = c.length(); if (d2 < S.frost.range && c.dot(aimDir) > d2 * Math.cos(S.frost.halfAngle)) b.fire = Math.min(b.fire, .05); }
     if (!foe.dead && d < S.frost.range && to.dot(aimDir) > Math.cos(S.frost.halfAngle) && !losBlocked(o, tc)) {
       if (foe.ward.on && -to.dot(foe.fwd) > .2) { foe.mana -= 14 * dt; foe.manaDelay = .5; foe.ward.flash = Math.max(foe.ward.flash, .4); if (foe.mana <= 0) absorbWard(foe, 0, o); }
       else {
@@ -1620,13 +1978,19 @@ function stepWizard(w, it, dt) {
   }
   if (w.rooted > 0 || w.chant) { w.vel.x = 0; w.vel.z = 0; w.dashT = 0; }
   w.vel.y -= GRAV * dt;
+  const prevY = w.pos.y, fallV = w.vel.y;
   w.pos.addScaledVector(w.vel, dt);
-  if (w.pos.y <= 0) {
-    if (!w.onGround && w.vel.y < -7) for (let i = 0; i < 10; i++) dust.emit(w.pos.x, .1, w.pos.z, rnd(-2, 2), rnd(.2, 1), rnd(-2, 2), rnd(.5, .9), .3, .9, 0xb49a78, .5, 3);
-    w.pos.y = 0; w.vel.y = 0; w.onGround = true; w.jumps = 0;
-  }
+  const gy = state === 'free' ? hgt(w.pos.x, w.pos.z) : 0;
+  let landed = false;
+  if (w.pos.y <= gy) { w.pos.y = gy; w.vel.y = 0; landed = true; }
+  // 自由模式：还要和村子的方块碰，站在上面、撞到墙、碰到头
+  if (state === 'free' && w === P && village.built && collideBlocks(w, prevY)) landed = true;
+  if (landed) {
+    if (!w.onGround && fallV < -7) for (let i = 0; i < 10; i++) dust.emit(w.pos.x, w.pos.y + .1, w.pos.z, rnd(-2, 2), rnd(.2, 1), rnd(-2, 2), rnd(.5, .9), .3, .9, 0xb49a78, .5, 3);
+    w.onGround = true; w.jumps = 0;
+  } else if (state === 'free' && w.onGround) { w.onGround = false; w.jumps = Math.max(w.jumps, 1); }
   // 场地边界
-  const r = Math.hypot(w.pos.x, w.pos.z), lim = ARENA_R - .6;
+  const r = Math.hypot(w.pos.x, w.pos.z), lim = state === 'free' ? FREE_R : ARENA_R - .6;
   if (r > lim) { const nx = w.pos.x / r, nz = w.pos.z / r; w.pos.x = nx * lim; w.pos.z = nz * lim; const vr = w.vel.x * nx + w.vel.z * nz; if (vr > 0) { w.vel.x -= nx * vr; w.vel.z -= nz * vr; } }
   // 石墙
   for (const wl of walls) {
@@ -1653,6 +2017,7 @@ function castBlast(w) {
   }
   for (const p of projs) if (!p.dead && p.owner !== w && p.pos.distanceTo(c) < S.r) { sparks(p.pos, p.color, 10); killProj(p); }
   for (const wl of walls) if (!wl.dead && wl.owner !== w && wl.pos.distanceTo(tmpP.set(c.x, 0, c.z)) < S.r + wl.hw) damageWall(wl, 40);
+  blastBlocks(c, S.r, 30, 'force', w);
   for (let i = 0; i < 70; i++) { const a = i / 70 * 6.28, s = rnd(10, 15); fx.emit(c.x, w.pos.y + .3, c.z, Math.cos(a) * s, rnd(0, 1.5), Math.sin(a) * s, rnd(.3, .45), .6, .2, i % 2 ? w.look.orb : 0xffffff, 1, 6); }
   for (let i = 0; i < 26; i++) { const a = rnd(6.28); dust.emit(w.pos.x + Math.cos(a) * 1.5, .2, w.pos.z + Math.sin(a) * 1.5, Math.cos(a) * rnd(3, 7), rnd(.5, 2), Math.sin(a) * rnd(3, 7), rnd(.6, 1.1), .5, 1.8, 0xb49a78, .5, 3); }
   ringFx(new V3(w.pos.x, .1, w.pos.z), S.r, new THREE.Color(w.look.orb).getHex());
@@ -1670,7 +2035,12 @@ function stepProjectiles(dt) {
     if (p.type === 'gale') { stepGale(p, dt); continue; }
     // 藤会拐向对手（只在对手还在前方时）；对手一闪身就跟丢，不再拐
     if (p.type === 'vine') { const f = p.owner.foe; if (f.dashT > 0) p.lost = true; if (!f.dead && !p.lost) { const to = chest(f, _b).sub(p.pos), d0 = to.length(); to.x += f.vel.x * d0 / SPELL.vine.speed; to.z += f.vel.z * d0 / SPELL.vine.speed; const d = to.length(); if (d0 > .5 && to.dot(p.vel) > 0) p.vel.lerp(to.multiplyScalar(SPELL.vine.speed / d), 1 - Math.exp(-SPELL.vine.turn * dt)).setLength(SPELL.vine.speed); } }
-    p.life -= dt; p.pos.addScaledVector(p.vel, dt);
+    p.life -= dt; const ppx = p.pos.x, ppy = p.pos.y, ppz = p.pos.z; p.pos.addScaledVector(p.vel, dt);
+    if (village.built) { const hv = voxelRay(_c.set(ppx, ppy, ppz), p.pos); if (hv) { const dir = _b.copy(p.vel).normalize();
+      if (p.type === 'fire') explode(hv.pos.clone().addScaledVector(dir, -.3), p.aoe, p.dmg, p.owner, p.kb, .7 + p.c);
+      else if (p.type === 'vine') { hitBlock(hv.b, p.dmg * .6, 'vine', p.owner, dir); sparks(hv.pos, p.color, 10, 3); }
+      else { hitBlock(hv.b, p.dmg * 2.4, 'bolt', p.owner, dir); sparks(hv.pos, p.color, 14, 6); arcBurst(hv.pos.clone(), 0xd6dcff); }
+      killProj(p); continue; } }
     if (p.type === 'fire') p.vel.y -= 1.6 * dt;
     p.em += dt;
     const iv = p.type === 'fire' ? 1 / (90 + p.c * 120) : 1 / 110;
@@ -1844,20 +2214,31 @@ addEventListener('keydown', e => {
   if (!e.repeat && k === 'KeyM') toggleMute();
 });
 addEventListener('keyup', e => keys.delete(e.code));
-addEventListener('blur', () => { keys.clear(); mouse.l = mouse.r = false; if (state === 'fight') togglePause(true); });
+addEventListener('blur', () => { keys.clear(); mouse.l = mouse.r = false; if (state === 'fight' || state === 'free') togglePause(true); });
+document.addEventListener('pointerlockerror', () => { free.fallback = true; updateFreeHint(); });
+document.addEventListener('pointerlockchange', () => { updateFreeHint(); if (state === 'free' && !paused && !document.pointerLockElement) togglePause(true); });
 addEventListener('contextmenu', e => e.preventDefault());
 canvas.addEventListener('pointerdown', e => {
-  if (e.pointerType !== 'mouse') return; audioInit();
+  audioInit();
+  if (state === 'free' && e.pointerType !== 'mouse') { if (free.dragId === null) { free.dragId = e.pointerId; free.lx = e.clientX; free.ly = e.clientY; } return; }
+  if (e.pointerType !== 'mouse') return;
+  if (state === 'free' && !paused && !NOLOCK && !free.fallback && document.pointerLockElement !== canvas) { tryLock(); return; }
   if (e.button === 0) mouse.l = true; if (e.button === 2) mouse.r = true;
 });
-addEventListener('pointerup', e => { if (e.pointerType !== 'mouse') return; if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
-addEventListener('pointermove', e => { if (e.pointerType !== 'mouse') return; mouse.x = e.clientX; mouse.y = e.clientY; if (!mouse.seen) { mouse.seen = true; document.body.classList.add('mouse'); } });
+addEventListener('pointerup', e => { if (e.pointerId === free.dragId) { free.dragId = null; return; } if (e.pointerType !== 'mouse') return; if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
+addEventListener('pointercancel', e => { if (e.pointerId === free.dragId) free.dragId = null; });
+addEventListener('pointermove', e => {
+  if (e.pointerId === free.dragId) { free.yaw -= (e.clientX - free.lx) * .006; free.pitch = clamp(free.pitch + (e.clientY - free.ly) * .006, -.6, 1.15); free.lx = e.clientX; free.ly = e.clientY; return; }
+  if (e.pointerType !== 'mouse') return;
+  if (state === 'free' && document.pointerLockElement === canvas) { free.yaw -= e.movementX * .0022; free.pitch = clamp(free.pitch + e.movementY * .0022, -.6, 1.15); return; }
+  mouse.x = e.clientX; mouse.y = e.clientY; if (!mouse.seen) { mouse.seen = true; document.body.classList.add('mouse'); }
+});
 canvas.addEventListener('wheel', e => { e.preventDefault(); edges.add('Wheel'); }, { passive: false });
 
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2(), plane = new THREE.Plane();
 let aimLocked = false; const aimScr = new V3(), foeScr = new V3();
-function playerIntent() {
-  const it = P.intent, K = c => keys.has(c), Ed = c => edges.has(c);
+function readInputs(it) {
+  const K = c => keys.has(c), Ed = c => edges.has(c);
   it.mx = (K('KeyD') || K('ArrowRight') ? 1 : 0) - (K('KeyA') || K('ArrowLeft') ? 1 : 0);
   it.mz = (K('KeyW') || K('ArrowUp') ? 1 : 0) - (K('KeyS') || K('ArrowDown') ? 1 : 0);
   it.jump = Ed('Space'); it.dash = Ed('ShiftLeft') || Ed('ShiftRight'); it.up = K('Space');
@@ -1871,6 +2252,9 @@ function playerIntent() {
     b.jumpE = b.dashE = b.wallE = b.blastE = b.galeE = b.vineE = b.arrayE = b.stormE = false;
   }
   edges.clear();
+}
+function playerIntent() {
+  const it = P.intent; readInputs(it);
   // 瞄准
   // 吸附时按弹速预判对手走位（点按算法弹、蓄力算火球），但只预判一半，留点闪避的余地
   const fc = chest(E), lead = fc.clone();
@@ -1971,6 +2355,9 @@ const sfx = {
   blast: p => { noise({ dur: .5, vol: .32, f0: 2200, f1: 120, pos: p }); tone({ f0: 160, f1: 40, dur: .45, vol: .3, pos: p }); },
   hit: (p, d) => { noise({ dur: .14, vol: .2 + d * .005, f0: 900, f1: 200, pos: p }); tone({ f0: 240, f1: 110, dur: .12, vol: .14, pos: p }); },
   thud: p => noise({ dur: .12, vol: .12, f0: 600, f1: 150, pos: p }),
+  brick: (p, v = 1) => { noise({ dur: .09, vol: .1 * v, f0: 900, f1: 250, pos: p }); if (v > .8) tone({ type: 'triangle', f0: 220, f1: 90, dur: .12, vol: .07, pos: p }); },
+  crumble: (p, b) => noise({ dur: .6 + b * .5, vol: .18 + b * .15, f0: 500, f1: 120, pos: p, attack: .05 }),
+  crash: (p, b) => { noise({ dur: .5 + b * .6, vol: .3 + b * .25, f0: 900, f1: 100, pos: p }); tone({ f0: 80, f1: 30, dur: .5 + b * .3, vol: .2 + b * .2, pos: p }); },
   tick: () => tone({ type: 'square', f0: 2200, f1: 1500, dur: .045, vol: .045 }),
   jump: (p, k = 1) => tone({ f0: 300 * k, f1: 520 * k, dur: .1, vol: .035, pos: p }),
   dash: p => noise({ dur: .2, vol: .12, f0: 700, f1: 2600, type: 'bandpass', q: 1.2, pos: p }),
@@ -2065,8 +2452,11 @@ function updateCamera(dt) {
     look.copy(P.pos).addScaledVector(f, clamp(d * .55, 3, 8)).addScaledVector(rt, tall ? .3 : .5); look.y = lerp(P.pos.y + .9, E.pos.y + 1.1, .5) - (tall ? .5 : 0);
     if (state === 'ko' || state === 'over') { const loser = P.dead ? P : E; look.lerp(loser.pos.clone().setY(.8), .5); }
   }
-  camS.pos.x = damp(camS.pos.x, want.x, 7, dt); camS.pos.y = damp(camS.pos.y, want.y, 5, dt); camS.pos.z = damp(camS.pos.z, want.z, 7, dt);
-  camS.look.x = damp(camS.look.x, look.x, 9, dt); camS.look.y = damp(camS.look.y, look.y, 6, dt); camS.look.z = damp(camS.look.z, look.z, 9, dt);
+  if (state === 'free') freeCamera();
+  else {
+    camS.pos.x = damp(camS.pos.x, want.x, 7, dt); camS.pos.y = damp(camS.pos.y, want.y, 5, dt); camS.pos.z = damp(camS.pos.z, want.z, 7, dt);
+    camS.look.x = damp(camS.look.x, look.x, 9, dt); camS.look.y = damp(camS.look.y, look.y, 6, dt); camS.look.z = damp(camS.look.z, look.z, 9, dt);
+  }
   camera.position.copy(camS.pos);
   if (camS.shake > 0) { const s = camS.shake * camS.shake * .45; camera.position.x += rnd(-s, s); camera.position.y += rnd(-s, s); camera.position.z += rnd(-s, s); camS.shake = Math.max(0, camS.shake - dt * 2.2); }
   camera.lookAt(camS.look);
@@ -2248,12 +2638,12 @@ function showFinal(t, best) {
   sfx.win();
 }
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-function showTitle() { startDemo(); titleCard(); }
+function showTitle() { if (state === 'free') leaveFree(); startDemo(); titleCard(); }
 function titleCard() {
   const best = store.get();
   showCard(`<h1>枫原斗法</h1><div class="en">MAPLE DUEL</div>
     <p>秋天傍晚的高原上，三位巫师等着和你过招。<br>雷、火、冰、岩、风，先冻住它，再一把火烧化。</p>
-    <div class="btns"><button data-go="start">开始斗法</button><button class="ghost" data-go="help">怎么玩</button></div>
+    <div class="btns"><button data-go="start">开始斗法</button><button class="ghost" data-go="free">自由探索</button><button class="ghost" data-go="help">怎么玩</button></div>
     ${best.beaten ? `<div class="best">最好成绩：打赢 ${best.beaten} / ${RIVALS.length} 位${best.time ? ' · 通关最快 ' + fmt(best.time) : ''}</div>` : ''}`);
 }
 function showHelp(back = 'title') {
@@ -2267,7 +2657,8 @@ function showHelp(back = 'title') {
       <li><b>F · Q · E · R · T</b><span>石墙挡在身前；冲击波推开近身的对手；按住 E 吐霜息，叠满冰缓会冻结；R 放旋风，追着对手跑、把人掀飞；T 甩出藤缚，缠住对手 1.4 秒走不动、闪不了，但还能施法举盾</span></li>
       <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风；火烧藤 = 燃藤（伤害 ×1.4，变烈焰）；旋风卷到被缠住的人 = 扯断藤，不掀飞</span></li>
       <li><b>G · V 大术</b><span>打人、挨打都攒「气」（蓝条下面那条金的），攒满一条才能念。念的时候站定不能动，挨一下就断。G 焚天阵：对手脚下浮出大阵，跟着他挪，最后半秒定住，然后火柱升起、整片炸开——先缠住或冻住再念最稳；V 积雷唤雨：天色压下来、暴雨六秒，雷一道道劈对手周围，落地前地上先亮圈；雨里的人「淋湿」，霜息一吹就冻，火很快熄</span></li>
-      <li><b>手机</b><span>左下摇杆走路，右下按钮施法，自动瞄准</span></li>
+      <li><b>自由探索</b><span>没有对手，一座方块砌的村子随便拆：鼠标转视角（点一下画面锁定，Esc 暂停），准星在正中，瞄哪打哪。石头硬、木头脆还会着火，火顺着木头蔓延，下雨就灭；打掉承重的部分，上面整块塌下来。暂停菜单里能把村子重建</span></li>
+      <li><b>手机</b><span>左下摇杆走路，右下按钮施法，自动瞄准；自由探索里在右半边拖动转视角</span></li>
     </ul>
     <p class="credit">巫师模型 Animated Wizard、枫树 Maple Trees 均出自 Quaternius（巫师为 CC-BY 3.0，枫树为 CC0）</p>
     <div class="btns"><button data-go="${back}">知道了</button></div>`);
@@ -2286,19 +2677,22 @@ card.addEventListener('click', e => {
   else if (g === 'fight') beginRound();
   else if (g === 'next') { rivalIdx++; showRival(); }
   else if (g === 'retry') showRival();
-  else if (g === 'resume') togglePause(false);
+  else if (g === 'resume') { togglePause(false); if (state === 'free' && !touch.on && !NOLOCK && !free.fallback) tryLock(); }
+  else if (g === 'free') { hideCard(); startFree(); }
+  else if (g === 'rebuild') { buildVillage(); togglePause(false); if (!touch.on && !NOLOCK && !free.fallback) tryLock(); }
   else if (g === 'pausemenu') pauseCard();
 });
 let pausedFrom = null;
 function togglePause(force) {
   const want = force === undefined ? !paused : force;
-  if (want && !paused && (state === 'fight' || state === 'count')) {
+  if (want && !paused && (state === 'fight' || state === 'count' || state === 'free')) {
     paused = true; pausedFrom = state; mouse.l = mouse.r = false; sfx.chargeStop(); document.body.classList.remove('playing');
+    if (document.pointerLockElement) document.exitPointerLock();
     pauseCard();
   } else if (!want && paused) { paused = false; hideCard(); document.body.classList.add('playing'); }
   else if (force === undefined && paused) { paused = false; hideCard(); document.body.classList.add('playing'); }
 }
-function pauseCard() { showCard(`<h2>暂停</h2><div class="btns"><button data-go="resume">继续</button><button class="ghost" data-go="help">怎么玩</button><button class="ghost" data-go="title">回到标题</button></div>`); }
+function pauseCard() { showCard(`<h2>暂停</h2><div class="btns"><button data-go="resume">继续</button>${state === 'free' ? '<button class="ghost" data-go="rebuild">重建村子</button>' : ''}<button class="ghost" data-go="help">怎么玩</button><button class="ghost" data-go="title">回到标题</button></div>`); }
 function updatePips() {
   const pp = document.getElementById('pPips'), ep = document.getElementById('ePips');
   pp.innerHTML = Array.from({ length: WINS_NEEDED }, (_, i) => `<i class="${i < P.wins ? 'on' : ''}"></i>`).join('');
@@ -2323,6 +2717,10 @@ function step(dt) {
     stateT += dt; if (E.ai) aiIntent(E, dt); P.intent = blankIntent(); P.intent.aim.copy(chest(E));
     if (stateT > .55) afterKO();
     return stepWorld(dt);
+  } else if (state === 'free') {
+    playerIntentFree(); E.intent = blankIntent();
+    stepWizard(P, P.intent, dt); stepTimers(dt); stepStorm(dt); stepProjectiles(dt); stepVillage(dt);
+    return;
   } else return;
   stepWorld(dt);
 }
@@ -2342,6 +2740,7 @@ const hud = {
   slots: Object.fromEntries(['bolt', 'fire', 'ward', 'wall', 'blast', 'frost', 'vine', 'gale', 'dash', 'array', 'storm'].map(k => [k, document.getElementById('s' + k[0].toUpperCase() + k.slice(1))])),
   pQi: document.getElementById('pQi'), eQi: document.getElementById('eQi'), pQiBar: document.getElementById('pQiBar'), eQiBar: document.getElementById('eQiBar'),
   tArray: document.querySelector('#tbtns [data-t=array]'), tStorm: document.querySelector('#tbtns [data-t=storm]'),
+  fStat: document.getElementById('fStat'),
 };
 function statusHTML(w) {
   let h = '';
@@ -2382,6 +2781,7 @@ function updateHUD(dt) {
   set(sl.array, 1 - P.qi / QI_MAX, !ready, ck === 'array'); set(sl.storm, 1 - P.qi / QI_MAX, !ready, ck === 'storm');
   sl.array.classList.toggle('ready', ready && !P.chant); sl.storm.classList.toggle('ready', ready && !P.chant);
   if (hud.tArray) { hud.tArray.classList.toggle('ready', ready && !P.chant); hud.tStorm.classList.toggle('ready', ready && !P.chant); }
+  if (state === 'free') { const h = `拆了 <b>${village.broken}</b> 块 · 塌了 <b>${village.fallen}</b> 块`; if (hud.fStat._h !== h) { hud.fStat.innerHTML = h; hud.fStat._h = h; } }
 }
 
 function resize() {
@@ -2417,6 +2817,8 @@ function frame(now) {
   let sdt = rdt * timeScale;
   if (hitstopT > 0) { hitstopT -= rdt; sdt = rdt * .06; }
   if (state === 'ko') { timeScale = damp(timeScale, 1, 1.2, rdt); }
+  if (village.slow > 0) { village.slow -= rdt; if (village.slow <= 0) timeScale = 1; }
+  if (state === 'free' && free.fallback && !paused && mouse.seen) { const dz = v => Math.sign(v) * Math.max(0, Math.abs(v) - .12) / .38; free.yaw -= dz(mouse.x / innerWidth - .5) * 2.4 * rdt; free.pitch = clamp(free.pitch + dz(mouse.y / innerHeight - .5) * 1.6 * rdt, -.6, 1.15); }
   acc += sdt; let n = 0;
   while (acc >= STEP && n < 40) { step(STEP); acc -= STEP; n++; }
   clockU.value += sdt;
@@ -2425,16 +2827,17 @@ function frame(now) {
     for (const m of world.grassMats) { m.uniforms.uTime.value = t; m.uniforms.uCam.value.copy(camera.position); m.uniforms.uP0.value.copy(P.pos); m.uniforms.uP1.value.copy(E.pos);
       for (let i = 0; i < 2; i++) { const g = gs[i], u = m.uniforms[i ? 'uG1' : 'uG0'].value; if (g) u.set(g.pos.x, Math.min(1, g.age / .3) * clamp(g.life / .45, 0, 1), g.pos.z, g.r * 2.4); else u.y = 0; } } }
   const nearEdge = Math.max(Math.hypot(P.pos.x, P.pos.z), Math.hypot(E.pos.x, E.pos.z));
-  world.ringMat.uniforms.uPulse.value = smooth(ARENA_R - 3, ARENA_R - .6, nearEdge);
+  world.ringMat.uniforms.uPulse.value = state === 'free' ? 0 : smooth(ARENA_R - 3, ARENA_R - .6, nearEdge);
   updateLeaves(sdt, t);
   camera.updateMatrixWorld(); sunV.value.copy(SUN_DIR).transformDirection(camera.matrixWorldInverse);
-  updateWizardVisual(P, sdt, t); updateWizardVisual(E, sdt, t);
+  updateWizardVisual(P, sdt, t); if (state !== 'free') updateWizardVisual(E, sdt, t);
   updateWalls(sdt);
   for (let i = rings.length - 1; i >= 0; i--) { const r = rings[i]; r.t += sdt; const k = r.t / r.life; r.m.scale.setScalar(.5 + k * r.r); r.m.material.opacity = 1 - k; if (k >= 1) { scene.remove(r.m); r.m.geometry.dispose(); rings.splice(i, 1); } }
   for (let i = arcs.length - 1; i >= 0; i--) { const a = arcs[i]; a.t += sdt || rdt; a.m.material.opacity = 1 - a.t / a.life; if (a.t >= a.life) { scene.remove(a.m); a.m.geometry.dispose(); a.m.material.dispose(); arcs.splice(i, 1); } }
   flash.intensity *= Math.exp(-rdt * 9);
   grade.uniforms.uFlash.value *= Math.exp(-rdt * 7);
   updateChantFx(P, sdt, t); updateChantFx(E, sdt, t); updatePillars(sdt); updateDomes(sdt); updateFades(sdt); updateWarns(sdt); updateWeather(rdt);
+  if (village.built) { updateChunks(); updateFires(rdt); } updateDebris(sdt);
   fx.update(sdt); dust.update(sdt);
   if (frostGain) frostGain.gain.setTargetAtTime((P.frosting || E.frosting) && !muted ? .06 : 0, AC.currentTime, .05);
   updateCamera(Math.max(rdt, 1e-4));
@@ -2479,7 +2882,7 @@ startDemo();
 if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mute').style.display = 'none'; }
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, get quality() { return qLevel; } };
+window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; } };
 </script>
 </body>
 </html>
