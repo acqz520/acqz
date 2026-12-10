@@ -19,10 +19,10 @@ description: "Things I've built."
 - **技术栈**：原生 HTML / CSS / JS、Canvas、WebGL（three.js）、Web Audio
 - **链接**：[进入展厅](/playground/)
 
-## 示例项目二
+## 宿舍漫游
 
-一句话描述这个项目解决了什么问题。
+照手机 3D 扫描在 Blender 里用脚本重建了一间六人宿舍，再把 Cycles 路径追踪的光照烘焙进贴图，做成能在浏览器里第一人称走动的小场景：WASD / 鼠标，手机上用摇杆，床和桌子会挡路，右上角有小地图。
 
-- **技术栈**：Java、Spring Boot、MySQL
-- **亮点**：写一两条最值得说的点
-- **链接**：[GitHub](https://github.com/your-name/project) · [Demo](https://example.com)
+- **技术栈**：Blender Python（程序化建模 + Cycles 烘焙）、three.js
+- **亮点**：一千多个物体分组合并后再烘焙，烘焙时间从 3 小时降到 3 分钟（低清）；网页里不做实时光照，直接贴烘焙好的图
+- **链接**：[进去转一圈](/dorm-walk/)

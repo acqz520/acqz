@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>宿舍漫游</title>
+<meta name="claude:search" content="A first-person 3D walkthrough of a six-person university dorm room, rebuilt from a phone scan with path-traced baked lighting. Walk the aisle with WASD or a touch joystick, look around with the mouse or by dragging, and check your position on a minimap. Like a small exploration game or a virtual tour.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 安静的一次夜间探访，像游戏开场，不吵
+   IDEA: 宿舍门上那张手写的门牌 —— 进门前先看一眼规矩
+   PICTURE: 整屏就是烘焙好的宿舍本身，所有界面都浮在画面上
+   COLOUR and TYPE: 深墨蓝蒙版 #12161c，窗帘橙 #d98e4a 当唯一强调色，白字；Noto Sans SC
+   LAYOUT: 全屏画布；开场卡片居中；右上小地图，左下摇杆（触屏），底部一行按键提示 */
+:root{color-scheme:dark;--ink:#f3efe8;--dim:#a9b0b8;--acc:#d98e4a;--veil:#12161ce6}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;overflow:hidden;background:#12161c;color:var(--ink);font:16px/1.55 "Noto Sans SC",system-ui,sans-serif}
+canvas#view{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.veil{position:fixed;inset:0;display:grid;place-items:center;background:var(--veil);z-index:5;padding:16px}
+.card{width:min(440px,100%);background:#1b2028;border:1px solid #2c333d;border-radius:14px;padding:28px 26px 24px;box-shadow:0 20px 60px #0008}
+.card h1{margin:0 0 4px;font-size:34px;line-height:1.05;font-weight:700;text-wrap:balance}
+.card p{margin:6px 0 0;color:var(--dim)}
+.card .home{display:inline-block;margin-top:14px;color:var(--dim);font-size:14px;text-decoration:none}.card .home:hover{color:#fff}
+.tag{display:inline-block;margin-bottom:14px;padding:2px 10px;border-radius:99px;background:#d98e4a22;color:var(--acc);font-size:13px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;margin:18px 0 22px;font-size:15px}
+.keys b{font-weight:700;color:var(--ink);white-space:nowrap}
+.keys span{color:var(--dim)}
+.bar{height:6px;background:#2c333d;border-radius:99px;overflow:hidden;margin-top:18px}
+.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
+#msg{font-size:13px;color:var(--dim);margin-top:8px;min-height:1.5em}
+button{font:inherit;font-weight:700;font-size:17px;min-height:48px;width:100%;border:0;border-radius:10px;background:var(--acc);color:#1b1208;cursor:pointer}
+button:disabled{background:#3a414b;color:#7d858f;cursor:default}
+button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#hud{position:fixed;inset:0;pointer-events:none;z-index:2;display:none}
+#cross{position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fff9;box-shadow:0 0 0 1px #0006}
+#map{position:absolute;right:14px;top:14px;width:110px;height:220px;border-radius:10px;background:#12161cb3;border:1px solid #ffffff22}
+#hint{position:absolute;left:50%;bottom:14px;transform:translateX(-50%);font-size:13px;color:#fffc;background:#12161c99;padding:4px 12px;border-radius:99px;white-space:nowrap}
+#joy{position:absolute;left:24px;bottom:28px;width:120px;height:120px;border-radius:50%;background:#ffffff14;border:1px solid #ffffff33;display:none;pointer-events:auto;touch-action:none}
+#joy i{position:absolute;left:50%;top:50%;width:52px;height:52px;margin:-26px 0 0 -26px;border-radius:50%;background:#ffffff55}
+#pause{position:absolute;left:14px;top:14px;pointer-events:auto;width:auto;min-height:44px;padding:0 16px;font-size:14px;background:#12161cb3;color:#fff;border:1px solid #ffffff22}
+@media(max-width:600px){.card h1{font-size:28px}#map{width:84px;height:168px}#hint{display:none}}
+</style>
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud"><div id="cross"></div><canvas id="map"></canvas><div id="hint">WASD 走动 · 鼠标看 · Shift 跑 · C 蹲下 · Esc 暂停</div><div id="joy"><i></i></div><button id="pause" type="button">暂停</button></div>
+<div class="veil" id="veil">
+  <div class="card">
+    <span class="tag">六人间 · 照手机扫描还原</span>
+    <h1>进宿舍转一圈</h1>
+    <p>光照是用 Cycles 路径追踪提前烘焙好的，窗外的光、床底的阴影都在。</p>
+    <div class="keys" id="keys">
+      <b>W A S D / 方向键</b><span>走动</span>
+      <b>鼠标</b><span>转头看（点开始后锁定鼠标，Esc 退出）</span>
+      <b>Shift</b><span>跑</span>
+      <b>C</b><span>蹲下看床底和桌下</span>
+    </div>
+    <button id="go" type="button" disabled>加载中…</button>
+    <div class="bar"><i id="prog"></i></div>
+    <div id="msg">正在下载宿舍模型</div>
+    <a class="home" href="/projects/">← 回到 acqz</a>
+  </div>
+</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
+{
+const $ = (id) => document.getElementById(id);
+const touch = matchMedia("(pointer: coarse)").matches;
+if (touch) {
+  $("keys").innerHTML = "<b>左下摇杆</b><span>走动</span><b>右半屏拖动</b><span>转头看</span><b>双击</b><span>蹲下 / 站起</span>";
+  $("hint").textContent = "";
+}
+const canvas = $("view");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+const scene = new THREE.Scene();
+const cam = new THREE.PerspectiveCamera(72, 1, 0.03, 200);
+cam.rotation.order = "YXZ";
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  cam.aspect = w / h;
+  cam.fov = w < h ? 82 : 72;
+  cam.updateProjectionMatrix();
+}
+addEventListener("resize", resize);
+resize();
+
+// ---------- 加载：进度按真实字节数 ----------
+const parts = {};
+function progress(name, loaded, total) {
+  parts[name] = [loaded, total || loaded];
+  let a = 0, b = 0;
+  for (const [l, t] of Object.values(parts)) { a += l; b += t; }
+  $("prog").style.width = (b ? Math.min(100, (a / b) * 100) : 0) + "%";
+  $("msg").textContent = `已下载 ${(a / 1048576).toFixed(1)} MB`;
+}
+const texLoader = new THREE.TextureLoader();
+function tex(url) {
+  return new Promise((res, rej) => texLoader.load(url, (t) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.flipY = false;
+    t.anisotropy = renderer.capabilities.getMaxAnisotropy();
+    res(t);
+  }, (e) => progress(url, e.loaded, e.total), rej));
+}
+
+// 模型是内嵌 base64 缓冲的 glTF JSON。页面所在的沙盒不让请求 data: 地址，
+// 所以自己下载、解码，在内存里拼成 GLB 再交给 GLTFLoader.parse
+async function fetchBytes(url, name, size) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`${url} ${r.status}`);
+  const total = +r.headers.get("content-length") || size || 0;
+  const rd = r.body.getReader(), chunks = [];
+  let n = 0;
+  for (;;) {
+    const { done, value } = await rd.read();
+    if (done) break;
+    chunks.push(value);
+    n += value.length;
+    progress(name, n, Math.max(total, n));
+  }
+  const buf = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) { buf.set(c, o); o += c.length; }
+  return buf;
+}
+function fromB64(s) {
+  if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
+  const bin = atob(s), u = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+  return u;
+}
+function toGLB(js, bin) {
+  const jb = new TextEncoder().encode(JSON.stringify(js));
+  const jl = Math.ceil(jb.length / 4) * 4, bl = Math.ceil(bin.length / 4) * 4;
+  const total = 12 + 8 + jl + 8 + bl;
+  const out = new Uint8Array(total), dv = new DataView(out.buffer);
+  dv.setUint32(0, 0x46546c67, true); dv.setUint32(4, 2, true); dv.setUint32(8, total, true);
+  dv.setUint32(12, jl, true); dv.setUint32(16, 0x4e4f534a, true);
+  out.set(jb, 20); out.fill(0x20, 20 + jb.length, 20 + jl);
+  dv.setUint32(20 + jl, bl, true); dv.setUint32(24 + jl, 0x004e4942, true);
+  out.set(bin, 28 + jl);
+  return out.buffer;
+}
+async function loadModel(url, size) {
+  const js = JSON.parse(new TextDecoder().decode(await fetchBytes(url, "model", size)));
+  $("msg").textContent = "正在解码模型…";
+  const uri = js.buffers[0].uri;
+  const bin = fromB64(uri.slice(uri.indexOf(",") + 1));
+  delete js.buffers[0].uri;
+  js.buffers[0].byteLength = bin.length;
+  return new Promise((res, rej) => new GLTFLoader().parse(toGLB(js, bin), "", res, rej));
+}
+
+let grid = null, meta = null;
+const P = { x: 1.75, y: 0.65, yaw: 0, pitch: -0.05, eye: 1.6, crouch: false, bob: 0 };
+
+async function load() {
+  meta = await (await fetch("scene.json")).json();
+  grid = await (await fetch("grid.json")).json();
+  const gltf = await loadModel("dorm.json", meta.modelBytes);
+  const maps = await Promise.all(meta.atlases.map((n) => tex(n + ".jpg")));
+  const pano = await new Promise((res) => texLoader.load("pano.jpg", (t) => {
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.mapping = THREE.EquirectangularReflectionMapping;
+    res(t);
+  }, (e) => progress("pano", e.loaded, e.total), () => res(null)));
+  if (pano) { scene.background = pano; scene.backgroundRotation.y = meta.panoYaw ?? 0; }
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const k = meta.atlases.indexOf(o.name);
+    if (k >= 0) {
+      o.material = new THREE.MeshBasicMaterial({ map: maps[k], side: THREE.DoubleSide });
+    } else if (meta.trans[o.name]) {
+      const t = meta.trans[o.name];
+      o.material = new THREE.MeshBasicMaterial({ color: new THREE.Color().setRGB(...t.color, THREE.SRGBColorSpace),
+        transparent: true, opacity: Math.max(t.opacity * 0.65, 0.06), depthWrite: false, side: THREE.DoubleSide });
+      o.renderOrder = 2;
+    }
+  });
+  scene.add(gltf.scene);
+  [P.x, P.y] = meta.spawn;
+  P.yaw = meta.spawn[2] || 0;
+  P.eye = meta.eye || 1.6;
+  if (blocked(P.x, P.y)) findFree();
+  drawMapBase();
+  $("go").disabled = false;
+  $("go").textContent = "开始";
+  $("msg").textContent = "准备好了";
+}
+
+// ---------- 碰撞：烘焙时导出的 4 厘米网格 ----------
+const R = 0.17;
+function cell(i, j) {
+  if (i < 0 || j < 0 || i >= grid.nx || j >= grid.ny) return true;
+  return grid.rows[j].charCodeAt(i) === 49;
+}
+function blocked(x, y) {
+  const g = grid, r = R + g.res * 0.5;
+  const i0 = Math.floor((x - R - g.x0) / g.res), i1 = Math.floor((x + R - g.x0) / g.res);
+  const j0 = Math.floor((y - R - g.y0) / g.res), j1 = Math.floor((y + R - g.y0) / g.res);
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    if (!cell(i, j)) continue;
+    const cx = g.x0 + (i + 0.5) * g.res, cy = g.y0 + (j + 0.5) * g.res;
+    if (Math.hypot(cx - x, cy - y) < r) return true;
+  }
+  return false;
+}
+function findFree() {
+  for (let d = 0.05; d < 2; d += 0.05) for (let a = 0; a < 6.28; a += 0.4) {
+    const x = P.x + d * Math.cos(a), y = P.y + d * Math.sin(a);
+    if (!blocked(x, y)) { P.x = x; P.y = y; return; }
+  }
+}
+
+// ---------- 小地图 ----------
+const map = $("map"), mctx = map.getContext("2d");
+let base = null;
+function drawMapBase() {
+  const w = grid.nx, h = grid.ny;
+  base = document.createElement("canvas");
+  base.width = w; base.height = h;
+  const c = base.getContext("2d"), img = c.createImageData(w, h);
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const k = ((h - 1 - j) * w + i) * 4, on = cell(i, j);
+    img.data[k] = on ? 200 : 40; img.data[k + 1] = on ? 190 : 46; img.data[k + 2] = on ? 175 : 56;
+    img.data[k + 3] = on ? 230 : 120;
+  }
+  c.putImageData(img, 0, 0);
+}
+function drawMap() {
+  const dpr = Math.min(devicePixelRatio, 2), W = map.clientWidth, H = map.clientHeight;
+  if (map.width !== W * dpr) { map.width = W * dpr; map.height = H * dpr; }
+  mctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  mctx.clearRect(0, 0, W, H);
+  const s = Math.min((W - 12) / grid.nx, (H - 12) / grid.ny), ox = (W - grid.nx * s) / 2, oy = (H - grid.ny * s) / 2;
+  mctx.imageSmoothingEnabled = false;
+  mctx.drawImage(base, ox, oy, grid.nx * s, grid.ny * s);
+  const px = ox + ((P.x - grid.x0) / grid.res) * s, py = oy + (grid.ny - (P.y - grid.y0) / grid.res) * s;
+  const dx = -Math.sin(P.yaw), dy = Math.cos(P.yaw);
+  mctx.fillStyle = "#d98e4a66";
+  mctx.beginPath(); mctx.moveTo(px, py);
+  for (const a of [-0.55, 0.55]) {
+    const c = Math.cos(a), sn = Math.sin(a);
+    mctx.lineTo(px + (dx * c - dy * sn) * 26, py - (dx * sn + dy * c) * 26);
+  }
+  mctx.fill();
+  mctx.fillStyle = "#d98e4a";
+  mctx.beginPath(); mctx.arc(px, py, 4, 0, 7); mctx.fill();
+}
+
+// ---------- 输入 ----------
+const keys = new Set();
+let running = false;
+addEventListener("keydown", (e) => {
+  keys.add(e.code);
+  if (e.code === "KeyC") P.crouch = !P.crouch;
+});
+addEventListener("keyup", (e) => keys.delete(e.code));
+function look(dx, dy, k) {
+  P.yaw -= dx * k;
+  P.pitch = Math.max(-1.4, Math.min(1.4, P.pitch - dy * k));
+}
+document.addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement === canvas) look(e.movementX, e.movementY, 0.0022);
+});
+let drag = null;
+canvas.addEventListener("pointerdown", (e) => {
+  if (!running) return;
+  if (!touch && document.pointerLockElement !== canvas) {
+    try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (_) {}
+  }
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
+});
+canvas.addEventListener("pointermove", (e) => {
+  if (!drag || drag.id !== e.pointerId || document.pointerLockElement === canvas) return;
+  look(e.clientX - drag.x, e.clientY - drag.y, touch ? 0.005 : 0.004);
+  drag.x = e.clientX; drag.y = e.clientY;
+});
+const endDrag = (e) => { if (drag && drag.id === e.pointerId) drag = null; };
+canvas.addEventListener("pointerup", endDrag);
+canvas.addEventListener("pointercancel", endDrag);
+let lastTap = 0;
+canvas.addEventListener("pointerdown", (e) => {
+  if (!touch) return;
+  const t = performance.now();
+  if (t - lastTap < 300) P.crouch = !P.crouch;
+  lastTap = t;
+});
+// 摇杆
+const joy = $("joy"), knob = joy.firstElementChild;
+let jv = { x: 0, y: 0, id: null };
+function joyMove(e) {
+  const r = joy.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let x = (e.clientX - cx) / (r.width / 2), y = (e.clientY - cy) / (r.height / 2);
+  const l = Math.hypot(x, y);
+  if (l > 1) { x /= l; y /= l; }
+  jv.x = x; jv.y = y;
+  knob.style.transform = `translate(${x * 34}px, ${y * 34}px)`;
+}
+joy.addEventListener("pointerdown", (e) => { jv.id = e.pointerId; joy.setPointerCapture(e.pointerId); joyMove(e); });
+joy.addEventListener("pointermove", (e) => { if (e.pointerId === jv.id) joyMove(e); });
+const joyEnd = (e) => { if (e.pointerId === jv.id) { jv = { x: 0, y: 0, id: null }; knob.style.transform = ""; } };
+joy.addEventListener("pointerup", joyEnd);
+joy.addEventListener("pointercancel", joyEnd);
+
+function start() {
+  running = true;
+  $("veil").style.display = "none";
+  $("hud").style.display = "block";
+  if (touch) joy.style.display = "block";
+  else { try { const r = canvas.requestPointerLock(); if (r && r.catch) r.catch(() => {}); } catch (_) {} }
+}
+function pause() {
+  running = false;
+  if (document.pointerLockElement) document.exitPointerLock();
+  $("veil").style.display = "grid";
+  $("hud").style.display = "none";
+  $("go").textContent = "继续";
+}
+$("go").addEventListener("click", start);
+$("pause").addEventListener("click", pause);
+document.addEventListener("pointerlockchange", () => {
+  if (!document.pointerLockElement && running && !touch) pause();
+});
+
+// ---------- 主循环 ----------
+let last = performance.now();
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  if (grid && running) {
+    let f = 0, s = 0;
+    if (keys.has("KeyW") || keys.has("ArrowUp")) f += 1;
+    if (keys.has("KeyS") || keys.has("ArrowDown")) f -= 1;
+    if (keys.has("KeyD") || keys.has("ArrowRight")) s += 1;
+    if (keys.has("KeyA") || keys.has("ArrowLeft")) s -= 1;
+    f -= jv.y; s += jv.x;
+    const l = Math.hypot(f, s);
+    if (l > 1) { f /= l; s /= l; }
+    const sp = (keys.has("ShiftLeft") || keys.has("ShiftRight") ? 2.4 : 1.3) * (P.crouch ? 0.5 : 1);
+    const fx = -Math.sin(P.yaw), fy = Math.cos(P.yaw), rx = Math.cos(P.yaw), ry = Math.sin(P.yaw);
+    const mx = (fx * f + rx * s) * sp * dt, my = (fy * f + ry * s) * sp * dt;
+    if (mx && !blocked(P.x + mx, P.y)) P.x += mx;
+    if (my && !blocked(P.x, P.y + my)) P.y += my;
+    P.bob += l > 0.05 ? dt * sp * 6 : 0;
+  }
+  const target = P.crouch ? 1.05 : (meta?.eye || 1.6);
+  P.eyeNow = (P.eyeNow ?? target) + (target - (P.eyeNow ?? target)) * Math.min(1, dt * 8);
+  cam.position.set(P.x, P.eyeNow + Math.sin(P.bob) * 0.012, -P.y);
+  cam.rotation.set(P.pitch, P.yaw, 0);
+  renderer.render(scene, cam);
+  if (running && grid) drawMap();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+load().catch((e) => { $("msg").textContent = "加载失败：" + e.message; console.error(e); });
+}
+</script>
+</body>
+</html>
