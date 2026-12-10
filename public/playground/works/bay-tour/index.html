@@ -18,6 +18,9 @@
   - 冲线奖励秒：BONUS；冲刺时各类型车手用几成功率：SPRINT_I
   - 路边景物：TERRAIN（每种地形的路肩、沙滩、海）、decorate（每种地形放什么）、drawSprite（景物画法）；配色 PAL
   - 车手画法：drawRider；赛道画法：drawSegment；远山和云：buildBG
+  - 光照：每帧按太阳和航向的夹角算 LIGHT（光从哪边来），车手、树、山壁的亮面暗面和影子都看它；影子长短和颜色在 PAL 的 shadow / shadowC
+  - 调色和后期：PAL 的 grade（上下两色）、tint，drawOverlay 里的光晕和胶片颗粒；FX 是各特效开关，帧率不够时 adaptQuality 会一级级关掉（?clean 截图模式不降级）
+  - 黄昏那站悬崖外能看到山谷：PAL.dusk.valley（田野、湖、灯火）
   - 提示文案：HINTS；卡片文案在 showTitle、showIntro、showResult、showFinal
   - 声音：audioInit（风声、胎噪、观众）、sfxShift 换挡、sfxBump 碰撞、sfxCrash 摔车、sfxBell 最后一公里、sfxFinish 冲线；
     滑行时飞轮的咔咔声和体力见底时的心跳在 audioFrame
@@ -30,7 +33,7 @@
   - 远山全景图按「航向角 × 焦距 F」平移，宽度正好一整圈，换焦距要重建（buildBG）
   - 最佳成绩存在 localStorage 的 bay-tour-best，读写都包了 try/catch（试玩窗口是 sandbox="allow-scripts"）
   - 网址加 ?clean 只放自动骑行的演示、不弹卡片和仪表（展厅封面用）；?stage=2 或 3 换演示的赛段
-  - 调平衡用 window.__tour：newTour()、beginRace() 开一站，step(1/60) 手动推进；G.bot = true 让玩家这边也自动骑
+  - 调平衡用 window.__tour：newTour()、beginRace() 开一站，step(1/60) 手动推进；G.bot = true 让玩家这边也自动骑；render() 画一帧，FX 可以临时关特效对比耗时
 -->
 <html lang="zh-CN">
 <head>
@@ -277,7 +280,7 @@ const RIVALS = [
 const TERRAIN = {
   meadow:   [[1.2, 'gravel'], [Infinity, 'grass']],
   village:  [[1.2, 'gravel'], [Infinity, 'grass']],
-  beach:    [[1.0, 'gravel'], [9, 'sand'], [Infinity, 'sea']],
+  beach:    [[1.0, 'gravel'], [7.2, 'sand'], [1.8, 'wet'], [0.9, 'foam'], [Infinity, 'sea']],
   forest:   [[1.4, 'gravel'], [Infinity, 'forest']],
   rockwall: [[1.2, 'gravel'], [Infinity, 'rock']],
   drop:     [[1.5, 'gravel']],
@@ -364,16 +367,21 @@ const PAL = {
   coast: {
     sky: ['#3f86d2', '#8fc2ec', '#ffe6c0'], sun: [-0.5, 0.17, '#fff3d6'], haze: '#efdcc4', hazeK: 0.82,
     ground: ['#86ad66', '#5c8a4a'], tint: null,
+    cloud: ['#ffffff', '#bccde6'], shadow: 1.3, shadowC: 'rgba(30,48,80,.3)', birds: 2,
+    grade: ['rgba(255,214,160,.07)', 'rgba(30,70,140,.08)'], glint: '255,246,222',
     layers: [
       { c: '#a5bad6', amp: 0.05, seed: 3, mask: 'left', oct: [5, 9, 14, 23] },
       { c: '#86a676', amp: 0.13, seed: 7, mask: 'right', trees: '#6b8f60', oct: [2, 3, 5, 9, 17, 31] },
     ],
     grass: ['#8bbd5c', '#83b555'], sand: ['#efdcac', '#e9d5a0'], sea: ['#3a8dbd', '#3586b5'], gravel: ['#c6b89c', '#beb094'],
     forest: ['#5e8f4a', '#588845'], rock: ['#a39d90', '#9a9487'], road: ['#6c6e75', '#686a71'], line: '#f7f4ea',
+    wet: ['#cdb98c', '#c9b487'], foam: ['#f6f4ec', '#d9ebee'],
   },
   mountain: {
     sky: ['#4a86d4', '#a6cff0', '#f1f5f0'], sun: [0.55, 0.13, '#fffbe6'], haze: '#dce7ed', hazeK: 0.9,
     ground: ['#7fa266', '#4f7744'], tint: null,
+    cloud: ['#ffffff', '#c3d1e4'], shadow: 1.7, shadowC: 'rgba(30,50,80,.3)', birds: 1,
+    grade: ['rgba(255,240,210,.05)', 'rgba(20,60,90,.09)'], glint: '255,250,235',
     layers: [
       { c: '#a9bcd4', amp: 0.27, seed: 5, snow: '#f6f9fc', peaky: true, oct: [2, 3, 5, 8, 13, 21, 34] },
       { c: '#8aa3b6', amp: 0.16, seed: 9, oct: [3, 5, 8, 13, 21] },
@@ -381,10 +389,14 @@ const PAL = {
     ],
     grass: ['#7bab5b', '#73a354'], sand: ['#d8cba5', '#d0c39d'], sea: ['#3a8dbd', '#3586b5'], gravel: ['#b9b09e', '#b1a896'],
     forest: ['#4d7d48', '#487644'], rock: ['#a09d95', '#98958d'], road: ['#66686f', '#62646b'], line: '#f6f3ea',
+    wet: ['#c4b48f', '#bfae8a'], foam: ['#f6f4ec', '#d9ebee'],
   },
   dusk: {
     sky: ['#3b4a96', '#cf8a95', '#ffc988'], sun: [0.2, 0.3, '#ffe1a6'], haze: '#efb68e', hazeK: 0.88,
-    ground: ['#a7899a', '#4b4762'], tint: 'rgba(255,120,60,0.07)',
+    ground: ['#a7899a', '#4b4762'], tint: 'rgba(255,120,60,0.06)',
+    cloud: ['#ffd8b4', '#8a6c99'], shadow: 3.2, shadowC: 'rgba(50,30,80,.34)', birds: 3,
+    grade: ['rgba(255,160,100,.08)', 'rgba(60,30,100,.12)'], glint: '255,226,170',
+    valley: { field: ['#8f7a92', '#5a5170'], lake: '#f0b08f', lakeDeep: '#8d77a8', lights: '#ffd98a' },
     layers: [
       { c: '#8d7aa8', amp: 0.24, seed: 4, snow: '#f3cfc3', peaky: true, oct: [2, 3, 5, 8, 13, 21] },
       { c: '#6d628a', amp: 0.13, seed: 8, oct: [3, 5, 9, 15, 26] },
@@ -392,6 +404,7 @@ const PAL = {
     ],
     grass: ['#a8a05c', '#a09856'], sand: ['#d9c49a', '#d1bc92'], sea: ['#3a8dbd', '#3586b5'], gravel: ['#b5a596', '#ad9d8e'],
     forest: ['#5a6a46', '#546341'], rock: ['#907f79', '#887771'], road: ['#5f5f68', '#5b5b64'], line: '#f6efe6',
+    wet: ['#c4ad8f', '#bfa88a'], foam: ['#f6f0ea', '#e8dde4'],
   },
 };
 const PAINT = ['加油', '冲！', '别停', '阿岚', '小林', '上！', 'ALLEZ', '陈默', '撑住'];
@@ -439,6 +452,14 @@ function saveGear(v) { try { localStorage.setItem('bay-tour-gear', v ? '1' : '0'
 
 /* 颜色：远处的东西往雾色里混 */
 let HZ = [255, 255, 255], FK = 0;
+const rgbs = c => `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})`;
+const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+const tint = (c, k) => [c[0] + (255 - c[0]) * k, c[1] + (255 - c[1]) * k, c[2] + (255 - c[2]) * k];
+const mixc = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+/* 光照：每帧按太阳相对航向算，LX>0 表示光从右边来；SH 是影子长短 */
+const FX = { grain: 1, grade: 1, flare: 1, rays: 1, glint: 1, road: 1 };   // 画面特效开关，帧率不够时自动降级
+const QA = { n: 0, sum: 0, lvl: 0, maxDpr: 2 };
+const LIGHT = { lx: 0, front: 1, sx: 0, sy: 0, vis: false, sa: 0 };
 const fc = c => FK <= 0.003 ? `rgb(${c[0]},${c[1]},${c[2]})`
   : `rgb(${(c[0] + (HZ[0] - c[0]) * FK) | 0},${(c[1] + (HZ[1] - c[1]) * FK) | 0},${(c[2] + (HZ[2] - c[2]) * FK) | 0})`;
 const COL = {
@@ -466,7 +487,7 @@ const G = {
   autoGear: TOUCH, hints: {}, parts: [], crowdNear: 0, marks: {}, wins: 0, warnOn: false,
 };
 { const g = loadGear(); if (g !== null && !TOUCH) G.autoGear = g; }
-window.__tour = { G, STAGES, PHYS, KEY, SEGS: () => SEGS, step: dt => step(dt), newTour: () => newTour(), beginRace: () => beginRace(), ranking: () => ranking() };
+window.__tour = { G, STAGES, PHYS, KEY, SEGS: () => SEGS, step: dt => step(dt), render: () => render(), FX, newTour: () => newTour(), beginRace: () => beginRace(), ranking: () => ranking() };
 
 /* ============ 赛道构造 ============ */
 function buildCourse(st) {
@@ -532,6 +553,28 @@ function decorate(st) {
       if (s.crowd > 0.3 && T !== 'drop' && R() < s.crowd * 0.12) put('flag', 4.8 + R() * 0.6, { hue: R() * 10 | 0 });
     }
     if (s.g > 0.045 && R() < 0.035) s.paint = PAINT[R() * PAINT.length | 0];
+    // 路面：每段深浅略有不同，偶尔一道补丁、一条接缝
+    s.rn = R();
+    if (R() < 0.05) s.seam = 0.15 + R() * 0.7;
+    if (R() < 0.035) { const a = -ROAD_W + 0.4 + R() * 5; s.patch = [a, a + 1 + R() * 2.4]; }
+    // 路肩上的草丛和野花，只在近处画
+    for (const sd of [-1, 1]) {
+      const T = sd < 0 ? s.L : s.R;
+      const put = (t, off, extra) => s.spr.push(Object.assign({ t, off: sd * off, sd, sz: 0.6 + R() * 0.6, seed: R() }, extra));
+      const grassy = T === 'meadow' || T === 'village' || T === 'forest';
+      if (grassy) {
+        if (R() < 0.8) put('tuft', ROAD_W + 1.3 + R() * 1.5);
+        if (R() < 0.5) put('tuft', ROAD_W + 2.6 + R() * 5);
+        if (T !== 'forest' && R() < 0.28) put('flower', ROAD_W + 1.6 + R() * 5, { hue: R() * 4 | 0 });
+      } else if (T === 'beach' && R() < 0.35) put('tuft', ROAD_W + 1.4 + R() * 2.5, { dune: 1 });
+      else if (T === 'rockwall' && R() < 0.3) put('tuft', ROAD_W + 0.9 + R() * 0.3, { sz: 0.45 });
+    }
+    // 电线杆：海边和山谷里的平路，右手边每 40 米一根
+    if (st.pal !== 'mountain' && s.i % 8 === 0 && (s.R === 'meadow' || s.R === 'village') && s.g < 0.03)
+      s.spr.push({ t: 'pole', off: ROAD_W + 3.4, sd: 1, sz: 1, seed: R() });
+  }
+  if (coast) {
+    for (const z of [1250, 2650]) SEGS[clamp(Math.round(z / SEG), 0, N - 1)].spr.push({ t: 'lighthouse', off: -(150 + z / 25), sd: -1, sz: 1, seed: 0.3 });
   }
   const at = z => SEGS[clamp(Math.round(z / SEG), 0, N - 1)];
   at(FINISH).finish = true;
@@ -548,7 +591,10 @@ function makeRider(def, i) {
     gear: 9, cad: 90, cadShow: 90, cadPen: 1, shiftT: 0, lane: rand(-2.6, 2.6), form: rand(0.965, 1.035),
     grip: rand(0.7, 0.84), attackT: 0, attackI: 1, moveT: rand(6, 30), moveUp: 0, done: false, time: 0, crashT: 0,
     frame: def.frame || (def.jersey[1] === '#ffffff' ? '#1d1f24' : def.jersey[1]),
-    skin: COL.skin[i % COL.skin.length], sx: -1, sy: -1, ss: 0, effort: EFFORT.cruise,
+    skin: rgbs(COL.skin[i % COL.skin.length]), skinD: rgbs(shade(COL.skin[i % COL.skin.length], 0.78)),
+    jl: rgbs(tint(hex(def.jersey[0]), 0.3)), jd: rgbs(shade(hex(def.jersey[0]), 0.62)),
+    hl: rgbs(tint(hex(def.helmet), 0.55)), hd: rgbs(shade(hex(def.helmet), 0.55)),
+    sx: -1, sy: -1, ss: 0, effort: EFFORT.cruise,
   });
 }
 function placeRiders(z0, v0) {
@@ -948,7 +994,7 @@ function camera(dt) {
   const p = G.player;
   CAMR.z = p.z - CAM.back;
   CAMR.x += (p.x * 0.72 - CAMR.x) * Math.min(1, dt * 5);
-  CAMR.y = roadY(p.z) + CAM.h;
+  CAMR.y = roadY(p.z) + CAM.h + (p.P > 20 ? Math.sin(p.crank * 2) * 0.012 : 0);
   const pitch = (roadY(p.z + 40) - roadY(p.z)) / 40;
   CAMR.pitch += (pitch - CAMR.pitch) * Math.min(1, dt * 2);
   CAMR.roll += (p.lean * 0.16 - CAMR.roll) * Math.min(1, dt * 4);
@@ -990,7 +1036,10 @@ function spawnDust(p) {
 /* ============ 背景（远山全景，一整圈） ============ */
 function compilePal(P) {
   const o = {};
-  for (const k of ['grass', 'sand', 'sea', 'gravel', 'forest', 'rock', 'road']) o[k] = P[k].map(hex);
+  for (const k of ['grass', 'sand', 'sea', 'gravel', 'forest', 'rock', 'road', 'wet', 'foam']) {
+    const a = P[k].map(hex);
+    o[k] = k === 'foam' ? a : [a[0], mixc(a[0], a[1], 0.55)];   // 相邻段的明暗差收小，免得一道道条纹太扎眼
+  }
   o.line = hex(P.line); o.haze = hex(P.haze); o.P = P;
   HZ = o.haze;
   return o;
@@ -1000,27 +1049,54 @@ function ridge(u, seed, oct) {
   for (const k of oct) { v += Math.sin(TAU * k * u + seed * k * 1.37 + k * k * 0.31) * a; sum += a; a *= 0.58; }
   return v / sum;
 }
+let PANO_H = 0, GRAIN = null;
+function cloudSprite(w, R, cols) {
+  const c = document.createElement('canvas'), h = w * 0.55;
+  c.width = Math.ceil(w); c.height = Math.ceil(h);
+  const x = c.getContext('2d');
+  x.fillStyle = '#fff';
+  const n = 5 + (R() * 5 | 0);
+  for (let i = 0; i < n; i++) {
+    const t = (i + 0.5) / n, bx = w * (0.12 + t * 0.76) + (R() - 0.5) * w * 0.06;
+    const br = w * (0.09 + Math.sin(t * Math.PI) * (0.1 + R() * 0.07));
+    x.beginPath(); x.arc(bx, h * 0.78 - br * 0.6, br, 0, TAU); x.fill();
+  }
+  x.fillRect(w * 0.12, h * 0.62, w * 0.76, h * 0.16);
+  x.globalCompositeOperation = 'source-atop';
+  const g = x.createLinearGradient(0, h * 0.1, 0, h * 0.8);
+  g.addColorStop(0, cols[0]); g.addColorStop(0.45, cols[0]); g.addColorStop(1, cols[1]);
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  return c;
+}
 function buildBG() {
   const P = PAL[STAGE.pal];
   panoW = Math.ceil(TAU * F);
-  const ph = Math.ceil(HOR + 6), pd = Math.min(DPR, 1.25);
+  const VAL = P.valley ? Math.ceil(H * 0.24) : 6;
+  PANO_H = Math.ceil(HOR + VAL);
+  const ph = PANO_H, pd = Math.min(DPR, 1.25);
   pano = document.createElement('canvas'); pano.width = Math.ceil(panoW * pd); pano.height = Math.ceil(ph * pd);
   const x = pano.getContext('2d'); x.setTransform(pd, 0, 0, pd, 0, 0);
   const R = rng(STAGE.seed * 7 + 1);
-  // 云
-  for (let i = 0; i < 22; i++) {
-    const cx = R() * panoW, cy = HOR * (0.12 + R() * 0.5), w = (80 + R() * 220) * F / 650;
-    for (let j = 0; j < 7; j++) {
-      const bx = cx + (R() - 0.5) * w, by = cy + (R() - 0.5) * w * 0.12, br = w * (0.16 + R() * 0.18);
-      for (const dx of [-panoW, 0, panoW]) {
-        const g = x.createRadialGradient(bx + dx, by, 0, bx + dx, by, br);
-        g.addColorStop(0, 'rgba(255,255,255,.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
-        x.fillStyle = g; x.beginPath(); x.ellipse(bx + dx, by, br, br * 0.42, 0, 0, TAU); x.fill();
-      }
-    }
+  const wrap = (fn) => { for (const dx of [-panoW, 0, panoW]) { x.save(); x.translate(dx, 0); fn(); x.restore(); } };
+  // 高空的卷云
+  for (let i = 0; i < 9; i++) {
+    const cx = R() * panoW, cy = HOR * (0.08 + R() * 0.3), w = (200 + R() * 360) * F / 650;
+    wrap(() => {
+      x.globalAlpha = 0.16 + R() * 0.12; x.fillStyle = P.cloud[0];
+      for (let j = 0; j < 5; j++) { x.beginPath(); x.ellipse(cx + (R() - 0.5) * w * 0.6, cy + (R() - 0.5) * 8, w * (0.25 + R() * 0.25), 2 + R() * 3, -0.04, 0, TAU); x.fill(); }
+      x.globalAlpha = 1;
+    });
   }
-  // 远山一层层，越近越低越深
+  // 积云：白顶、阴影色的平底
+  for (let i = 0; i < 15; i++) {
+    const w = (90 + R() * 260) * F / 650, cs = cloudSprite(w, R, P.cloud);
+    const cx = R() * panoW, cy = HOR * (0.1 + R() * 0.48);
+    const a = 0.75 + R() * 0.25;
+    wrap(() => { x.globalAlpha = a * (0.55 + 0.45 * cy / HOR); x.drawImage(cs, cx, cy); x.globalAlpha = 1; });
+  }
+  // 远山一层层，越近越低越深；按太阳方向给山坡打亮面和暗面
   const hazeRGB = hex(P.haze);
+  const sunPx = ((P.sun[0] * F) % panoW + panoW) % panoW;
   P.layers.forEach((L, li) => {
     const amp = L.amp * H, base = HOR + 3;
     const pts = [];
@@ -1033,13 +1109,27 @@ function buildBG() {
       if (L.mask === 'left') m = smooth(0.15, 0.6, -Math.sin(u * TAU)) * (ridge(u, 99, [7, 13]) > -0.1 ? 1 : 0.15);
       pts.push(base - (h * 0.85 + 0.15) * amp * m);
     }
-    const path = () => { x.beginPath(); x.moveTo(0, ph); pts.forEach((y, i) => x.lineTo(i * 3, y)); x.lineTo(panoW, ph); x.closePath(); };
+    const path = () => { x.beginPath(); x.moveTo(0, base + 4); pts.forEach((y, i) => x.lineTo(i * 3, y)); x.lineTo(panoW, base + 4); x.closePath(); };
     if (L.snow) {
       const g = x.createLinearGradient(0, base - amp, 0, base);
       g.addColorStop(0, L.snow); g.addColorStop(0.2, L.snow); g.addColorStop(0.3, L.c); g.addColorStop(1, L.c);
       x.fillStyle = g;
     } else x.fillStyle = L.c;
     path(); x.fill();
+    x.save(); path(); x.clip();
+    const depth = amp * 0.7;
+    const gl = x.createLinearGradient(0, 0, 0, depth); gl.addColorStop(0, 'rgba(255,238,210,.42)'); gl.addColorStop(1, 'rgba(255,238,210,0)');
+    const gd = x.createLinearGradient(0, 0, 0, depth); gd.addColorStop(0, 'rgba(25,30,70,.32)'); gd.addColorStop(1, 'rgba(25,30,70,0)');
+    for (let i = 1; i < pts.length - 1; i++) {
+      const px = i * 3, dy = pts[i + 1] - pts[i - 1];
+      let rel = (sunPx - px) / panoW; rel -= Math.round(rel);
+      const side = rel > 0 ? 1 : -1;
+      const lit = dy * side, k = clamp(Math.abs(dy) / 4, 0, 1) * (L.snow ? 1 : 0.75);
+      if (k < 0.05) continue;
+      x.globalAlpha = k; x.fillStyle = lit > 0 ? gl : gd;
+      x.setTransform(pd, 0, 0, pd, px * pd, pts[i] * pd); x.fillRect(0, 0, 3.2, depth);
+    }
+    x.setTransform(pd, 0, 0, pd, 0, 0); x.globalAlpha = 1; x.restore();
     if (L.trees) {
       x.fillStyle = L.trees;
       for (let i = 0; i < pts.length; i += 1) {
@@ -1048,26 +1138,69 @@ function buildBG() {
         x.beginPath(); x.moveTo(tx, ty - th); x.lineTo(tx - th * 0.32, ty + 1); x.lineTo(tx + th * 0.32, ty + 1); x.fill();
       }
     }
-    // 每层之间压一层雾，拉出纵深
     const mg = x.createLinearGradient(0, base - amp * 0.9, 0, base);
-    const a1 = li === P.layers.length - 1 ? 0.1 : 0.35;
+    const a1 = li === P.layers.length - 1 ? 0.12 : 0.38;
     mg.addColorStop(0, `rgba(${hazeRGB},0)`); mg.addColorStop(1, `rgba(${hazeRGB},${a1})`);
     x.fillStyle = mg; x.fillRect(0, base - amp, panoW, amp + 6);
   });
+  // 山谷（只在悬崖那一侧露出来）：田野、湖面倒映晚霞、镇上的灯
+  if (P.valley) {
+    const V = P.valley, y0 = HOR + 3, y1 = ph;
+    const g = x.createLinearGradient(0, y0, 0, y1);
+    g.addColorStop(0, P.haze); g.addColorStop(0.12, V.field[0]); g.addColorStop(1, V.field[1]);
+    x.fillStyle = g; x.fillRect(0, y0, panoW, y1 - y0);
+    for (let i = 0; i < 140; i++) {   // 田块
+      const fx = R() * panoW, fy = y0 + 6 + Math.pow(R(), 1.6) * (y1 - y0 - 6), fw = (20 + R() * 60) * (0.4 + (fy - y0) / (y1 - y0));
+      x.fillStyle = `rgba(${R() < 0.5 ? '255,220,170' : '40,30,70'},${0.05 + R() * 0.07})`;
+      x.beginPath(); x.ellipse(fx, fy, fw, fw * 0.12, 0, 0, TAU); x.fill();
+    }
+    const lakes = [[0.08, 0.16], [0.42, 0.25], [0.7, 0.14]];
+    for (const [u0, du] of lakes) {
+      const lx = u0 * panoW, lw = du * panoW, ly = y0 + 10;
+      const lg = x.createLinearGradient(0, ly, 0, ly + 34);
+      lg.addColorStop(0, V.lake); lg.addColorStop(1, V.lakeDeep);
+      x.fillStyle = lg;
+      x.beginPath(); x.moveTo(lx, ly + 4);
+      for (let k = 0; k <= 20; k++) { const t = k / 20; x.lineTo(lx + t * lw, ly + 2 - Math.sin(t * Math.PI) * 4 + ridge(t, u0 * 9, [3, 7]) * 3); }
+      for (let k = 20; k >= 0; k--) { const t = k / 20; x.lineTo(lx + t * lw, ly + 8 + Math.sin(t * Math.PI) * 26 + ridge(t, u0 * 5, [2, 5]) * 6); }
+      x.fill();
+    }
+    // 太阳在湖里的倒影
+    x.fillStyle = 'rgba(255,226,170,.55)';
+    for (let k = 0; k < 14; k++) for (const dx of [-panoW, 0, panoW]) x.fillRect(sunPx + dx - 30 + R() * 60 - k, y0 + 12 + k * 2.2, 10 + R() * 30, 1.2);
+    for (let i = 0; i < 160; i++) {   // 灯火
+      const lx = R() * panoW, ly = y0 + 14 + Math.pow(R(), 1.3) * (y1 - y0 - 18);
+      const gg = x.createRadialGradient(lx, ly, 0, lx, ly, 5);
+      gg.addColorStop(0, 'rgba(255,220,150,.9)'); gg.addColorStop(1, 'rgba(255,200,120,0)');
+      x.fillStyle = gg; x.fillRect(lx - 5, ly - 5, 10, 10);
+      x.fillStyle = V.lights; x.fillRect(lx - 0.6, ly - 0.6, 1.3, 1.3);
+    }
+    const fg = x.createLinearGradient(0, y1 - (y1 - y0) * 0.4, 0, y1);
+    fg.addColorStop(0, 'rgba(0,0,0,0)'); fg.addColorStop(1, P.ground[1]);
+    x.fillStyle = fg; x.fillRect(0, y1 - (y1 - y0) * 0.4, panoW, (y1 - y0) * 0.4 + 1);
+  }
   // 天空和地面渐变
   skyG = ctx.createLinearGradient(0, 0, 0, HOR);
   skyG.addColorStop(0, P.sky[0]); skyG.addColorStop(0.55, P.sky[1]); skyG.addColorStop(1, P.sky[2]);
   groundG = ctx.createLinearGradient(0, HOR, 0, H);
   groundG.addColorStop(0, P.haze); groundG.addColorStop(0.08, P.ground[0]); groundG.addColorStop(1, P.ground[1]);
+  // 鸟群
+  G.birds = [];
+  for (let i = 0; i < (P.birds || 0); i++) G.birds.push({ a: rand(-1, 1), y: rand(0.35, 0.75), n: 4 + (Math.random() * 5 | 0), v: rand(0.004, 0.01) * (Math.random() < 0.5 ? -1 : 1), ph: rand(0, 9) });
 }
 function buildVignette() {
   vigC = document.createElement('canvas'); vigC.width = 256; vigC.height = 256;
   const x = vigC.getContext('2d'), g = x.createRadialGradient(128, 128, 60, 128, 128, 182);
   g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(1, 'rgba(0,0,0,1)');
   x.fillStyle = g; x.fillRect(0, 0, 256, 256);
+  const gc = document.createElement('canvas'); gc.width = gc.height = 160;
+  const gx = gc.getContext('2d'), im = gx.createImageData(160, 160);
+  for (let i = 0; i < im.data.length; i += 4) { const v = Math.random() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; }
+  gx.putImageData(im, 0, 0);
+  GRAIN = ctx.createPattern(gc, 'repeat');
 }
 function resize() {
-  DPR = Math.min(devicePixelRatio || 1, 2);
+  DPR = Math.min(devicePixelRatio || 1, QA.maxDpr);
   W = innerWidth; H = innerHeight;
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   cv.style.width = W + 'px'; cv.style.height = H + 'px';
@@ -1099,22 +1232,49 @@ function drawBG() {
   const P = PALC.P;
   ctx.fillStyle = skyG; ctx.fillRect(-W * 0.1, -H * 0.1, W * 1.2, HORp + H * 0.1 + 2);
   const head = headAt(CAMR.z);
-  // 太阳
+  // 太阳和光柱
   const sa = angWrap(P.sun[0] - head);
-  if (Math.abs(sa) < 1.3) {
-    const sx = CX + sa * F, sy = HORp - (HOR - H * P.sun[1]);
-    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, H * 0.45);
-    g.addColorStop(0, 'rgba(255,248,225,.95)'); g.addColorStop(0.06, 'rgba(255,240,200,.75)');
-    g.addColorStop(0.2, 'rgba(255,226,170,.22)'); g.addColorStop(1, 'rgba(255,220,160,0)');
-    ctx.fillStyle = g; ctx.fillRect(sx - H * 0.45, sy - H * 0.45, H * 0.9, H * 0.9);
-    ctx.fillStyle = P.sun[2]; ctx.beginPath(); ctx.arc(sx, sy, H * 0.028, 0, TAU); ctx.fill();
+  LIGHT.sa = sa; LIGHT.lx = clamp(Math.sin(sa) * 1.4, -1, 1); LIGHT.front = Math.cos(sa);
+  LIGHT.sx = CX + sa * F; LIGHT.sy = HORp - (HOR - H * P.sun[1]); LIGHT.vis = Math.abs(sa) < 1.3;
+  if (LIGHT.vis) {
+    const sx = LIGHT.sx, sy = LIGHT.sy, R0 = H * 0.55;
+    const g = ctx.createRadialGradient(sx, sy, 0, sx, sy, R0);
+    g.addColorStop(0, 'rgba(255,250,232,1)'); g.addColorStop(0.05, 'rgba(255,242,205,.85)');
+    g.addColorStop(0.18, 'rgba(255,226,170,.28)'); g.addColorStop(1, 'rgba(255,220,160,0)');
+    ctx.fillStyle = g; ctx.fillRect(sx - R0, sy - R0, R0 * 2, R0 * 2);
   }
-  // 远山全景
-  let x0 = CX - head * F; x0 = ((x0 % panoW) + panoW) % panoW - panoW;
-  const ph = HOR + 6;
-  for (let x = x0; x < W * 1.1; x += panoW) ctx.drawImage(pano, x, HORp - HOR, panoW, ph);
   ctx.fillStyle = groundG;
-  ctx.save(); ctx.translate(0, HORp - HOR); ctx.fillRect(-W * 0.1, HOR + 2, W * 1.2, H - HOR + H * 0.2); ctx.restore();
+  ctx.save(); ctx.translate(0, HORp - HOR); ctx.fillRect(-W * 0.1, HOR + 2, W * 1.2, H - HOR + H * 0.3); ctx.restore();
+  // 远山全景（带山谷）
+  let x0 = CX - head * F; x0 = ((x0 % panoW) + panoW) % panoW - panoW;
+  for (let x = x0; x < W * 1.1; x += panoW) ctx.drawImage(pano, x, HORp - HOR, panoW, PANO_H);
+  if (LIGHT.vis && FX.rays) {
+    const sx = LIGHT.sx, sy = LIGHT.sy;
+    ctx.save(); ctx.globalCompositeOperation = 'screen';
+    const rl = H * 1.2, rg = ctx.createRadialGradient(sx, sy, 0, sx, sy, rl);
+    rg.addColorStop(0, 'rgba(255,236,190,.22)'); rg.addColorStop(1, 'rgba(255,236,190,0)');
+    ctx.fillStyle = rg;
+    for (let i = 0; i < 9; i++) {
+      const a = 0.35 + i * 0.29 + Math.sin(G.rt * 0.15 + i * 2.1) * 0.05, wd = 0.035 + (i % 3) * 0.02;
+      ctx.beginPath(); ctx.moveTo(sx, sy);
+      ctx.lineTo(sx + Math.cos(a - wd) * rl, sy + Math.sin(a - wd) * rl); ctx.lineTo(sx + Math.cos(a + wd) * rl, sy + Math.sin(a + wd) * rl);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+  if (LIGHT.vis) { ctx.fillStyle = P.sun[2]; ctx.beginPath(); ctx.arc(LIGHT.sx, LIGHT.sy, H * 0.026, 0, TAU); ctx.fill(); }
+  // 鸟
+  ctx.strokeStyle = 'rgba(40,40,60,.55)'; ctx.lineWidth = 1.3; ctx.lineCap = 'round';
+  for (const b of G.birds || []) {
+    b.a += b.v * 0.016;
+    const bx = CX + angWrap(b.a - head) * F, by = HORp - HOR * b.y;
+    if (bx < -80 || bx > W + 80) continue;
+    for (let k = 0; k < b.n; k++) {
+      const ox = bx + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * 14 * -Math.sign(b.v), oy = by + Math.ceil(k / 2) * 7 + Math.sin(k * 3.1) * 3;
+      const f = Math.sin(G.rt * 9 + k * 1.3 + b.ph) * 3, w = 5;
+      ctx.beginPath(); ctx.moveTo(ox - w, oy - f); ctx.quadraticCurveTo(ox - w * 0.4, oy - 1, ox, oy + 1); ctx.quadraticCurveTo(ox + w * 0.4, oy - 1, ox + w, oy - f); ctx.stroke();
+    }
+  }
 }
 function quad(x1, y1, x2, y2, x3, y3, x4, y4) {
   ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4); ctx.closePath(); ctx.fill();
@@ -1151,18 +1311,34 @@ function drawSegment(s) {
   const x1 = s.x1, y1 = s.y1 + 0.5, w1 = s.s1, x2 = s.x2, y2 = s.y2 - 0.5, w2 = s.s2;
   const alt = (s.i >> 1) & 1;
   const lim = v => clamp(v, -W * 0.5, W * 1.5);
+  const foamAlt = ((s.i >> 1) + Math.floor(G.rt * 1.6)) & 1;
   for (const sd of [-1, 1]) {
     const bands = TERRAIN[sd < 0 ? s.L : s.R];
     let a = ROAD_W;
     for (const [bw, m] of bands) {
       const b = bw === Infinity ? 2000 : a + bw;
-      ctx.fillStyle = fc(P[m][alt]);
+      ctx.fillStyle = fc(P[m][m === 'foam' ? foamAlt : alt]);
       quad(x1 + sd * a * w1, y1, lim(x1 + sd * b * w1), y1, lim(x2 + sd * b * w2), y2, x2 + sd * a * w2, y2);
+      if (m === 'sea') seaGlint(s, sd, x1 + sd * a * w1, y1, y2, w1);
       a = b;
     }
   }
-  ctx.fillStyle = fc(P.road[alt]);
+  const rc = mixc(P.road[alt], shade(P.road[alt], 0.82), s.rn * 0.6);
+  ctx.fillStyle = fc(rc);
   quad(x1 - ROAD_W * w1, y1, x1 + ROAD_W * w1, y1, x2 + ROAD_W * w2, y2, x2 - ROAD_W * w2, y2);
+  // 车道上车轮压出来的深色带、路边阴影、补丁和接缝
+  if (FX.road && y1 - y2 > 0.6) {
+    const dk = `rgba(20,22,30,${0.07 * (1 - FK)})`;
+    ctx.fillStyle = dk;
+    for (const c0 of [-2.6, -1.3, 1.3, 2.6]) quad(x1 + (c0 - 0.35) * w1, y1, x1 + (c0 + 0.35) * w1, y1, x2 + (c0 + 0.35) * w2, y2, x2 + (c0 - 0.35) * w2, y2);
+    ctx.fillStyle = `rgba(20,22,30,${0.16 * (1 - FK)})`;
+    for (const sd of [-1, 1]) { const o = ROAD_W - 0.7; quad(x1 + sd * o * w1, y1, x1 + sd * ROAD_W * w1, y1, x2 + sd * ROAD_W * w2, y2, x2 + sd * o * w2, y2); }
+    if (s.patch) { const [pa, pb] = s.patch; ctx.fillStyle = `rgba(30,30,38,${0.22 * (1 - FK)})`; quad(x1 + pa * w1, y1, x1 + pb * w1, y1, x2 + pb * w2, y2, x2 + pa * w2, y2); }
+    if (s.seam) {
+      const t = s.seam, ya = lerp(y1, y2, t), yb = lerp(y1, y2, t + 0.04), xa = lerp(x1, x2, t), wa = lerp(w1, w2, t);
+      ctx.fillStyle = `rgba(25,25,30,${0.4 * (1 - FK)})`; ctx.fillRect(xa - ROAD_W * wa, yb, ROAD_W * 2 * wa, Math.max(0.6, ya - yb));
+    }
+  }
   // 白边线、中间虚线
   ctx.fillStyle = fc(P.line);
   for (const sd of [-1, 1]) {
@@ -1191,7 +1367,24 @@ function drawSegment(s) {
     ctx.restore();
   }
 }
+function seaGlint(s, sd, edgeX, y1, y2, w1) {
+  if (!FX.glint || !LIGHT.vis || y1 - HORp < 1 || s.fog < 0.02) return;
+  const P = PALC.P, depth = (y1 - HORp) / (H - HORp);
+  const spread = 12 + depth * W * 0.35;
+  const n = 2 + (depth * 4 | 0);
+  for (let k = 0; k < n; k++) {
+    const h1 = Math.sin(s.i * 12.9898 + k * 78.233) * 43758.5453, u = h1 - Math.floor(h1);
+    const tw = Math.sin(G.rt * (5 + u * 6) + s.i * 1.7 + k * 4.1);
+    if (tw < 0.35) continue;
+    const gx = LIGHT.sx + (u - 0.5) * spread * 2;
+    if ((sd < 0 && gx > edgeX) || (sd > 0 && gx < edgeX)) continue;
+    const gy = lerp(y2, y1, (u * 7.3) % 1), gw = 2 + w1 * 0.5 * (0.5 + u);
+    ctx.fillStyle = `rgba(${P.glint},${(tw - 0.35) * 1.4 * (1 - depth * 0.5)})`;
+    ctx.fillRect(gx - gw / 2, gy, gw, Math.max(1, w1 * 0.06));
+  }
+}
 function drawSprites() {
+  POLE.l = null;
   const bucket = new Map();
   for (const r of G.riders) {
     r.ss = 0;
@@ -1205,9 +1398,9 @@ function drawSprites() {
     const clipping = s.clip < H;
     if (clipping) { ctx.save(); ctx.beginPath(); ctx.rect(-W, -H, W * 3, s.clip + H); ctx.clip(); }
     FK = s.fog;
+    if (s.rail) drawRails(s);
+    if (s.L === 'rockwall' || s.R === 'rockwall') drawWalls(s);   // 最近一段也画，不然镜头边上会露出墙后的地面
     if (!s.near) {
-      if (s.rail) drawRails(s);
-      if (s.L === 'rockwall' || s.R === 'rockwall') drawWalls(s);
       for (const sp of s.spr) {
         const x = s.x1 + sp.off * s.s1;
         if (sp.t !== 'arch' && (x < -s.s1 * 14 || x > W + s.s1 * 14)) continue;
@@ -1254,6 +1447,9 @@ function drawRails(s) {
     ctx.fillRect(ax - 0.06 * s.s1, ay - hgt * s.s1, 0.12 * s.s1, hgt * s.s1);
     ctx.fillStyle = fc(COL.rail);
     quad(ax, ay - hgt * s.s1, bx, by - hgt * s.s2, bx, by - (hgt - 0.3) * s.s2, ax, ay - (hgt - 0.3) * s.s1);
+    ctx.fillStyle = `rgba(255,250,240,${0.55 * (1 - FK)})`;   // 护栏上沿的反光
+    quad(ax, ay - hgt * s.s1, bx, by - hgt * s.s2, bx, by - (hgt - 0.06) * s.s2, ax, ay - (hgt - 0.06) * s.s1);
+    if (s.i % 2 === 0 && s.s1 > 3) { ctx.fillStyle = fc(COL.red); ctx.fillRect(ax - 0.05 * s.s1, ay - (hgt + 0.12) * s.s1, 0.1 * s.s1, 0.1 * s.s1); }
   }
 }
 
@@ -1261,9 +1457,21 @@ function drawWalls(s) {
   const o = ROAD_W + WALL.off, o2 = o + WALL.lean, h = WALL.h, alt = (s.i >> 1) & 1;
   for (const sd of [-1, 1]) {
     if ((sd < 0 ? s.L : s.R) !== 'rockwall') continue;
-    ctx.fillStyle = fc(COL.rock[alt ? 0 : 2]);
-    quad(s.x1 + sd * o * s.s1, s.y1, s.x2 + sd * o * s.s2, s.y2, s.x2 + sd * o2 * s.s2, s.y2 - h * s.s2, s.x1 + sd * o2 * s.s1, s.y1 - h * s.s1);
-    ctx.fillStyle = fc(COL.rock[1]);
+    const lit = clamp(0.5 - 0.5 * LIGHT.lx * sd, 0, 1), var_ = ((s.i * 7919) % 13) / 13;
+    const base = mixc(PALC.rock[0], shade(PALC.rock[0], 0.62), 1 - lit * 0.9);
+    ctx.fillStyle = fc(mixc(base, shade(base, 0.88), var_ * (alt ? 1 : 0.5)));
+    const P1 = (o_, h_) => [s.x1 + sd * (o + (o2 - o) * h_ / h + o_) * s.s1, s.y1 - h_ * s.s1];
+    const P2 = (o_, h_) => [s.x2 + sd * (o + (o2 - o) * h_ / h + o_) * s.s2, s.y2 - h_ * s.s2];
+    quad(...P1(0, 0), ...P2(0, 0), ...P2(0, h), ...P1(0, h));
+    ctx.fillStyle = `rgba(30,25,35,${0.16 * (1 - FK)})`;   // 岩层
+    for (const hh of [1.5, 3.1, 4.9]) {
+      if (((s.i + hh * 3) | 0) % 5 === 0) continue;
+      const t2 = 0.14 + var_ * 0.12;
+      quad(...P1(0, hh), ...P2(0, hh + 0.1), ...P2(0, hh + 0.1 + t2), ...P1(0, hh + t2));
+    }
+    ctx.fillStyle = `rgba(20,20,30,${0.22 * (1 - FK)})`;   // 墙根的阴影
+    quad(...P1(0, 0), ...P2(0, 0), ...P2(0, 0.5), ...P1(0, 0.5));
+    ctx.fillStyle = fc(PALC.grass[0]);
     const t = 0.35;
     quad(s.x1 + sd * o2 * s.s1, s.y1 - h * s.s1, s.x2 + sd * o2 * s.s2, s.y2 - h * s.s2,
       s.x2 + sd * (o2 + 0.6) * s.s2, s.y2 - (h + t) * s.s2, s.x1 + sd * (o2 + 0.6) * s.s1, s.y1 - (h + t) * s.s1);
@@ -1277,14 +1485,57 @@ function drawSprite(sp, x, y, s, seg) {
   if (sp.t === 'arch') return drawArch(sp, seg);
   if (sp.t === 'board') return drawBoard(sp, x, y, s);
   if (k < 0.25) return;
+  if ((sp.t === 'tuft' || sp.t === 'flower') && k < 3) return;
+  if (sp.t === 'pole') return drawPole(sp, x, y, s);
   c.save(); c.translate(x, y); c.scale(k, -k);
   const R = rng(Math.floor((sp.seed || 0.5) * 1e6));
+  const LX = LIGHT.lx;
+  const groundShadow = (rx, ry) => {   // 地上的影子，朝背光的方向拖长
+    const len = PALC.P.shadow;
+    c.fillStyle = PALC.P.shadowC; c.globalAlpha = 1 - FK;
+    c.beginPath(); c.ellipse(-LX * rx * len * 0.55, -0.05, rx * (1 + Math.abs(LX) * len * 0.5), ry, 0, 0, TAU); c.fill();
+    c.globalAlpha = 1;
+  };
   switch (sp.t) {
     case 'tree': {
+      groundShadow(1.8, 0.35);
       c.fillStyle = fc(COL.trunk); c.fillRect(-0.18, 0, 0.36, 2.4);
       const blobs = [[0, 3.6, 1.7], [-1.0, 3.0, 1.2], [1.0, 3.1, 1.3], [0.3, 4.7, 1.2], [-0.5, 4.3, 1.0]];
       blobs.forEach(([bx, by, br], i) => { c.fillStyle = fc(COL.leaf[i % 3]); c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill(); });
-      c.fillStyle = fc(COL.leaf[3]); c.beginPath(); c.arc(-0.4, 4.3, 0.7, 0, TAU); c.fill();
+      c.fillStyle = fc(COL.leaf[2]); c.beginPath(); c.arc(-LX * 0.8, 3.0, 1.1, 0, TAU); c.fill();
+      c.fillStyle = fc(COL.leaf[3]);
+      for (const [bx, by, br] of [[LX * 0.7, 4.4, 0.75], [LX * 1.2, 3.5, 0.55], [LX * 0.2, 5.1, 0.5]]) { c.beginPath(); c.arc(bx, by, br, 0, TAU); c.fill(); }
+      break;
+    }
+    case 'tuft': {
+      const cols = sp.dune ? [hex('#a6a56a'), hex('#c2bd7e')] : [COL.leaf[2], COL.leaf[3]];
+      for (let i = 0; i < 7; i++) {
+        const bx = (R() - 0.5) * 0.9, bh = 0.35 + R() * 0.45, lean = (R() - 0.5) * 0.5;
+        c.fillStyle = fc(cols[i % 2]);
+        c.beginPath(); c.moveTo(bx - 0.05, 0); c.lineTo(bx + lean, bh); c.lineTo(bx + 0.05, 0); c.fill();
+      }
+      break;
+    }
+    case 'flower': {
+      const fcol = [hex('#ffffff'), hex('#f6d44a'), hex('#e8607a'), hex('#a98ee6')][sp.hue];
+      for (let i = 0; i < 5; i++) {
+        const bx = (R() - 0.5) * 1.2, bh = 0.25 + R() * 0.3;
+        c.fillStyle = fc(COL.leaf[2]); c.fillRect(bx - 0.012, 0, 0.024, bh);
+        c.fillStyle = fc(fcol); c.beginPath(); c.arc(bx, bh, 0.06, 0, TAU); c.fill();
+      }
+      break;
+    }
+    case 'lighthouse': {
+      c.fillStyle = fc(COL.rock[2]); c.beginPath(); c.ellipse(0, 0, 9, 2.2, 0, Math.PI, TAU); c.fill();
+      c.fillStyle = fc(COL.rock[0]); c.beginPath(); c.ellipse(-1, 0.4, 7, 2.6, 0, 0, Math.PI); c.fill();
+      for (let i = 0; i < 6; i++) {
+        c.fillStyle = fc(i % 2 ? COL.red : COL.white);
+        const y0 = 2 + i * 2.6, w0 = 1.7 - i * 0.12, w1 = 1.7 - (i + 1) * 0.12;
+        c.beginPath(); c.moveTo(-w0, y0); c.lineTo(w0, y0); c.lineTo(w1, y0 + 2.6); c.lineTo(-w1, y0 + 2.6); c.fill();
+      }
+      c.fillStyle = fc(COL.dark); c.fillRect(-1.3, 17.6, 2.6, 0.4);
+      c.fillStyle = fc(hex('#fff2b8')); c.fillRect(-0.8, 18, 1.6, 1.4);
+      c.fillStyle = fc(COL.red); c.beginPath(); c.moveTo(-1.1, 19.4); c.lineTo(1.1, 19.4); c.lineTo(0, 20.6); c.fill();
       break;
     }
     case 'palm': {
@@ -1302,12 +1553,15 @@ function drawSprite(sp, x, y, s, seg) {
       break;
     }
     case 'pine': {
-      const h = sp.h || 8;
+      const h = sp.h || 8, sdk = LX >= 0 ? -1 : 1;   // 背光的那半边
+      if (!sp.lift) groundShadow(h * 0.14, 0.3);
       c.fillStyle = fc(COL.trunkD); c.fillRect(-0.16, 0, 0.32, h * 0.18);
-      const tiers = [[h * 0.15, h * 0.62, h * 0.24], [h * 0.38, h * 0.85, h * 0.18], [h * 0.6, h, h * 0.12]];
+      const tiers = [[h * 0.12, h * 0.5, h * 0.25], [h * 0.3, h * 0.7, h * 0.21], [h * 0.48, h * 0.87, h * 0.16], [h * 0.66, h, h * 0.1]];
+      const lt = tint(COL.pine[1], 0.18);
       for (const [b0, t0, wd] of tiers) {
         c.fillStyle = fc(COL.pine[1]); c.beginPath(); c.moveTo(-wd, b0); c.lineTo(0, t0); c.lineTo(wd, b0); c.fill();
-        c.fillStyle = fc(COL.pine[2]); c.beginPath(); c.moveTo(0, b0 - wd * 0.12); c.lineTo(0, t0); c.lineTo(wd, b0); c.fill();
+        c.fillStyle = fc(COL.pine[2]); c.beginPath(); c.moveTo(0, b0 - wd * 0.12); c.lineTo(0, t0); c.lineTo(sdk * wd, b0); c.fill();
+        c.fillStyle = fc(lt); c.beginPath(); c.moveTo(-sdk * wd, b0); c.lineTo(0, t0); c.lineTo(-sdk * wd * 0.55, b0 + (t0 - b0) * 0.12); c.fill();
       }
       break;
     }
@@ -1332,8 +1586,9 @@ function drawSprite(sp, x, y, s, seg) {
     }
     case 'house': {
       const w = 5, h = 3.2;
+      groundShadow(3.2, 0.5);
       c.fillStyle = fc(COL.wall); c.fillRect(-w / 2, 0, w, h);
-      c.fillStyle = fc(COL.wallS); c.fillRect(w / 2 - 1.2, 0, 1.2, h);
+      c.fillStyle = fc(COL.wallS); if (LX >= 0) c.fillRect(-w / 2, 0, 1.2, h); else c.fillRect(w / 2 - 1.2, 0, 1.2, h);
       c.fillStyle = fc(COL.roof[sp.hue || 0]); c.beginPath(); c.moveTo(-w / 2 - 0.4, h); c.lineTo(0, h + 2); c.lineTo(w / 2 + 0.4, h); c.fill();
       c.fillStyle = fc(COL.win); c.fillRect(-1.7, 1.2, 0.9, 1.0); c.fillRect(0.4, 1.2, 0.9, 1.0); c.fillRect(-0.4, 0, 0.8, 1.6);
       break;
@@ -1376,6 +1631,25 @@ function drawSprite(sp, x, y, s, seg) {
     }
   }
   c.restore();
+}
+const POLE = { l: null };
+function drawPole(sp, x, y, s) {
+  const c = ctx, h = 7.2, arm = 0.9;
+  const tl = [x - arm * s, y - (h - 0.4) * s], tr = [x + arm * s, y - (h - 0.4) * s];
+  // 电线连到上一根（更远的）杆子，略微下垂
+  if (POLE.l && POLE.l.s < s) {
+    c.strokeStyle = `rgba(40,40,50,${0.55 * (1 - FK * 0.7)})`; c.lineWidth = Math.max(0.6, 0.025 * s);
+    for (const [a, b] of [[tl, POLE.l.tl], [tr, POLE.l.tr]]) {
+      const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2 + 0.5 * (s + POLE.l.s) * 0.5;
+      c.beginPath(); c.moveTo(a[0], a[1]); c.quadraticCurveTo(mx, my, b[0], b[1]); c.stroke();
+    }
+  }
+  POLE.l = { tl, tr, s };
+  if (s < 0.6) return;
+  c.fillStyle = fc(COL.trunkD); c.fillRect(x - 0.09 * s, y - h * s, 0.18 * s, h * s);
+  c.fillRect(x - arm * s, y - (h - 0.35) * s, arm * 2 * s, 0.12 * s);
+  c.fillStyle = fc(COL.white);
+  for (const t of [tl, tr]) c.fillRect(t[0] - 0.05 * s, t[1] - 0.12 * s, 0.1 * s, 0.14 * s);
 }
 function drawFans(sp, R) {
   const c = ctx, n = sp.n || 3;
@@ -1437,13 +1711,42 @@ function drawBoard(sp, x, y, s) {
 }
 
 /* ---------- 车手（从背后看） ---------- */
+/* 半透明的车手先整个画到离屏画布再贴回来，免得线条重叠处一块块发亮 */
+const RIDER_BUF = { cv: null, x: null };
 function drawRider(r, x, y, s, alpha) {
-  const c = ctx;
+  if (alpha < 0.97 && s >= 10) {
+    riderShadow(ctx, r, x, y, s, alpha);
+    const L = Math.ceil(s * 0.95), T = Math.ceil(s * 1.95), B = Math.ceil(s * 0.12), k = Math.min(DPR, 1.5);
+    const bw = Math.ceil(L * 2 * k), bh = Math.ceil((T + B) * k);
+    if (!RIDER_BUF.cv) { RIDER_BUF.cv = document.createElement('canvas'); RIDER_BUF.x = RIDER_BUF.cv.getContext('2d'); }
+    const B2 = RIDER_BUF.cv, bx = RIDER_BUF.x;
+    if (B2.width < bw || B2.height < bh) { B2.width = Math.max(B2.width, bw); B2.height = Math.max(B2.height, bh); }
+    bx.setTransform(1, 0, 0, 1, 0, 0); bx.clearRect(0, 0, bw + 2, bh + 2);
+    bx.setTransform(k, 0, 0, k, L * k, T * k);
+    riderBody(bx, r, s, 1);
+    ctx.save(); ctx.globalAlpha = alpha;
+    ctx.drawImage(B2, 0, 0, bw, bh, x - L, y - T, bw / k, bh / k);
+    ctx.restore();
+    return;
+  }
+  riderShadow(ctx, r, x, y, s, alpha);
+  ctx.save(); ctx.translate(x, y);
+  riderBody(ctx, r, s, alpha);
+  ctx.restore();
+}
+function riderShadow(c, r, x, y, s, alpha) {
+  c.save(); c.globalAlpha = alpha; c.translate(x, y);
+  {   // 影子：顺着阳光拖出去，傍晚拖得长
+    const LX = LIGHT.lx, len = PALC.P.shadow, fwd = Math.max(0, LIGHT.front);
+    c.fillStyle = PALC.P.shadowC;
+    c.beginPath(); c.ellipse(-LX * len * 0.35 * s, fwd * 0.06 * s, (0.3 + Math.abs(LX) * len * 0.32) * s, (0.07 + fwd * len * 0.03) * s, 0, 0, TAU); c.fill();
+    c.fillStyle = 'rgba(10,12,18,.3)'; c.beginPath(); c.ellipse(0, 0, 0.16 * s, 0.04 * s, 0, 0, TAU); c.fill();
+  }
+  c.restore();
+}
+function riderBody(c, r, s, alpha) {
   c.save();
   c.globalAlpha = alpha;
-  c.translate(x, y);
-  c.fillStyle = 'rgba(15,20,28,.24)';
-  c.beginPath(); c.ellipse(0, 0, 0.4 * s, 0.08 * s, 0, 0, TAU); c.fill();
   c.rotate(r.lean);
   c.scale(s, -s);   // 往下单位是米、y 轴朝上
   const jer = r.jersey[0], acc = r.jersey[1];
@@ -1479,7 +1782,8 @@ function drawRider(r, x, y, s, alpha) {
     const kx = sd * (0.125 + lift * 0.035) + bx * 0.6, ky = lerp(0.5, 0.8, lift) + st * 0.1;
     const mx = lerp(hx, kx, 0.55), my = lerp(hipY, ky, 0.55);
     c.strokeStyle = '#17191e'; c.lineWidth = 0.15; c.beginPath(); c.moveTo(hx, hipY); c.lineTo(mx, my); c.stroke();
-    c.strokeStyle = r.skin; c.lineWidth = 0.12; c.beginPath(); c.moveTo(mx, my); c.lineTo(kx, ky); c.stroke();
+    const litLeg = sd * LIGHT.lx >= 0;
+    c.strokeStyle = litLeg ? r.skin : r.skinD; c.lineWidth = 0.12; c.beginPath(); c.moveTo(mx, my); c.lineTo(kx, ky); c.stroke();
     c.lineWidth = 0.1; c.beginPath(); c.moveTo(kx, ky); c.lineTo(fx, footY + 0.12); c.stroke();
     c.strokeStyle = '#f2f2f2'; c.lineWidth = 0.09; c.beginPath(); c.moveTo(fx, footY + 0.13); c.lineTo(fx, footY + 0.05); c.stroke();
     c.fillStyle = r.isPlayer ? '#f4f4f4' : '#1d1f24';
@@ -1488,12 +1792,18 @@ function drawRider(r, x, y, s, alpha) {
   // 躯干（前倾，从背后看是一块背）
   const by = hipY - 0.02, sh = hipY + 0.4 - st * 0.04, tx = bx * 1.3;
   c.fillStyle = '#17191e'; c.beginPath(); c.roundRect(-0.165 + bx, hipY - 0.07, 0.33, 0.12, 0.05); c.fill();
-  c.fillStyle = jer;
-  c.beginPath();
-  c.moveTo(-0.16 + bx, by); c.lineTo(0.16 + bx, by);
-  c.quadraticCurveTo(0.235 + tx, sh - 0.12, 0.22 + tx, sh); c.lineTo(-0.22 + tx, sh);
-  c.quadraticCurveTo(-0.235 + tx, sh - 0.12, -0.16 + bx, by);
-  c.fill();
+  const LX = LIGHT.lx;
+  const jg = c.createLinearGradient(-0.24 + tx, 0, 0.24 + tx, 0);
+  if (LX >= 0) { jg.addColorStop(0, r.jd); jg.addColorStop(0.55, jer); jg.addColorStop(1, r.jl); }
+  else { jg.addColorStop(0, r.jl); jg.addColorStop(0.45, jer); jg.addColorStop(1, r.jd); }
+  c.fillStyle = jg;
+  const torso = () => {
+    c.beginPath();
+    c.moveTo(-0.16 + bx, by); c.lineTo(0.16 + bx, by);
+    c.quadraticCurveTo(0.235 + tx, sh - 0.12, 0.22 + tx, sh); c.quadraticCurveTo(tx, sh + 0.05, -0.22 + tx, sh);
+    c.quadraticCurveTo(-0.235 + tx, sh - 0.12, -0.16 + bx, by);
+  };
+  torso(); c.fill();
   c.fillStyle = acc; c.globalAlpha = alpha * 0.95;
   c.beginPath(); c.moveTo(-0.205 + lerp(bx, tx, 0.6), by + 0.24); c.lineTo(0.205 + lerp(bx, tx, 0.6), by + 0.24);
   c.lineTo(0.215 + lerp(bx, tx, 0.75), by + 0.31); c.lineTo(-0.215 + lerp(bx, tx, 0.75), by + 0.31); c.fill();
@@ -1502,22 +1812,31 @@ function drawRider(r, x, y, s, alpha) {
   for (let i = -1; i <= 1; i++) c.fillRect(i * 0.1 - 0.045 + bx, by + 0.02, 0.09, 0.07);
   c.fillStyle = '#f7f7f2'; c.fillRect(-0.07 + bx, by + 0.1, 0.14, 0.09);   // 号码布
   c.fillStyle = '#1b1c20'; c.fillRect(-0.04 + bx, by + 0.125, 0.025, 0.045); c.fillRect(0.012 + bx, by + 0.125, 0.025, 0.045);
-  c.fillStyle = 'rgba(0,0,0,.13)';   // 右侧背光
-  c.beginPath(); c.moveTo(0.02 + bx, by); c.lineTo(0.16 + bx, by); c.quadraticCurveTo(0.235 + tx, sh - 0.12, 0.22 + tx, sh); c.lineTo(0.06 + tx, sh); c.fill();
+  // 脊背的褶皱和受光那侧的轮廓光
+  c.strokeStyle = 'rgba(0,0,0,.12)'; c.lineWidth = 0.018;
+  c.beginPath(); c.moveTo(tx * 0.9, sh - 0.02); c.quadraticCurveTo(bx + 0.01, (by + sh) / 2, bx, by + 0.2); c.stroke();
+  const ls = LX >= 0 ? 1 : -1;
+  c.strokeStyle = `rgba(255,244,220,${0.35 + Math.abs(LX) * 0.35})`; c.lineWidth = 0.022;
+  c.beginPath(); c.moveTo(ls * 0.16 + bx, by + 0.02); c.quadraticCurveTo(ls * 0.235 + tx, sh - 0.12, ls * 0.21 + tx, sh - 0.01); c.stroke();
   // 手臂
   const handY = 1.0 + st * 0.06;
   for (const sd of [-1, 1]) {
     const shx = sd * 0.2 + tx, shy = sh - 0.03, hx = sd * 0.21, ex = sd * (0.27 - st * 0.03) + tx * 0.5, ey = lerp(shy, handY, 0.5);
-    c.strokeStyle = jer; c.lineWidth = 0.1; c.beginPath(); c.moveTo(shx, shy); c.lineTo(lerp(shx, ex, 0.6), lerp(shy, ey, 0.6)); c.stroke();
-    c.strokeStyle = r.skin; c.lineWidth = 0.075; c.beginPath(); c.moveTo(lerp(shx, ex, 0.6), lerp(shy, ey, 0.6)); c.lineTo(ex, ey); c.lineTo(hx, handY); c.stroke();
+    const litArm = sd * LX >= 0;
+    c.strokeStyle = litArm ? r.jl : r.jd; c.lineWidth = 0.1; c.beginPath(); c.moveTo(shx, shy); c.lineTo(lerp(shx, ex, 0.6), lerp(shy, ey, 0.6)); c.stroke();
+    c.strokeStyle = litArm ? r.skin : r.skinD; c.lineWidth = 0.075; c.beginPath(); c.moveTo(lerp(shx, ex, 0.6), lerp(shy, ey, 0.6)); c.lineTo(ex, ey); c.lineTo(hx, handY); c.stroke();
     c.fillStyle = '#1d1f24'; c.beginPath(); c.arc(hx, handY, 0.04, 0, TAU); c.fill();
   }
   // 头盔
   c.fillStyle = r.skin; c.fillRect(-0.045 + tx, sh - 0.01, 0.09, 0.07);
-  c.fillStyle = r.helmet; c.beginPath(); c.ellipse(tx, sh + 0.11, 0.125, 0.1, 0, 0, TAU); c.fill();
-  c.strokeStyle = 'rgba(0,0,0,.35)'; c.lineWidth = 0.022;
+  const hg = c.createRadialGradient(tx + LX * 0.05, sh + 0.16, 0.01, tx, sh + 0.1, 0.15);
+  hg.addColorStop(0, r.hl); hg.addColorStop(0.5, r.helmet); hg.addColorStop(1, r.hd);
+  c.fillStyle = hg; c.beginPath(); c.ellipse(tx, sh + 0.11, 0.125, 0.1, 0, 0, TAU); c.fill();
+  c.strokeStyle = 'rgba(0,0,0,.4)'; c.lineWidth = 0.022;
   for (let i = -1; i <= 1; i++) { c.beginPath(); c.moveTo(tx + i * 0.05, sh + 0.04); c.lineTo(tx + i * 0.06, sh + 0.17); c.stroke(); }
-  c.fillStyle = 'rgba(255,255,255,.35)'; c.beginPath(); c.ellipse(tx - 0.04, sh + 0.16, 0.05, 0.025, -0.3, 0, TAU); c.fill();
+  c.fillStyle = 'rgba(255,255,255,.55)'; c.beginPath(); c.ellipse(tx + LX * 0.05, sh + 0.17, 0.045, 0.018, -0.3 * Math.sign(LX || 1), 0, TAU); c.fill();
+  c.strokeStyle = '#1a1b20'; c.lineWidth = 0.02;   // 墨镜腿
+  c.beginPath(); c.moveTo(tx - 0.12, sh + 0.06); c.lineTo(tx - 0.07, sh + 0.05); c.moveTo(tx + 0.12, sh + 0.06); c.lineTo(tx + 0.07, sh + 0.05); c.stroke();
   c.restore();
 }
 
@@ -1538,8 +1857,35 @@ function drawParts() {
 }
 function drawOverlay() {
   const P = PALC.P, p = G.player;
+  // 调色：天边一层暖光，画面下半偏冷，整体压一层柔光
+  ctx.save();
+  const hb = ctx.createLinearGradient(0, HORp - H * 0.2, 0, HORp + H * 0.12);
+  hb.addColorStop(0, 'rgba(255,230,190,0)'); hb.addColorStop(0.6, `rgba(${hex(P.haze)},.2)`); hb.addColorStop(1, 'rgba(255,230,190,0)');
+  ctx.globalCompositeOperation = 'screen'; ctx.fillStyle = hb; ctx.fillRect(0, HORp - H * 0.2, W, H * 0.32);
+  const gr = ctx.createLinearGradient(0, 0, 0, H);
+  gr.addColorStop(0, P.grade[0]); gr.addColorStop(1, P.grade[1]);
+  if (FX.grade) { ctx.globalCompositeOperation = 'source-over'; ctx.fillStyle = gr; ctx.fillRect(0, 0, W, H); }
+  if (LIGHT.vis && FX.flare) {   // 逆光的镜头光晕
+    const sx = LIGHT.sx, sy = LIGHT.sy, vx = W / 2 - sx, vy = H / 2 - sy, k = clamp(1 - Math.abs(LIGHT.sa) / 1.3, 0, 1);
+    ctx.globalCompositeOperation = 'screen';
+    const gl = ctx.createRadialGradient(sx, sy, 0, sx, sy, W * 0.5);
+    gl.addColorStop(0, `rgba(255,236,200,${0.25 * k})`); gl.addColorStop(1, 'rgba(255,236,200,0)');
+    ctx.fillStyle = gl; ctx.fillRect(0, 0, W, H);
+    for (const [t, r0, col] of [[0.45, 0.022, '255,210,150'], [0.8, 0.05, '160,210,255'], [1.15, 0.014, '255,180,140'], [1.45, 0.09, '200,180,255'], [1.8, 0.03, '255,240,200']]) {
+      const fx = sx + vx * t, fy = sy + vy * t, rr = r0 * W;
+      const fg = ctx.createRadialGradient(fx, fy, rr * 0.2, fx, fy, rr);
+      fg.addColorStop(0, `rgba(${col},${0.1 * k})`); fg.addColorStop(0.8, `rgba(${col},${0.05 * k})`); fg.addColorStop(1, `rgba(${col},0)`);
+      ctx.fillStyle = fg; ctx.beginPath(); ctx.arc(fx, fy, rr, 0, TAU); ctx.fill();
+    }
+  }
+  ctx.restore();
   if (P.tint) { ctx.fillStyle = P.tint; ctx.fillRect(0, 0, W, H); }
-  ctx.globalAlpha = 0.28; ctx.drawImage(vigC, -W * 0.08, -H * 0.08, W * 1.16, H * 1.16); ctx.globalAlpha = 1;
+  ctx.globalAlpha = 0.32; ctx.drawImage(vigC, -W * 0.08, -H * 0.08, W * 1.16, H * 1.16); ctx.globalAlpha = 1;
+  if (GRAIN && FX.grain) {   // 胶片颗粒
+    ctx.save(); ctx.globalAlpha = 0.03;
+    ctx.translate(-Math.random() * 160, -Math.random() * 160); ctx.fillStyle = GRAIN; ctx.fillRect(0, 0, W + 160, H + 160);
+    ctx.restore();
+  }
   if (p && (G.mode === 'race' || G.mode === 'finish')) {
     const low = 1 - p.wbal / p.wp;
     if (low > 0.72 || p.bonk) {
@@ -1899,8 +2245,21 @@ startStage(DEMO_STAGE, true, STAGES[DEMO_STAGE].demoZ);
 for (let i = 0; i < 60 * 12; i++) step(STEP);   // 先骑一会儿，打开就在集团里
 if (!CLEAN) showTitle();
 let last = performance.now(), acc = 0;
+/* 帧率不够时一级级降：先关颗粒，再关光晕和调色，最后把像素密度降到 1 */
+function adaptQuality(dt) {
+  if (CLEAN || document.hidden || dt > 0.2 || QA.lvl >= 3) return;
+  QA.n++; QA.sum += dt;
+  if (QA.n < 90) return;
+  const avg = QA.sum / QA.n; QA.n = 0; QA.sum = 0;
+  if (avg < 0.028) return;
+  QA.lvl++;
+  if (QA.lvl === 1) FX.grain = 0;
+  else if (QA.lvl === 2) { FX.flare = 0; FX.grade = 0; }
+  else { QA.maxDpr = 1; resize(); }
+}
 function frame(now) {
   let dt = (now - last) / 1000; last = now;
+  adaptQuality(dt);
   dt = Math.min(dt, 0.25); acc += dt;
   while (acc >= STEP) { step(STEP); acc -= STEP; }
   hudT -= dt; if (hudT <= 0 && (G.mode === 'race' || G.mode === 'count' || G.mode === 'finish')) { hudT = 0.1; updateHUD(); drawProfile(); }
