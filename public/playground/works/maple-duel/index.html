@@ -30,7 +30,7 @@
   - 演武：剧本在 showScript（[秒, 动作]），出招 SH、镜头 shot / showCamera、字幕 cap、慢动作 SHOW_SLOW / showSlow、看招反应 showReact
   - 场景：buildWorld（地形 hgt、草 makeGrassMaterial / tuftGeometry、花 flowerGeometry、枫树 placeMaples、芒草、石头、远山 RIDGES、符文圈）；
     天空颜色在 SKY；树叶颜色在 buildWorld 的 TPAL；落叶 leaves；光线 sun / hemi
-  - 特效在「特效：火、雷、云、法阵」一节：火球 makeFireball（噪声球核 + 火舌锥）、雷电 lightning（中点位移 + 分叉的面向镜头亮带）、乌云 cloudAt、杖上法阵 staffCircle、陨石 meteor
+  - 特效在「特效：火、雷、云、法阵」一节：火球 makeFireball（噪声球核 + 火舌锥）、雷电 lightning（中点位移 + 分叉的面向镜头亮带）、乌云 cloudAt（体积云：圆柱里沿视线步进 3D 噪声，cloudFlicker 是云中闪）、杖上法阵 staffCircle、陨石 meteor；烟尘粒子 dust 用 smokeTexture 的带法线烟团贴图打光
   - 画面：后期在「后期」一节（泛光 bloom、调色 grade：冷暖分色、暗角、颗粒）；QUALITY 是画质档位（只调像素比，抗锯齿是调色 pass 里的 FXAA），帧率低时自动降档；warmUp 在标题时预编译法术 shader
   - 人物造型：makeWizard（模型 assets/wizard.glb，对手的袍子颜色在 robeMaterial 里换，尖帽 makeHat）；动画在 WIZ_CLIPS / SHOT / wizAnim
   - 特效：explode、spawnBolt、spawnFire、makeWall、PSys（粒子）
@@ -478,12 +478,46 @@ function softTexture() {
   gr.addColorStop(0, 'rgba(255,255,255,.9)'); gr.addColorStop(.6, 'rgba(255,255,255,.4)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
 }
-const GLOW = glowTexture(), SOFT = softTexture();
+// 烟团贴图：2×2 四种。几团软球揉成一朵、再用噪声扭边，叠上细的翻卷起伏；RG 存法线（粒子着色时按光照算亮暗面），B 存厚度，A 是不透明度
+function valueNoise() {
+  const perm = new Uint8Array(512); for (let i = 0; i < 256; i++) perm[i] = i;
+  for (let i = 255; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+  for (let i = 0; i < 256; i++) perm[i + 256] = perm[i];
+  const hs = (x, y) => perm[perm[x & 255] + (y & 255)] / 255;
+  const vn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const a = hs(xi, yi), b = hs(xi + 1, yi), c = hs(xi, yi + 1), e = hs(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + e) * u * v; };
+  return (x, y, oct = 5) => { let s = 0, a = .5, f = 1, n = 0; for (let o = 0; o < oct; o++) { s += vn(x * f, y * f) * a; n += a; f *= 2.03; a *= .5; } return s / n; };
+}
+function smokeTexture() {
+  const S = 128, W = S * 2, fbm = valueNoise(), cv = document.createElement('canvas'); cv.width = cv.height = W;
+  const g = cv.getContext('2d'), img = g.createImageData(W, W), d = img.data, H = new Float32Array(S * S), M = new Float32Array(S * S), A = new Float32Array(S * S);
+  for (let t = 0; t < 4; t++) {
+    const ox = (t & 1) * S, oy = (t >> 1) * S, sx = rnd(100), sy = rnd(100), blobs = [];
+    for (let k = 0; k < 8; k++) { const a = rnd(6.28), r = k ? rnd(.12, .34) : 0; blobs.push([Math.cos(a) * r, Math.sin(a) * r, k ? rnd(.16, .3) : rnd(.3, .38)]); }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      let u = x / S * 2 - 1, v = y / S * 2 - 1;
+      const wu = u + (fbm(u * 1.6 + sx, v * 1.6 + sy, 3) - .5) * .5, wv = v + (fbm(u * 1.6 + sy + 7, v * 1.6 + sx, 3) - .5) * .5;
+      let keep = 1; for (const [cx, cy, r] of blobs) { const q = Math.hypot(wu - cx, wv - cy) / r, b = Math.max(0, 1 - q * q); keep *= 1 - b * Math.sqrt(b); }
+      const m = 1 - keep, det = fbm(wu * 3.2 + sx, wv * 3.2 + sy), r = Math.hypot(u, v);
+      let a = m * 1.15 + (det - .5) * .9 - .12; a = Math.max(0, Math.min(1, a)); a = a * a * (3 - 2 * a) * Math.max(0, 1 - Math.pow(r, 6));
+      const i = y * S + x; M[i] = m; A[i] = a; H[i] = Math.sqrt(m) * .8 + (fbm(wu * 6 + sy, wv * 6 + sx, 4) - .5) * .35 + det * .25;
+    }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const i = y * S + x, l = H[y * S + Math.max(0, x - 1)], rr = H[y * S + Math.min(S - 1, x + 1)], up = H[Math.max(0, y - 1) * S + x], dn = H[Math.min(S - 1, y + 1) * S + x];
+      let nx = (l - rr) * S * .045, ny = (dn - up) * S * .045; const nl = Math.hypot(nx, ny, 1); nx /= nl; ny /= nl;
+      const o = ((oy + y) * W + ox + x) * 4; d[o] = (nx * .5 + .5) * 255; d[o + 1] = (ny * .5 + .5) * 255; d[o + 2] = M[i] * 255; d[o + 3] = A[i] * 255;
+    }
+  }
+  g.putImageData(img, 0, 0); const tx = new THREE.CanvasTexture(cv); tx.flipY = false; return tx;
+}
+const GLOW = glowTexture(), SOFT = softTexture(), SMOKE = smokeTexture();
+const _smokeL = new THREE.Vector3(), _smokeU = new THREE.Vector3(0, .9, 0);
 
 /* ============================================================ 粒子 */
 class PSys {
-  constructor(max, tex, blending) {
-    this.max = max; this.n = 0;
+  constructor(max, tex, blending, smoke = false) {
+    this.max = max; this.n = 0; this.smoke = smoke;
+    this.rt = new Float32Array(max * 2); this.spin = new Float32Array(max);
     this.pos = new Float32Array(max * 3); this.col = new Float32Array(max * 3);
     this.size = new Float32Array(max); this.alpha = new Float32Array(max);
     this.vel = new Float32Array(max * 3); this.life = new Float32Array(max); this.maxl = new Float32Array(max);
@@ -495,7 +529,25 @@ class PSys {
     this.aS = new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage);
     this.aA = new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage);
     g.setAttribute('position', this.aP); g.setAttribute('aColor', this.aC); g.setAttribute('aSize', this.aS); g.setAttribute('aAlpha', this.aA);
-    this.mat = new THREE.ShaderMaterial({
+    this.aR = new THREE.BufferAttribute(this.rt, 2).setUsage(THREE.DynamicDrawUsage); g.setAttribute('aRT', this.aR);
+    // 烟：每颗挑一种烟团、带个转角慢慢自转；按光的方向（太阳偏上加天光，换到镜头空间）给烟团打亮暗面，厚的地方略暗、薄边透亮
+    this.mat = smoke ? new THREE.ShaderMaterial({
+      uniforms: { uMap: { value: tex }, uScale: { value: 400 }, uL: { value: _smokeL } },
+      vertexShader: `attribute float aSize; attribute float aAlpha; attribute vec3 aColor; attribute vec2 aRT; uniform float uScale;
+        varying vec3 vC; varying float vA; varying vec2 vRT;
+        void main(){ vC=aColor; vA=aAlpha; vRT=aRT; vec4 mv=modelViewMatrix*vec4(position,1.); gl_PointSize=aSize*uScale/max(.2,-mv.z); gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: `uniform sampler2D uMap; uniform vec3 uL; varying vec3 vC; varying float vA; varying vec2 vRT;
+        void main(){
+          vec2 pc=gl_PointCoord-.5; float c=cos(vRT.x), s=sin(vRT.x); mat2 M=mat2(c,-s,s,c); vec2 q=M*pc;
+          if(abs(q.x)>.5||abs(q.y)>.5) discard;
+          vec4 t=texture2D(uMap,(q+.5+vec2(mod(vRT.y,2.),floor(vRT.y/2.)))*.5); if(t.a<.01) discard;
+          // 贴图法线是「y 朝上」，转角是在「y 朝下」的点精灵坐标里转的
+          vec2 nt=t.rg*2.-1.; nt.y=-nt.y; vec2 n2=nt*M; n2.y=-n2.y; vec3 N=normalize(vec3(n2,sqrt(max(0.,1.-dot(n2,n2)))));
+          float lam=dot(N,uL)*.5+.5;
+          vec3 col=vC*(mix(.5,1.28,lam*lam)*mix(1.08,.86,t.b)+(1.-t.a)*.18*lam);
+          gl_FragColor=vec4(col,t.a*vA); }`,
+      transparent: true, depthWrite: false, blending,
+    }) : new THREE.ShaderMaterial({
       uniforms: { uMap: { value: tex }, uScale: { value: 400 } },
       vertexShader: `attribute float aSize; attribute float aAlpha; attribute vec3 aColor; uniform float uScale;
         varying vec3 vC; varying float vA;
@@ -513,13 +565,14 @@ class PSys {
     this.vel[i3] = vx; this.vel[i3 + 1] = vy; this.vel[i3 + 2] = vz;
     this.col[i3] = c[0]; this.col[i3 + 1] = c[1]; this.col[i3 + 2] = c[2];
     this.life[i] = this.maxl[i] = life; this.s0[i] = s0; this.s1[i] = s1; this.a0[i] = a0; this.drag[i] = drag; this.grav[i] = grav;
-    this.size[i] = s0; this.alpha[i] = 0;
+    this.size[i] = s0; this.alpha[i] = 0; this.rt[i * 2] = rnd(6.28); this.rt[i * 2 + 1] = Math.floor(rnd(4)); this.spin[i] = rnd(-.6, .6);
   }
   copy(d, s) {
     const d3 = d * 3, s3 = s * 3;
     for (let k = 0; k < 3; k++) { this.pos[d3 + k] = this.pos[s3 + k]; this.vel[d3 + k] = this.vel[s3 + k]; this.col[d3 + k] = this.col[s3 + k]; }
     this.life[d] = this.life[s]; this.maxl[d] = this.maxl[s]; this.s0[d] = this.s0[s]; this.s1[d] = this.s1[s];
     this.a0[d] = this.a0[s]; this.drag[d] = this.drag[s]; this.grav[d] = this.grav[s]; this.size[d] = this.size[s]; this.alpha[d] = this.alpha[s];
+    this.rt[d * 2] = this.rt[s * 2]; this.rt[d * 2 + 1] = this.rt[s * 2 + 1]; this.spin[d] = this.spin[s];
   }
   update(dt) {
     for (let i = 0; i < this.n; i++) {
@@ -528,15 +581,17 @@ class PSys {
       const i3 = i * 3, t = 1 - this.life[i] / this.maxl[i], dr = Math.exp(-this.drag[i] * dt);
       this.vel[i3] *= dr; this.vel[i3 + 1] = this.vel[i3 + 1] * dr - this.grav[i] * dt; this.vel[i3 + 2] *= dr;
       this.pos[i3] += this.vel[i3] * dt; this.pos[i3 + 1] += this.vel[i3 + 1] * dt; this.pos[i3 + 2] += this.vel[i3 + 2] * dt;
-      this.size[i] = lerp(this.s0[i], this.s1[i], t);
+      this.size[i] = this.smoke ? lerp(this.s0[i], this.s1[i], 1 - (1 - t) * (1 - t)) : lerp(this.s0[i], this.s1[i], t);
+      this.rt[i * 2] += this.spin[i] * dt * (1 - t * .7);
       this.alpha[i] = this.a0[i] * Math.min(1, t * 10) * (1 - t);
     }
     this.geo.setDrawRange(0, this.n);
-    this.aP.needsUpdate = this.aC.needsUpdate = this.aS.needsUpdate = this.aA.needsUpdate = true;
+    this.aP.needsUpdate = this.aC.needsUpdate = this.aS.needsUpdate = this.aA.needsUpdate = this.aR.needsUpdate = true;
+    if (this.smoke) _smokeL.copy(SUN_DIR).multiplyScalar(.75).add(_smokeU).normalize().transformDirection(camera.matrixWorldInverse);
   }
 }
 const fx = new PSys(4000, GLOW, THREE.AdditiveBlending);
-const dust = new PSys(1500, SOFT, THREE.NormalBlending);
+const dust = new PSys(1500, SMOKE, THREE.NormalBlending, true);
 
 /* ============================================================ 场景 */
 const world = {};
@@ -1772,16 +1827,25 @@ function buildVillage() {
   }
   village.built = true; village.broken = 0; village.fallen = 0; perfReset();
 }
-// 碎块：一池小方块，摔到地上弹一下再滚、最后缩没
+// 碎块：一池不规则小石块（扭过顶点的二十面体，平面着色出棱角），摔到地上弹一下再滚、最后缩没
+function debrisGeo() {
+  const g = new THREE.IcosahedronGeometry(.7, 0), pos = g.attributes.position, seen = new Map(), v = new V3();
+  for (let i = 0; i < pos.count; i++) {
+    v.fromBufferAttribute(pos, i); const k = v.x.toFixed(3) + ',' + v.y.toFixed(3) + ',' + v.z.toFixed(3);
+    if (!seen.has(k)) seen.set(k, rnd(.72, 1.18));
+    v.multiplyScalar(seen.get(k)); pos.setXYZ(i, v.x, v.y, v.z);
+  }
+  g.computeVertexNormals(); return g;
+}
 const debris = (() => {
-  const N = LOW ? 220 : 520, mesh = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshStandardMaterial({ roughness: .95 }), N);
+  const N = LOW ? 220 : 520, mesh = new THREE.InstancedMesh(debrisGeo(), new THREE.MeshStandardMaterial({ roughness: .95, flatShading: true }), N);
   mesh.castShadow = true; mesh.frustumCulled = false; mesh.count = 0; scene.add(mesh);
   for (let i = 0; i < N; i++) mesh.setColorAt(i, new THREE.Color(1, 1, 1));
-  return { mesh, N, n: 0, a: Array.from({ length: N }, () => ({ p: new V3(), v: new V3(), e: new THREE.Euler(), av: new V3(), s: .3, life: 0, col: new THREE.Color() })) };
+  return { mesh, N, n: 0, a: Array.from({ length: N }, () => ({ p: new V3(), v: new V3(), e: new THREE.Euler(), av: new V3(), s: .3, life: 0, col: new THREE.Color(), sc: new V3(1, 1, 1) })) };
 })();
 function debrisEmit(x, y, z, vx, vy, vz, col, s, life) {
   if (debris.n >= debris.N) return;
-  const d = debris.a[debris.n++]; d.p.set(x, y, z); d.v.set(vx, vy, vz); d.e.set(rnd(6.28), rnd(6.28), rnd(6.28)); d.av.set(rnd(-8, 8), rnd(-8, 8), rnd(-8, 8)); d.s = s; d.life = life; d.col.copy(col);
+  const d = debris.a[debris.n++]; d.p.set(x, y, z); d.v.set(vx, vy, vz); d.e.set(rnd(6.28), rnd(6.28), rnd(6.28)); d.av.set(rnd(-8, 8), rnd(-8, 8), rnd(-8, 8)); d.s = s; d.life = life; d.col.copy(col); d.sc.set(rnd(.75, 1.3), rnd(.5, .95), rnd(.75, 1.3));
 }
 function updateDebris(dt) {
   const D = debris, m = D.mesh;
@@ -1789,10 +1853,10 @@ function updateDebris(dt) {
     const d = D.a[i]; d.life -= dt;
     if (d.life <= 0) { D.n--; if (i !== D.n) { const t = D.a[i]; D.a[i] = D.a[D.n]; D.a[D.n] = t; } continue; }
     d.v.y -= GRAV * .9 * dt; d.p.addScaledVector(d.v, dt); d.e.x += d.av.x * dt; d.e.y += d.av.y * dt; d.e.z += d.av.z * dt;
-    const g = hgt(d.p.x, d.p.z) + d.s * .5;
+    const g = hgt(d.p.x, d.p.z) + d.s * .4;
     if (d.p.y < g) { d.p.y = g; if (d.v.y < -1) { d.v.y = -d.v.y * .28; d.v.x *= .55; d.v.z *= .55; d.av.multiplyScalar(.4); } else { d.v.y = 0; d.v.x *= .8; d.v.z *= .8; d.av.multiplyScalar(.7); } }
   }
-  for (let i = 0; i < D.n; i++) { const d = D.a[i]; tmpQ.setFromEuler(d.e); tmpS.setScalar(d.s * Math.min(1, d.life / .45)); tmpM.compose(d.p, tmpQ, tmpS); m.setMatrixAt(i, tmpM); m.setColorAt(i, d.col); }
+  for (let i = 0; i < D.n; i++) { const d = D.a[i]; tmpQ.setFromEuler(d.e); tmpS.copy(d.sc).multiplyScalar(d.s * Math.min(1, d.life / .45)); tmpM.compose(d.p, tmpQ, tmpS); m.setMatrixAt(i, tmpM); m.setColorAt(i, d.col); }
   m.count = D.n; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
 }
 
@@ -2140,143 +2204,129 @@ function updateBolts(rdt) {
   }
 }
 
-// 乌云盘：一张圆盘，fbm 算云的覆盖度，中间厚边上散；uCover 从 0 涨到 1 是「乌云汇聚」；uFlash 让云从里面亮起来
-// 雷暴云：三百来团软云贴片（永远面朝镜头的方片）拼成一朵积雨云——厚云底、云底垂下的乳状云包、中间往上长的云塔和顶上摊开的砧状云顶。
-// 云团贴图是开局用噪声画好的四种棉团（花椰菜形轮廓 + 碎边），明暗按云团在云里的高度、朝太阳的一面、薄边透光来算；
-// 闪电时离落雷点近的云团从里面亮起来。每帧按离镜头远近排序（远的先画），半透明叠起来才不穿帮。
-const CLOUD_N = 290, CLOUD_R = 22, CLOUD_DISC = new THREE.CircleGeometry(1, 64);
-let CLOUD_TEX = null;
-function cloudTexture() {
-  const S = 160, W = S * 2, cv = document.createElement('canvas'); cv.width = cv.height = W;
-  const g = cv.getContext('2d'), img = g.createImageData(W, W), d = img.data;
-  const perm = new Uint8Array(512); for (let i = 0; i < 256; i++) perm[i] = i;
-  for (let i = 255; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
-  for (let i = 0; i < 256; i++) perm[i + 256] = perm[i];
-  const hs = (x, y) => perm[perm[x & 255] + (y & 255)] / 255;
-  const vn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
-    const a = hs(xi, yi), b = hs(xi + 1, yi), c = hs(xi, yi + 1), e = hs(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + e) * u * v; };
-  const fbm = (x, y) => { let s = 0, a = .5, f = 1; for (let o = 0; o < 5; o++) { s += vn(x * f, y * f) * a; f *= 2.03; a *= .5; } return s; };
-  for (let t = 0; t < 4; t++) {
-    const ox = (t & 1) * S, oy = (t >> 1) * S, sx = Math.random() * 100, sy = Math.random() * 100, lobes = [];
-    for (let k = 0; k < 7; k++) { const a = Math.random() * 6.28, r = k ? .2 + Math.random() * .2 : 0; lobes.push([Math.cos(a) * r, Math.sin(a) * r * .8, k ? .22 + Math.random() * .16 : .4]); }
-    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-      const u = x / S * 2 - 1, v = y / S * 2 - 1; let m = 0;
-      for (const [cx, cy, r] of lobes) { const q = Math.hypot(u - cx, v - cy) / r; m = Math.max(m, 1 - q * q); }
-      let a = m * .85 + (fbm(u * 2.5 + sx, v * 2.5 + sy) - .5) * .9; a = Math.max(0, Math.min(1, a / .8)); a = a * a * (3 - 2 * a) * Math.max(0, 1 - Math.pow(Math.hypot(u, v), 4));
-      const det = Math.max(0, Math.min(1, .5 + (fbm(u * 4 + sy, v * 4 + sx) - .5) * .9 + m * .15)), i = ((oy + y) * W + ox + x) * 4;
-      d[i] = d[i + 1] = d[i + 2] = det * 255; d[i + 3] = a * 255;
-    }
+// 雷暴云：体积云。一只罩住云的大圆柱，片元里从镜头沿视线一步步往里走，按 3D 噪声算每一步的云密度（厚云底、往下鼓的云包、中间隆起的云塔），
+// 再朝天空方向探几步算这点被上面的云挡了多少光（越深越暗），前后叠加出颜色和不透明度。闪电时离落雷点近的云从里面亮起来。
+// 噪声是开局用 JS 算好的一块可平铺 3D 贴图：R 是值噪声 fbm，G 是反相的 Worley（棉花团状），两个一混就是积云的菜花边。
+const CLOUD_R = 22, CLOUD_BASE = 1.8, CLOUD_TOP = 17;
+let CLOUD_NOISE = null;
+function cloudNoise3D() {
+  const N = 48, data = new Uint8Array(N * N * N * 2), wrap = (i, p) => ((i % p) + p) % p;
+  const lat = [8, 16].map(p => { const a = new Float32Array(p * p * p); for (let i = 0; i < a.length; i++) a[i] = Math.random(); return { p, a }; });
+  const vn = (L, x, y, z) => { const { p, a } = L, xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z), fx = x - xi, fy = y - yi, fz = z - zi, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy), w = fz * fz * (3 - 2 * fz);
+    const g = (i, j, k) => a[wrap(xi + i, p) + wrap(yi + j, p) * p + wrap(zi + k, p) * p * p];
+    const l = (i, j) => g(i, j, 0) + (g(i, j, 1) - g(i, j, 0)) * w;
+    const x0 = l(0, 0) + (l(1, 0) - l(0, 0)) * u, x1 = l(0, 1) + (l(1, 1) - l(0, 1)) * u; return x0 + (x1 - x0) * v; };
+  const cells = [4, 8, 16].map(c => { const pts = new Float32Array(c * c * c * 3); for (let i = 0; i < pts.length; i++) pts[i] = Math.random(); return { c, pts }; });
+  const worley = (C, x, y, z) => { const { c, pts } = C, X = x * c, Y = y * c, Z = z * c, xi = Math.floor(X), yi = Math.floor(Y), zi = Math.floor(Z); let m = 9;
+    for (let k = -1; k <= 1; k++) for (let j = -1; j <= 1; j++) for (let i = -1; i <= 1; i++) { const cx = xi + i, cy = yi + j, cz = zi + k, o = (wrap(cx, c) + wrap(cy, c) * c + wrap(cz, c) * c * c) * 3;
+      const dx = cx + pts[o] - X, dy = cy + pts[o + 1] - Y, dz = cz + pts[o + 2] - Z, d = dx * dx + dy * dy + dz * dz; if (d < m) m = d; }
+    return Math.min(1, Math.sqrt(m)); };
+  for (let z = 0; z < N; z++) for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const u = x / N, v = y / N, w = z / N, i = (x + y * N + z * N * N) * 2;
+    const f = vn(lat[0], u * 8, v * 8, w * 8) * .62 + vn(lat[1], u * 16, v * 16, w * 16) * .38;
+    const wo = (1 - worley(cells[0], u, v, w)) * .55 + (1 - worley(cells[1], u, v, w)) * .3 + (1 - worley(cells[2], u, v, w)) * .15;
+    data[i] = f * 255; data[i + 1] = wo * 255;
   }
-  g.putImageData(img, 0, 0);
-  return new THREE.CanvasTexture(cv);
-}
-function cloudLayout() {
-  const L = [], edge = a => 1 - .2 * (.5 + .5 * Math.sin(a * 3 + 1.3)) * (.5 + .5 * Math.sin(a * 5 + .4)) - .08 * Math.sin(a * 7 + 2);
-  const put = (x, y, z, s, shade) => L.push({ x, y, z, s, shade, seed: Math.random(), tile: Math.floor(Math.random() * 4), grow: Math.min(1, Math.hypot(x, z) / CLOUD_R * .85 + Math.random() * .15) });
-  // 云底：厚的一层，边缘不规则，越往外云团越小越薄
-  for (let i = 0; i < 175; i++) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * CLOUD_R * edge(a); put(Math.cos(a) * r, rnd(-.3, 1.8), Math.sin(a) * r, rnd(11, 17) * (1 - r / CLOUD_R * .45), .06 + Math.pow(r / CLOUD_R, 2) * .3 + rnd(.06)); }
-  // 乳状云包：云底下垂的一个个小鼓包，最暗
-  for (let i = 0; i < 50; i++) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * CLOUD_R * .68; put(Math.cos(a) * r, rnd(-1.8, -.7), Math.sin(a) * r, rnd(4.5, 7.5), 0); }
-  // 云塔往上长，顶上摊开成砧
-  for (let i = 0; i < CLOUD_N - 225; i++) { const h = Math.random(), a = Math.random() * 6.28, r = (h < .72 ? (1 - h) * 6 + 2.5 : 5 + (h - .72) * 55) * Math.sqrt(Math.random()); put(Math.cos(a) * r - 3, 2.5 + h * 17, Math.sin(a) * r + 2, rnd(8, 13), .45 + h * .55); }
-  return L;
+  const t = new THREE.Data3DTexture(data, N, N, N); t.format = THREE.RGFormat; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = t.wrapT = t.wrapR = THREE.RepeatWrapping; t.unpackAlignment = 1; t.needsUpdate = true; return t;
 }
 function cloudMaterial() {
-  CLOUD_TEX = CLOUD_TEX || cloudTexture();
+  CLOUD_NOISE = CLOUD_NOISE || cloudNoise3D();
   return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
-    uniforms: { uTime: clockU, uCover: { value: 0 }, uFlash: { value: 0 }, uFlashPos: { value: new V3() }, uScale: { value: 1 }, uTex: { value: CLOUD_TEX }, uSun: { value: SUN_DIR } },
-    vertexShader: `uniform float uTime,uCover,uFlash,uScale; uniform vec3 uFlashPos; attribute vec3 aOff; attribute vec4 aMisc; attribute float aGrow;
-      varying vec2 vUv,vQ; varying float vA,vShade,vGlow,vRot;
+    transparent: true, depthWrite: false, side: THREE.BackSide,
+    uniforms: { uTime: clockU, uCover: { value: 0 }, uFlash: { value: 0 }, uFlashPos: { value: new V3() }, uFl2: { value: 0 }, uFl2Pos: { value: new V3() }, uCenter: { value: new V3() }, uR: { value: CLOUD_R }, uNoise: { value: CLOUD_NOISE }, uSun: { value: SUN_DIR }, uSteps: { value: LOW ? 22 : 40 } },
+    vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `precision highp sampler3D;
+      uniform sampler3D uNoise; uniform float uTime,uCover,uFlash,uFl2,uR,uSteps; uniform vec3 uFlashPos,uFl2Pos,uCenter,uSun; varying vec3 vW;
+      float cov(){ return uR*clamp(uCover*1.25,0.,1.)+.001; }
+      // 这点的云密度：包络（云底平、云顶中间高四周低、外圈收边）减去噪声侵蚀
+      float dens(vec3 p, float R){
+        vec2 d=p.xz-uCenter.xz; float r=length(d)/R, h=p.y-(uCenter.y-${CLOUD_BASE.toFixed(1)});
+        if(r>1.) return 0.;
+        float top=3.+4.*(1.-r*r)+9.*exp(-r*r*9.);
+        vec3 q=p*.045+vec3(uTime*.008,0.,uTime*.005);
+        vec2 n=texture(uNoise,q).rg, m=texture(uNoise,p*.17+vec3(uTime*.01,uTime*.02,0.)).rg;
+        float shape=mix(n.r,n.g,.6);
+        float env=smoothstep(-1.6,.6,h-(n.g-.45)*3.4-(m.g-.5)*1.2)*smoothstep(top,top-3.,h)*smoothstep(1.,.7,r+(n.r-.5)*.45);
+        float v=env*1.1+(shape-.62)*1.3;
+        v-=(1.-m.g)*.5*(1.-clamp(v*1.6,0.,1.));
+        return clamp(v*2.4,0.,1.);
+      }
+      float hash(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
       void main(){
-        float v=smoothstep(aGrow-.05,aGrow+.3,uCover*1.35);
-        vec3 off=aOff; off.xz*=uScale;
-        float ang=uTime*.02*(1.3-length(off.xz)/30.), c=cos(ang), s=sin(ang); off.xz=mat2(c,-s,s,c)*off.xz;   // 整朵云慢慢旋
-        vec4 wc=modelMatrix*vec4(off,1.), mv=viewMatrix*wc;
-        // 从云底下往上看时，云底挡住上面的云塔：镜头到云团的视线要是穿过云底那块圆，这团就不画
-        if(aOff.y>2.2){ vec3 ctr=(modelMatrix*vec4(0.,0.,0.,1.)).xyz; float by=ctr.y+1.6;
-          if(cameraPosition.y<by){ float k=(by-cameraPosition.y)/max(.01,wc.y-cameraPosition.y); vec2 hp=cameraPosition.xz+(wc.xz-cameraPosition.xz)*k;
-            v*=smoothstep(.72,.98,length(hp-ctr.xz)/(${CLOUD_R}.*uScale)); } }
-        float rot=aMisc.z*6.283+uTime*.03*(aMisc.z-.5);
-        vec2 p=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*position.xy;
-        mv.xy+=p*aMisc.x*(.55+.45*v);
-        gl_Position=projectionMatrix*mv;
-        vUv=(uv+vec2(mod(aMisc.w,2.),floor(aMisc.w/2.)))*.5; vQ=uv*2.-1.; vRot=rot;
-        vA=v; vShade=aMisc.y;
-        float fd=distance(wc.xyz,uFlashPos); vGlow=uFlash*(exp(-fd/8.)*1.3+.1);
-      }`,
-    fragmentShader: `uniform sampler2D uTex; uniform vec3 uSun; varying vec2 vUv,vQ; varying float vA,vShade,vGlow,vRot;
-      void main(){
-        vec4 tx=texture2D(uTex,vUv); float a=tx.a*vA; if(a<.01) discard;
-        vec2 q=mat2(cos(vRot),-sin(vRot),sin(vRot),cos(vRot))*vQ;
-        vec3 nw=transpose(mat3(viewMatrix))*normalize(vec3(q,sqrt(max(0.,1.-dot(q,q)))+.25));   // 把云团当一颗球，求它这点朝哪
-        float sunL=dot(nw,normalize(uSun))*.5+.5, up=nw.y*.5+.5;
-        vec3 c=mix(vec3(.04,.045,.06),vec3(.36,.38,.45),clamp(vShade*.85+(tx.r-.5)*.3+up*.3*vShade,0.,1.));   // 云底不按单个云团打光，免得一颗颗鼓起来
-        c+=vec3(.55,.42,.34)*pow(sunL,3.)*vShade*.6;        // 朝太阳那面镶一点暖边
-        c+=vec3(.2,.22,.28)*(1.-tx.a)*sunL*vShade;                     // 薄的地方透光
-        c+=vec3(.72,.82,1.05)*vGlow*(.35+tx.r*.9)*(1.15-tx.a*.4);    // 闪电从云里照亮
-        gl_FragColor=vec4(c,a*.93);
+        vec3 ro=cameraPosition, rd=normalize(vW-ro); float R=cov();
+        float yl=uCenter.y-${CLOUD_BASE.toFixed(1)}-2.2, yh=uCenter.y-${CLOUD_BASE.toFixed(1)}+${CLOUD_TOP}.;
+        float ry=abs(rd.y)<1e-4?1e-4:rd.y, a0=(yl-ro.y)/ry, a1=(yh-ro.y)/ry, t0=max(0.,min(a0,a1)), t1=max(a0,a1);
+        vec2 oc=ro.xz-uCenter.xz; float A=dot(rd.xz,rd.xz), B=dot(oc,rd.xz), C=dot(oc,oc)-R*R, D=B*B-A*C;
+        if(D<0.||t1<=0.) discard; float sq=sqrt(D); t0=max(t0,(-B-sq)/A); t1=min(t1,(-B+sq)/A); t1=min(t1,t0+90.);
+        if(t1<=t0) discard;
+        float n=uSteps, dt=(t1-t0)/n, t=t0+dt*hash(gl_FragCoord.xy+fract(uTime)*37.);
+        vec3 L=normalize(vec3(0.,1.,0.)+uSun*.45), col=vec3(0.); float T=1., yb=uCenter.y-${CLOUD_BASE.toFixed(1)};
+        float sunV=pow(max(0.,dot(rd,normalize(uSun))),5.);
+        for(int i=0;i<48;i++){
+          if(float(i)>=n||T<.03) break;
+          vec3 p=ro+rd*t; float d=dens(p,R);
+          if(d>.004){
+            float ls=dens(p+L*.7,R)+dens(p+L*1.9,R)+dens(p+L*3.8,R)*.8;
+            float lt=exp(-ls*1.5), pw=1.-exp(-d*4.);
+            float hg=clamp((p.y-yb)/9.,0.,1.);
+            vec3 c=mix(vec3(.05,.053,.06),vec3(.17,.175,.19),hg)+vec3(.08,.08,.085)*clamp(-(p.y-yb)*.6+.4,0.,1.);   // 底下暗、往上灰；云底下鼓出来的地方接一点地面反光
+            c+=vec3(.5,.5,.53)*lt*(.25+.75*hg)*pw;                                   // 天光和太阳透过上面的云照下来
+            c+=vec3(.55,.42,.3)*lt*sunV*.6;                                         // 对着太阳的薄边泛暖
+            c+=vec3(.75,.85,1.1)*uFlash*exp(-distance(p,uFlashPos)/7.)*2.2;         // 闪电在云里亮
+            c+=vec3(.62,.72,1.15)*uFl2*exp(-distance(p,uFl2Pos)/4.5)*3.6;              // 云中闪：不落地的雷光，一团团在云里跳
+            float a=1.-exp(-d*dt*1.3);
+            col+=T*a*c; T*=1.-a;
+          }
+          t+=dt;
+        }
+        float al=1.-T; if(al<.004) discard;
+        gl_FragColor=vec4(col/al,al);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`,
   });
 }
-function cloudBackMat(u) {
-  return new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { uTime: clockU, uCover: u.uCover, uFlash: u.uFlash, uSeed: { value: Math.random() * 50 } },
-    vertexShader: `varying vec2 vUv; void main(){ vUv=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
-    fragmentShader: `uniform float uTime,uCover,uFlash,uSeed; varying vec2 vUv; ${NOISE_GLSL}
-      void main(){ float r=length(vUv); if(r>1.) discard;
-        float ang=atan(vUv.y,vUv.x)+uTime*.02; vec3 q=vec3(cos(ang)*r*2.2,sin(ang)*r*2.2,uSeed+uTime*.05);
-        float n=fbm3(q*1.4+fbm3(q*.7)*.8);
-        float edge=smoothstep(min(1.,uCover*1.2),min(1.,uCover*1.2)-.35,r+(n-.5)*.35);
-        vec3 c=mix(vec3(.03,.034,.048),vec3(.13,.14,.18),clamp(n*n*1.1+r*r*.5,0.,1.));
-        c+=vec3(.6,.7,.95)*uFlash*.25*(.4+n);
-        gl_FragColor=vec4(c,edge*.97);
-        #include <tonemapping_fragment>
-        #include <colorspace_fragment> }`,
-  });
-}
 function makeCloudMesh() {
-  const base = new THREE.PlaneGeometry(1, 1), geo = new THREE.InstancedBufferGeometry();
-  geo.index = base.index; geo.setAttribute('position', base.attributes.position); geo.setAttribute('uv', base.attributes.uv);
-  const L = cloudLayout();
-  geo.setAttribute('aOff', new THREE.InstancedBufferAttribute(new Float32Array(L.length * 3), 3));
-  geo.setAttribute('aMisc', new THREE.InstancedBufferAttribute(new Float32Array(L.length * 4), 4));
-  geo.setAttribute('aGrow', new THREE.InstancedBufferAttribute(new Float32Array(L.length), 1));
-  geo.instanceCount = L.length;
-  const m = new THREE.Mesh(geo, cloudMaterial()); m.userData.L = L;
-  const back = new THREE.Mesh(CLOUD_DISC, cloudBackMat(m.material.uniforms)); back.rotation.x = Math.PI / 2; back.position.y = 1.6; back.scale.setScalar(CLOUD_R * .95); back.renderOrder = 1; back.frustumCulled = false; m.add(back); m.userData.back = back; m.userData.order = L.map((_, i) => i); m.frustumCulled = false; m.renderOrder = 2;
-  cloudSort(m, true); return m;
-}
-// 远的先画：按到镜头的距离排一遍，把云团数据按这个顺序写回实例属性
-function cloudSort(m, force) {
-  const L = m.userData.L, o = m.userData.order, u = m.material.uniforms, k = u.uScale.value, cp = camera.position, px = m.position.x, py = m.position.y, pz = m.position.z;
-  for (const e of L) { const dx = px + e.x * k - cp.x, dy = py + e.y - cp.y, dz = pz + e.z * k - cp.z; e.d = dx * dx + dy * dy + dz * dz; }
-  o.sort((a, b) => L[b].d - L[a].d);
-  const off = m.geometry.attributes.aOff, mi = m.geometry.attributes.aMisc, gr = m.geometry.attributes.aGrow;
-  for (let j = 0; j < o.length; j++) { const e = L[o[j]]; off.array[j * 3] = e.x; off.array[j * 3 + 1] = e.y; off.array[j * 3 + 2] = e.z;
-    mi.array[j * 4] = e.s; mi.array[j * 4 + 1] = e.shade; mi.array[j * 4 + 2] = e.seed; mi.array[j * 4 + 3] = e.tile; gr.array[j] = e.grow; }
-  off.needsUpdate = mi.needsUpdate = gr.needsUpdate = true;
+  // 圆柱从云底往下 2.2 到云顶，按云心（position，在云底上方 CLOUD_BASE）摆
+  const H = CLOUD_TOP + 2.2, g = new THREE.CylinderGeometry(1, 1, H, 40, 1); g.translate(0, H / 2 - CLOUD_BASE - 2.2, 0);
+  const m = new THREE.Mesh(g, cloudMaterial()); m.frustumCulled = false; m.renderOrder = 2; m.userData.cloud = 1; return m;
 }
 let stormCloud = null;
+// 圆柱跟着云心走、按半径和高度撑开；密度里用的中心和半径也同步过去
+function cloudFit(c) {
+  const u = c.material.uniforms, R = u.uR.value * 1.02;
+  c.scale.set(R, 1, R); c.position.y = 13; u.uCenter.value.copy(c.position);
+}
 function cloudAt(pos, radius) {
   if (!stormCloud) { stormCloud = makeCloudMesh(); scene.add(stormCloud); }
-  stormCloud.position.set(pos.x, 13, pos.z); stormCloud.material.uniforms.uScale.value = radius / CLOUD_R; stormCloud.userData.back.scale.setScalar(radius * .95); stormCloud.visible = true; stormCloud.userData.want = 1; return stormCloud;
+  stormCloud.position.set(pos.x, 13, pos.z); stormCloud.material.uniforms.uR.value = radius; stormCloud.visible = true; stormCloud.userData.want = 1; return stormCloud;
 }
 function updateCloud(rdt) {
   const c = stormCloud; if (!c || !c.visible) return;
   const u = c.material.uniforms, want = c.userData.want || 0;
   u.uCover.value = damp(u.uCover.value, want, want ? 1.1 : .9, rdt);
   u.uFlash.value = Math.max(0, u.uFlash.value - rdt * 6);
-  cloudSort(c);
+  cloudFit(c); cloudFlicker(c, rdt);
   if (!want && u.uCover.value < .02) c.visible = false;
+}
+// 云中闪：云够厚时隔一会儿在云里随便一处闪一阵，一阵两到五下、亮了马上暗，偶尔挨着上一阵的位置接着闪（雷光在云里窜）
+function cloudFlicker(c, rdt) {
+  const u = c.material.uniforms, F = c.userData.flk || (c.userData.flk = { wait: 1, t: 0, hits: [], pos: new V3() });
+  F.t += rdt; let v = 0;
+  for (const [at, amp] of F.hits) if (F.t >= at) v += amp * Math.exp(-(F.t - at) * 16);
+  u.uFl2.value = v;
+  if (!c.userData.want || u.uCover.value < .45) return;
+  if ((F.wait -= rdt) > 0) return;
+  const R = u.uR.value * u.uCover.value * .8, near = F.hits.length && Math.random() < .4;
+  if (near) F.pos.add(_a.set(rnd(-5, 5), rnd(-.5, .8), rnd(-5, 5))); else { const a = rnd(6.28), r = R * Math.sqrt(Math.random()); F.pos.set(c.position.x + Math.cos(a) * r, rnd(11.3, 13.8), c.position.z + Math.sin(a) * r); }
+  u.uFl2Pos.value.copy(F.pos);
+  F.t = 0; F.hits = []; let at = 0; for (let i = 0, n = 2 + Math.floor(rnd(4)); i < n; i++) { F.hits.push([at, rnd(.45, 1.15)]); at += rnd(.04, .16); }
+  F.wait = near ? rnd(.12, .4) : rnd(.5, 2.4);
 }
 // 打闪：at 是闪电从云里出来的位置，不给就在云里随便挑一处
 function cloudFlash(a = 1, at = null) {
-  if (!stormCloud) return; const u = stormCloud.material.uniforms, k = u.uScale.value;
-  if (a >= u.uFlash.value * .6) { if (at) u.uFlashPos.value.copy(at); else u.uFlashPos.value.set(stormCloud.position.x + rnd(-14, 14) * k, 13 + rnd(-1, 6), stormCloud.position.z + rnd(-14, 14) * k); }
+  if (!stormCloud) return; const u = stormCloud.material.uniforms, k = u.uR.value / CLOUD_R;
+  if (a >= u.uFlash.value * .6) { if (at) u.uFlashPos.value.copy(at); else u.uFlashPos.value.set(stormCloud.position.x + rnd(-14, 14) * k, 13 + rnd(-1, 4), stormCloud.position.z + rnd(-14, 14) * k); }
   u.uFlash.value = Math.max(u.uFlash.value, a);
 }
 
@@ -3879,7 +3929,7 @@ function warmUp() {
   add(new THREE.Mesh(cyl, GALE_SHELL_MAT(true))); add(new THREE.Mesh(cyl, GALE_SHELL_MAT(false)));
   add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(), new V3(0, 1, 0)]), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false })));
   for (const mat in MATS) { const m = new THREE.InstancedMesh(GEO.cube, blockMaterial(mat), 1); m.setColorAt(0, new THREE.Color(0xffffff)); m.setMatrixAt(0, new THREE.Matrix4()); add(m); }
-  const d = new THREE.InstancedMesh(GEO.cube, debris.mesh.material, 1); d.setColorAt(0, new THREE.Color(0xffffff)); d.setMatrixAt(0, new THREE.Matrix4()); add(d);
+  const d = new THREE.InstancedMesh(debris.mesh.geometry, debris.mesh.material, 1); d.setColorAt(0, new THREE.Color(0xffffff)); d.setMatrixAt(0, new THREE.Matrix4()); add(d);
   // 火球、乌云、雷电
   add(makeFireball(.5)); add(makeMeteor(.5, 1)); add(makeCloudMesh()); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
   // 巫师身上平时藏着的东西（护盾、冰壳、藤缚、光球）也各画一遍
@@ -3928,7 +3978,7 @@ if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mut
 else if (Q.has('show')) startShow(); // ?show 直接进演武
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { fx, dust, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
+window.__duel = { fx, dust, debrisEmit, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
 </script>
 </body>
 </html>
