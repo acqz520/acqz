@@ -12,6 +12,7 @@
   两个大术（耗一条「气」，打人挨打都攒）：G 焚天阵，吟唱 2.4 秒，对手脚下的大阵跟着挪、最后定住、火柱升起整片炸开；
   V 积雷唤雨，吟唱 3 秒后暴雨六秒，雷一道道劈对手周围，雨里的人淋湿后更容易冻结；B 地爆天星，吟唱 1.6 秒，黑核升空把方块、石头连人拽上去裹成球再砸下来。吟唱时站定，挨一下就断。
   三位对手一个比一个难，每位先赢两局算过关。手机上是摇杆加按钮，自动瞄准。
+  演武：标题页「演武」或网址带 ?show，青岚对赤枭照剧本打一场，导演镜头、慢动作、字幕，Esc 退出。
 
   改哪里（在文件里搜这些名字）：
   - 法术数值：SPELL（伤害 dmg、耗蓝 mana、冷却 cd、弹速 speed、爆炸半径 aoe、护盾弹反窗口 parry、石墙尺寸和寿命、
@@ -26,6 +27,7 @@
   - 对手：RIVALS（名字、头衔、台词、配色，ai 里是反应时间 react、举盾概率 ward、闪避概率 dodge、弹反概率 parry、
     预判 lead、瞄准误差 err、出手频率 rate、火球最多蓄几成 maxCharge、会用的法术 spells、喜欢的距离 want）；WINS_NEEDED 几局制
   - 你的配色：PLAYER_LOOK；对手的大脑：aiIntent
+  - 演武：剧本在 showScript（[秒, 动作]），出招 SH、镜头 shot / showCamera、字幕 cap、慢动作 SHOW_SLOW / showSlow、看招反应 showReact
   - 场景：buildWorld（地形 hgt、草 makeGrassMaterial / tuftGeometry、花 flowerGeometry、枫树 placeMaples、芒草、石头、远山 RIDGES、符文圈）；
     天空颜色在 SKY；树叶颜色在 buildWorld 的 TPAL；落叶 leaves；光线 sun / hemi
   - 特效在「特效：火、雷、云、法阵」一节：火球 makeFireball（噪声球核 + 火舌锥）、雷电 lightning（中点位移 + 分叉的面向镜头亮带）、乌云 cloudAt、杖上法阵 staffCircle、陨石 meteor
@@ -157,6 +159,25 @@
     text-shadow:0 4px 30px rgba(120,30,20,.6),0 0 60px rgba(255,180,100,.35);transition:opacity .25s,transform .25s}
   #banner.show{opacity:1}
   #banner small{display:block;margin-top:14px;font-size:15px;letter-spacing:.4em;color:var(--dim);font-weight:400}
+  /* 演武：上下黑边、名字和血线在上边，字幕在下边 */
+  #showUi{position:fixed;inset:0;pointer-events:none;z-index:4}
+  #showUi .lb{position:absolute;left:0;right:0;height:11vh;min-height:64px;background:#08070b;transform:scaleY(0);transition:transform .9s cubic-bezier(.2,.7,.2,1);
+    display:flex;align-items:center;justify-content:space-between;padding:0 4vw;box-sizing:border-box}
+  #showUi .t{top:0;transform-origin:top} #showUi .b{bottom:0;transform-origin:bottom;justify-content:center}
+  body.show #showUi .lb{transform:scaleY(1)}
+  #showUi .nm{display:flex;flex-direction:column;gap:5px;color:var(--ink);opacity:0;transition:opacity .6s .6s} body.show #showUi .nm{opacity:1}
+  #showUi .nm b{font-size:19px;letter-spacing:.3em;font-weight:600} #showUi .nm small{font-size:11px;letter-spacing:.35em;color:var(--dim)}
+  #showUi .nm.r{align-items:flex-end;text-align:right}
+  #showUi .nm i{display:block;width:180px;height:3px;background:rgba(255,255,255,.12);margin-top:4px}
+  #showUi .nm em{display:block;height:100%;background:#9fe8ff;transform-origin:left;transition:transform .3s;box-shadow:0 0 8px #9fe8ff}
+  #showUi .nm.r em{background:#ffb24a;transform-origin:right;box-shadow:0 0 8px #ffb24a}
+  #showUi .ttl{font-size:12px;letter-spacing:.9em;margin-right:-.9em;color:rgba(244,236,224,.45)}
+  #shCap{opacity:0;transform:translateY(8px);transition:opacity .35s,transform .35s;text-align:center;color:#fff1da}
+  #shCap.on{opacity:1;transform:none} #shCap b{display:block;font-size:28px;letter-spacing:.55em;margin-right:-.55em;font-weight:600;text-shadow:0 0 18px rgba(255,190,120,.35)}
+  #shCap small{display:block;font-size:12px;letter-spacing:.4em;color:var(--dim);margin-top:7px}
+  #shExit{position:absolute;left:3vw;pointer-events:auto;background:none;border:1px solid rgba(255,230,200,.22);color:rgba(244,236,224,.6);font:inherit;font-size:12px;
+    letter-spacing:.2em;padding:6px 12px;border-radius:14px;cursor:pointer;opacity:0;transition:opacity .4s} body.show #shExit{opacity:1}
+  @media (max-width:640px){ #showUi .ttl{display:none} #showUi .nm i{width:110px} #shCap b{font-size:20px} #shExit{top:-38px;left:12px} }
 
   #card{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;padding:24px;
     pointer-events:none;opacity:0;transition:opacity .45s;background:radial-gradient(ellipse at center,rgba(30,10,20,.15),rgba(30,10,20,.45))}
@@ -260,6 +281,10 @@
 <div id="floaters"></div>
 <div id="freeHud"><span id="fStat"></span><small id="fHint"></small></div>
 <div id="banner"></div>
+<div id="showUi">
+  <div class="lb t"><div class="nm"><b>青岚</b><small>游方巫师</small><i><em id="shP"></em></i></div><div class="ttl">演武</div><div class="nm r"><b id="shEn">赤枭</b><small id="shEt">枫原之主</small><i><em id="shE"></em></i></div></div>
+  <div class="lb b"><button id="shExit">退出 · Esc</button><div id="shCap"></div></div>
+</div>
 <div id="card"></div>
 <button id="mute" title="声音（M）"><svg viewBox="0 0 24 24" id="muteIco"></svg></button>
 
@@ -1297,7 +1322,8 @@ function absorbWard(w, dmg, from) {
     sparks(chest(w), 0xffd58a, 30, 7); }
 }
 function hurt(w, dmg, kbv, from, silent) {
-  if (w.dead || !(state === 'fight' || state === 'title' || state === 'ko')) return;
+  if (w.dead || !(state === 'fight' || state === 'title' || state === 'ko' || state === 'show')) return;
+  if (state === 'show') { dmg *= show.dmgK; if (!show.lethal) dmg = Math.min(dmg, Math.max(0, w.hp - 10)); } // 演武：伤害打折、终局前留一口血
   w.hp -= dmg; w.hitT = .16; if (dmg >= 5) w.hitN = (w.hitN || 0) + 1;
   // 气：打人、挨打都涨；吟唱时挨一下实打实的就断
   w.qi = Math.min(QI_MAX, w.qi + dmg * QI.taken); if (from && from !== w && !noQi) from.qi = Math.min(QI_MAX, from.qi + dmg * QI.dealt);
@@ -2792,6 +2818,7 @@ addEventListener('keydown', e => {
   const k = e.code; if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(k)) e.preventDefault();
   if (!e.repeat) { edges.add(k); audioInit(); }
   keys.add(k);
+  if (!e.repeat && k === 'Escape' && state === 'show') { hideCard(); showTitle(); return; }
   if (!e.repeat && (k === 'Escape' || k === 'KeyP')) togglePause();
   if (!e.repeat && k === 'KeyM') toggleMute();
 });
@@ -3009,6 +3036,7 @@ function hitstop(t) { hitstopT = Math.max(hitstopT, t); }
 const floatersEl = document.getElementById('floaters'), floaters = [];
 function floater(pos, text, cls = '') {
   if (CLEAN || state === 'title') return;
+  if (state === 'show') showFloater(String(text));
   const el = document.createElement('div'); el.className = 'fl ' + cls; el.textContent = text; floatersEl.appendChild(el);
   floaters.push({ el, pos: pos.clone(), t: 0, vx: rnd(-.4, .4) });
 }
@@ -3044,6 +3072,7 @@ function updateCamera(dt) {
     if (state === 'ko' || state === 'over') { const loser = P.dead ? P : E; look.lerp(loser.pos.clone().setY(.8), .5); }
   }
   if (state === 'free') freeCamera();
+  else if (state === 'show') showCamera(dt);
   else {
     camS.pos.x = damp(camS.pos.x, want.x, 7, dt); camS.pos.y = damp(camS.pos.y, want.y, 5, dt); camS.pos.z = damp(camS.pos.z, want.z, 7, dt);
     camS.look.x = damp(camS.look.x, look.x, 9, dt); camS.look.y = damp(camS.look.y, look.y, 6, dt); camS.look.z = damp(camS.look.z, look.z, 9, dt);
@@ -3191,6 +3220,7 @@ function die(w) {
   if (w === P) sfx.chargeStop();
   for (let i = 0; i < 50; i++) fx.emit(w.pos.x + rnd(-.4, .4), w.pos.y + rnd(.2, 1.6), w.pos.z + rnd(-.4, .4), rnd(-2, 2), rnd(1, 4), rnd(-2, 2), rnd(.6, 1.2), .4, .05, w.look.orb, 1, 1.5, -1);
   if (state === 'title') { stateT = 0; state = 'titleKO'; return; }
+  if (state === 'show') { showKO(w); return; }
   if (state !== 'fight') return;
   state = 'ko'; stateT = 0; timeScale = .25; hitstop(.12);
   const winner = w.foe; winner.wins++;
@@ -3231,12 +3261,13 @@ function showFinal(t, best) {
   sfx.win();
 }
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-function showTitle() { if (state === 'free') leaveFree(); startDemo(); titleCard(); }
+function showTitle() { if (state === 'free') leaveFree(); if (state === 'show') leaveShow(); startDemo(); titleCard(); }
+document.getElementById('shExit').addEventListener('click', () => { hideCard(); showTitle(); });
 function titleCard() {
   const best = store.get();
   showCard(`<h1>枫原斗法</h1><div class="en">MAPLE DUEL</div>
     <p>秋天傍晚的高原上，三位巫师等着和你过招。<br>雷、火、冰、岩、风，先冻住它，再一把火烧化。</p>
-    <div class="btns"><button data-go="start">开始斗法</button><button class="ghost" data-go="free">自由探索</button><button class="ghost" data-go="help">怎么玩</button></div>
+    <div class="btns"><button data-go="start">开始斗法</button><button class="ghost" data-go="free">自由探索</button><button class="ghost" data-go="show">演武</button><button class="ghost" data-go="help">怎么玩</button></div>
     ${best.beaten ? `<div class="best">最好成绩：打赢 ${best.beaten} / ${RIVALS.length} 位${best.time ? ' · 通关最快 ' + fmt(best.time) : ''}</div>` : ''}`);
 }
 function showHelp(back = 'title') {
@@ -3251,6 +3282,7 @@ function showHelp(back = 'title') {
       <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风；火烧藤 = 燃藤（伤害 ×1.4，变烈焰）；旋风卷到被缠住的人 = 扯断藤，不掀飞</span></li>
       <li><b>G · V · B 大术</b><span>打人、挨打都攒「气」（蓝条下面那条金的），攒满一条才能念。念的时候站定不能动，挨一下就断。G 焚天阵：对手脚下浮出大阵，跟着他挪，最后半秒定住，然后火柱升起、整片炸开——先缠住或冻住再念最稳；V 积雷唤雨：天色压下来、暴雨六秒，雷一道道劈对手周围，落地前地上先亮圈；雨里的人「淋湿」，霜息一吹就冻，火很快熄；B 地爆天星：黑核飞到对手头顶，把周围的方块、石头连人一起拽上去裹成一颗球，困在球面上的人不停被挤，最后整颗球砸下来</span></li>
       <li><b>自由探索</b><span>没有对手，一座方块砌的村子随便拆：鼠标转视角（点一下画面锁定，Esc 暂停），准星在正中，瞄哪打哪。石头硬、木头脆还会着火，火顺着木头蔓延，下雨就灭；打掉承重的部分，上面整块塌下来。暂停菜单里能把村子重建</span></li>
+      <li><b>演武</b><span>标题页点「演武」，青岚对赤枭照剧本打一场给你看：试探、弹反、火旋风、冻结融化，三种大术轮番上，Esc 或左下角退出</span></li>
       <li><b>手机</b><span>左下摇杆走路，右下按钮施法，自动瞄准；自由探索里在右半边拖动转视角</span></li>
     </ul>
     <p class="credit">巫师模型 Animated Wizard、枫树 Maple Trees 均出自 Quaternius（巫师为 CC-BY 3.0，枫树为 CC0）</p>
@@ -3272,6 +3304,7 @@ card.addEventListener('click', e => {
   else if (g === 'retry') showRival();
   else if (g === 'resume') { togglePause(false); if (state === 'free' && !touch.on && !NOLOCK && !free.fallback) tryLock(); }
   else if (g === 'free') { hideCard(); startFree(); }
+  else if (g === 'show') startShow();
   else if (g === 'rebuild') { buildVillage(); togglePause(false); if (!touch.on && !NOLOCK && !free.fallback) tryLock(); }
   else if (g === 'pausemenu') pauseCard();
 });
@@ -3294,6 +3327,177 @@ function updatePips() {
   document.getElementById('eTitle').textContent = RIVALS[rivalIdx].title;
 }
 
+/* ============================================================ 演武：两位高手照剧本对打，导演镜头、慢动作、字幕 */
+// 青岚（蓝袍）对赤枭（红袍）。剧本按模拟时间排：哪一刻谁按什么键、镜头怎么切、字幕写什么；
+// 闪身、弹反、躲雷这类反应不写死时刻，看见法术飞来才按（show.rx），所以每次打出来大体一样、细节不同。
+// 演武里伤害打四折、终局前谁都留一口血，保证剧本走得完；最后一下地爆天星才放开。
+const SHOW_NAMES = { p: ['青岚', '游方巫师'], e: ['赤枭', '枫原之主'] };
+// 这些反应出现时放慢一下：[慢到几倍, 持续几秒（真实时间）]
+const SHOW_SLOW = { 弹反: [.22, .6], 火旋风: [.3, .8], 融化: [.2, .9], 碎冰: [.22, .7], 冻结: [.45, .45], 困住: [.4, .6], 扯断: [.4, .5] };
+const show = { t: 0, q: [], acts: [], rx: new Map(), shot: null, shotT: 0, cut: false, slowK: 1, slowT: 0, slowCd: 0, dmgK: .4, lethal: false, over: 0, card: false, capT: 0 };
+const showUi = { cap: document.getElementById('shCap'), p: document.getElementById('shP'), e: document.getElementById('shE') };
+const showDist = w => Math.hypot(w.foe.pos.x - w.pos.x, w.foe.pos.z - w.pos.z);
+const showAct = (w, dur, fn) => show.acts.push({ w, t: 0, dur, fn });
+const showAt = (dt, fn) => show.q.push({ t: show.t + dt, fn });
+const SH = {
+  move: (w, mx, mz, dur) => showAct(w, dur, it => { it.mx = mx; it.mz = mz; }),
+  bolt: w => showAct(w, STEP * .5, it => { it.fire = true; }), // 按一下就松：雷击
+  bolts: (w, n, gap) => { for (let k = 0; k < n; k++) showAt(k * gap, () => SH.bolt(w)); },
+  charge: (w, hold) => showAct(w, hold, it => { it.fire = true; }), // 按住蓄火，到时松手
+  frost: (w, dur) => showAct(w, dur, it => { it.frost = true; if (showDist(w) > 5.5) it.mz = 1; }), // 霜息够不着就边喷边往前压
+  close: (w, d, dur) => showAct(w, dur, it => { const l = showDist(w); if (l > d) { it.mz = 1; if (l > d + 5 && w.dashCd <= 0) it.dash = true; } }), // 走过去，远了就闪身贴
+  ward: (w, dur) => showAct(w, dur, it => { it.ward = true; }),
+  key: (w, k, mx = 0, mz = 0, up = false) => showAct(w, STEP * .5, it => { it[k] = true; if (mx || mz) { it.mx = mx; it.mz = mz; } if (up) it.up = true; }),
+};
+function shot(s, cut = true) { show.shot = s; show.shotT = show.t; show.cut = cut; }
+function cap(a, b, dur = 2.2) { showUi.cap.innerHTML = `<b>${a}</b>${b ? `<small>${b}</small>` : ''}`; showUi.cap.classList.add('on'); show.capT = dur; }
+function showSlow(k, dur) { show.slowK = k; show.slowT = dur; show.slowCd = dur + .9; }
+function showFloater(text) { const s = SHOW_SLOW[text]; if (s && show.slowCd <= 0 && !show.over) showSlow(s[0], s[1]); }
+
+// 剧本：[模拟秒, 动作]。p 青岚、e 赤枭
+function showScript() {
+  const p = P, e = E;
+  return [
+    [0, () => { shot({ k: 'orbit', a: 1.3, spd: .1, r: 15, h: 3.4, ly: 1.5 }); cap('演 武', `${SHOW_NAMES.p[0]} · ${SHOW_NAMES.p[1]}　对　${SHOW_NAMES.e[0]} · ${SHOW_NAMES.e[1]}`, 2.8); }],
+    // 一 试探：绕着圈互射雷击，一边闪、一边弹
+    [2.8, () => { shot({ k: 'over', w: p, side: 1, back: 6, h: 2.5 }); SH.move(p, 1, .3, 4.6); SH.move(e, 1, .3, 4.6); }],
+    [3.2, () => SH.bolts(p, 3, .34)],
+    [4.9, () => { shot({ k: 'over', w: e, side: -1, back: 6, h: 2.5 }); SH.bolts(e, 3, .3); }],
+    // 二 赤枭蓄满火球 → 青岚举盾弹反 → 赤枭往上闪过自己的火球
+    [7.2, () => { shot({ k: 'side', side: 1, h: 1.5, ly: 1.6 }); SH.charge(e, 1.35); SH.move(p, -1, 0, 1.7); show.rx.set(e, 'dodgeUp'); cap('蓄 火', '', 1.4); }],
+    // 三 青岚连闪两步贴上去，霜息罩住；赤枭被冻前一记冲击波把人掀开
+    [9.8, () => { shot({ k: 'over', w: p, side: -1, back: 5, h: 2.1 }, true); show.rx.set(e, 'dodge'); SH.close(p, 4.5, 1.4); }],
+    [11.2, () => { SH.frost(p, 1.2); show.rx.set(e, 'none'); }],
+    [12.2, () => { shot({ k: 'side', side: -1, h: 1.1, r: 7.5, ly: 1.8 }); SH.key(e, 'blast'); }],
+    // 四 青岚空中二段跳，往下补三发雷；赤枭举盾全挡
+    [12.6, () => SH.key(p, 'jump')],
+    [12.95, () => { SH.key(p, 'jump'); SH.bolts(p, 3, .24); SH.ward(e, 1.1); }],
+    // 五 赤枭甩藤，青岚一闪甩掉；青岚放旋风，紧跟一发火球卷进去成火旋风，追着赤枭跑
+    [14.6, () => { shot({ k: 'over', w: e, side: 1, back: 6, h: 2.3 }); show.rx.set(p, 'dodge'); SH.key(e, 'vine'); }],
+    [15.8, () => { shot({ k: 'over', w: p, side: 1, back: 7, h: 3.2 }); show.rx.set(e, 'none'); SH.key(p, 'gale'); }],
+    [15.97, () => SH.charge(p, .27)],
+    [16.5, () => { SH.move(e, -1, 0, 1.2); }],
+    [17.4, () => shot({ k: 'orbit', on: () => E.pos, a: 0, spd: .5, r: 7, h: 1.6, ly: 2.6 })],
+    // 六 赤枭落地反扑：闪到跟前霜息，把青岚冻住，再一发满蓄火球——融化
+    [19.4, () => { shot({ k: 'over', w: e, side: -1, back: 5.5, h: 2.2 }); show.rx.set(p, 'none'); SH.close(e, 4.5, 1); SH.move(p, -1, 0, 2.4); }],
+    [20.2, () => SH.frost(e, 2.4)],
+    [22.0, () => { shot({ k: 'side', side: 1, h: .9, r: 6.5, ly: 1.4 }); SH.charge(e, 1.0); }],
+    // 七 拉开距离，大术对决
+    [24.6, () => { p.qi = e.qi = QI_MAX; SH.key(p, 'dash', 0, -1); SH.key(e, 'dash', 0, -1); SH.move(p, 0, -1, 1); SH.move(e, 0, -1, 1); shot({ k: 'side', side: -1, h: 2.4, r: 15, ly: 1.8 }); show.rx.set(p, 'none'); show.rx.set(e, 'none'); }],
+    // 赤枭念焚天阵，阵追着青岚；锁死的一刻青岚闪出阵外
+    [25.9, () => { SH.key(e, 'array'); cap('焚天阵', `${SHOW_NAMES.e[0]} · 吟唱`, 2.4); shot({ k: 'top', on: () => P.pos, h: 14, z: 9 }); SH.ward(p, 1.6); }],
+    [27.75, () => { SH.key(p, 'dash', 1, 0); SH.move(p, 1, 0, 1.4); shot({ k: 'low', w: p, side: -1, fwd: -2.5, h: .5, look: () => (E.chant ? E.chant.pos : P.pos), ly: 1.2 }); }],
+    [28.75, () => SH.key(p, 'dash', 1, 0)],
+    // 青岚念积雷唤雨，雷一道道劈向赤枭，赤枭看着地上的光圈闪
+    [29.8, () => { SH.key(p, 'storm'); cap('积雷唤雨', `${SHOW_NAMES.p[0]} · 吟唱`, 3); shot({ k: 'orbit', on: () => P.pos, a: 2.2, spd: .22, r: 6, h: 1.2, ly: 3.2 }); SH.move(e, 1, 0, 3); }],
+    [32.9, () => { shot({ k: 'side', side: 1, h: 2, r: 14, ly: 3.2 }); show.rx.set(e, 'dodge'); SH.move(e, -1, .2, 3.2); }],
+    // 雨里的人一吹就冻：青岚闪近霜息，把淋湿的赤枭冻住
+    [35.0, () => { shot({ k: 'over', w: p, side: 1, back: 5.5, h: 2.2 }); show.rx.set(e, 'none'); SH.close(p, 4.5, 1.1); }],
+    [36.0, () => SH.frost(p, 1.0)],
+    // 终 地爆天星：黑核升空，冻住的赤枭化冻也跑不掉，连石头一起裹进球里，砸下来
+    [37.1, () => { p.qi = QI_MAX; SH.key(p, 'tensei'); cap('地爆天星', `${SHOW_NAMES.p[0]} · 吟唱`, 2.4); shot({ k: 'orbit', on: () => P.pos, a: 0, spd: .35, r: 5, h: .7, ly: 2.2 }); }],
+    [38.7, () => shot({ k: 'orbit', on: () => (tensei.on ? tensei.center.clone().setY(2) : E.pos), a: 4, spd: .18, r: 15, h: 3, ly: 5 })],
+    [41.4, () => { show.lethal = true; show.dmgK = 2.2; shot({ k: 'low', w: p, side: -.8, fwd: -6.5, h: 1.1, look: () => (tensei.on ? tensei.center.clone() : E.pos.clone()), ly: 0 }); }],
+    [45, () => { if (!E.dead) { show.lethal = true; hurt(E, 999, null, P); } }], // 万一赤枭从球里溜了，剧本也得收尾
+  ];
+}
+
+function startShow() {
+  if (state === 'free') leaveFree();
+  hideCard(); hideBanner();
+  state = 'show'; paused = false; timeScale = 1; rivalIdx = 2; setLooks(); resetRound();
+  P.ai = null; E.ai = null; P.qi = E.qi = 40;
+  P.pos.set(0, 0, 9); E.pos.set(0, 0, -9);
+  Object.assign(show, { t: 0, acts: [], shot: null, shotT: 0, cut: true, slowK: 1, slowT: 0, slowCd: 0, dmgK: .4, lethal: false, over: 0, card: false, capT: 0 });
+  show.q = showScript().map(([t, fn]) => ({ t, fn }));
+  show.rx = new Map([[P, 'parry'], [E, 'dodge']]);
+  document.getElementById('shEn').textContent = SHOW_NAMES.e[0]; document.getElementById('shEt').textContent = SHOW_NAMES.e[1];
+  showUi.cap.classList.remove('on');
+  document.body.classList.remove('hud', 'playing'); document.body.classList.add('show');
+}
+function leaveShow() { document.body.classList.remove('show'); showUi.cap.classList.remove('on'); timeScale = 1; }
+function showKO(w) {
+  show.over = .001; showSlow(.18, 1.6);
+  // 镜头慢慢退到倒下的人外侧绕，把赢家和一地碎石一起框进来
+  const c = w.pos.clone().setY(0), a0 = Math.atan2(w.foe.pos.z - c.z, w.foe.pos.x - c.x) + .7;
+  shot({ k: 'orbit', on: () => c, a: a0, spd: .08, r: 11, h: 2.6, ly: 1.1, damp: 1.6 }, false);
+  const win = w === E ? SHOW_NAMES.p[0] : SHOW_NAMES.e[0];
+  setTimeout(() => { if (state === 'show') cap(`${win} 胜`, '演 武 终', 9); }, 400);
+}
+// 看见法术飞来：parry 掐着点举盾弹回去；dodge 往侧面闪；dodgeUp 往上闪；雷雨的光圈落在脚边也闪开
+function showReact(w) {
+  const mode = show.rx.get(w), it = w.intent;
+  if (!mode || mode === 'none' || w.dead || w.chant || w.frozen > 0 || w.held > 0 || w.rooted > 0) return;
+  const c = chest(w), key = 'seen' + w.id, rel = new V3();
+  for (const p of projs) {
+    if (p.dead || p.owner === w || p[key]) continue;
+    rel.copy(c).sub(p.pos); if (p.type === 'gale') rel.y = 0;
+    const vv = p.vel.lengthSq(); if (vv < 1) continue;
+    const tti = rel.dot(p.vel) / vv; if (tti < 0) continue;
+    const miss = rel.clone().addScaledVector(p.vel, -tti).length();
+    if (miss > (p.type === 'gale' ? SPELL.gale.r + 1 : 1.5 + p.r)) continue;
+    if (mode === 'parry' && p.type !== 'gale') { if (tti < .17) { p[key] = true; SH.ward(w, .38); } continue; }
+    if (tti < (p.type === 'gale' ? .42 : .26) && w.dashCd <= 0) {
+      p[key] = true;
+      const side = Math.sign(rel.clone().addScaledVector(p.vel, -tti).dot(w.right)) || 1;
+      it.dash = true; it.mx = side; it.mz = 0; if (mode === 'dodgeUp') it.up = true;
+    }
+  }
+  if (storm.on && storm.owner === w.foe) for (const wn of storm.warns) {
+    if (wn[key] || wn.t < .12 || w.dashCd > 0) continue;
+    const dx = w.pos.x - wn.pos.x, dz = w.pos.z - wn.pos.z; if (Math.hypot(dx, dz) > SPELL.storm.r + .7) continue;
+    wn[key] = true; it.dash = true; it.mx = Math.sign(dx * w.right.x + dz * w.right.z) || 1; it.mz = Math.sign(dx * w.fwd.x + dz * w.fwd.z) * .5;
+  }
+}
+function stepShow(dt) {
+  show.t += dt; show.slowCd -= dt;
+  if (show.q.length) { const due = show.q.filter(e => e.t <= show.t); if (due.length) { show.q = show.q.filter(e => e.t > show.t); for (const e of due) e.fn(); } }
+  for (const w of [P, E]) {
+    const it = w.intent = blankIntent(), foe = w.foe, fc = chest(foe);
+    const spd = w.charging && w.chargeT > SPELL.fire.minHold ? SPELL.fire.speed : SPELL.bolt.speed;
+    it.aim.copy(fc).addScaledVector(new V3(foe.vel.x, 0, foe.vel.z), fc.distanceTo(orbPos(w)) / spd * .8);
+    w.mana = MANA_MAX;
+  }
+  for (const a of show.acts) { a.fn(a.w.intent, a.t, dt); a.t += dt; }
+  show.acts = show.acts.filter(a => a.t < a.dur);
+  for (const w of [P, E]) { const r = Math.hypot(w.pos.x, w.pos.z); if (r > 10) { const it = w.intent, k = smooth(10, 16, r) * 1.4, ix = -w.pos.x / r, iz = -w.pos.z / r; // 别打到场边去
+    it.mx = clamp(it.mx + (ix * w.right.x + iz * w.right.z) * k, -1, 1); it.mz = clamp(it.mz + (ix * w.fwd.x + iz * w.fwd.z) * k, -1, 1); } }
+  showReact(P); showReact(E);
+  stepWorld(dt);
+  if (show.capT > 0) { show.capT -= dt; if (show.capT <= 0) showUi.cap.classList.remove('on'); }
+  showUi.p.style.transform = `scaleX(${Math.max(0, P.hp) / HP_MAX})`; showUi.e.style.transform = `scaleX(${Math.max(0, E.hp) / HP_MAX})`;
+  if (show.over) {
+    show.over += dt;
+    if (show.over > 3.2 && !show.card) { show.card = true; showCard(`<div class="kicker">演 武</div><h2>${E.dead ? SHOW_NAMES.p[0] : SHOW_NAMES.e[0]} 胜</h2><div class="btns"><button data-go="show">再看一遍</button><button class="ghost" data-go="title">回到标题</button></div>`); }
+  }
+}
+// 导演镜头：orbit 绕某点转；over 从某人肩后看对手；side 两人连线的侧面平视；low 贴地仰拍；top 高处俯视
+function showCamera(dt) {
+  const s = show.shot || { k: 'orbit' }, t = show.t - show.shotT;
+  const mid = P.pos.clone().add(E.pos).multiplyScalar(.5), span = Math.hypot(P.pos.x - E.pos.x, P.pos.z - E.pos.z);
+  const want = new V3(), look = new V3();
+  if (s.k === 'orbit') {
+    const c = s.on ? s.on() : mid, a = (s.a || 0) + t * (s.spd ?? .15), r = s.r ?? clamp(span * .6 + 5, 8, 18);
+    want.set(c.x + Math.cos(a) * r, (s.h ?? 3) + Math.sin(t * .4) * .3, c.z + Math.sin(a) * r); look.copy(c); look.y = s.ly ?? 1.2;
+  } else if (s.k === 'over') {
+    const w = s.w; want.copy(w.pos).addScaledVector(w.fwd, -(s.back ?? 5.5)).addScaledVector(w.right, 1.6 * (s.side ?? 1)); want.y = w.pos.y * .6 + (s.h ?? 2.5);
+    look.copy(w.foe.pos).lerp(w.pos, .2); look.y = lerp(w.pos.y, w.foe.pos.y, .6) + 1.1;
+  } else if (s.k === 'side') {
+    const dx = E.pos.x - P.pos.x, dz = E.pos.z - P.pos.z, l = Math.hypot(dx, dz) || 1, sd = s.side ?? 1, r = s.r ?? span * .75 + 4;
+    want.set(mid.x - dz / l * r * sd, s.h ?? 1.6, mid.z + dx / l * r * sd); look.copy(mid); look.y = (s.ly ?? 1.3) + Math.max(P.pos.y, E.pos.y) * .5;
+  } else if (s.k === 'low') {
+    const w = s.w; want.copy(w.pos).addScaledVector(w.fwd, s.fwd ?? 3).addScaledVector(w.right, (s.side ?? 1) * 3.4); want.y = s.h ?? .45;
+    look.copy(s.look ? s.look() : mid); look.y += s.ly ?? 1;
+  } else if (s.k === 'top') {
+    const c = s.on ? s.on() : mid; want.set(c.x + 2, s.h ?? 16, c.z + (s.z ?? 9)); look.copy(c);
+  }
+  want.y = Math.max(want.y, .3);
+  if (show.cut) { camS.pos.copy(want); camS.look.copy(look); show.cut = false; return; }
+  const k = s.damp ?? 3.2;
+  camS.pos.x = damp(camS.pos.x, want.x, k, dt); camS.pos.y = damp(camS.pos.y, want.y, k, dt); camS.pos.z = damp(camS.pos.z, want.z, k, dt);
+  camS.look.x = damp(camS.look.x, look.x, k * 1.8, dt); camS.look.y = damp(camS.look.y, look.y, k * 1.8, dt); camS.look.z = damp(camS.look.z, look.z, k * 1.8, dt);
+}
+
 /* ============================================================ 主循环 */
 function step(dt) {
   if (state === 'count') {
@@ -3306,6 +3510,7 @@ function step(dt) {
   } else if (state === 'title' || state === 'titleKO') {
     aiIntent(P, dt); aiIntent(E, dt);
     if (state === 'titleKO') { stateT += dt; if (stateT > 2.5) { const rv = (rivalIdx + 1) % RIVALS.length; rivalIdx = rv; setLooks(); resetRound(); P.ai = makeAI(DEMO_AI); E.ai = makeAI(RIVALS[rv].ai); P.pos.set(3, 0, 6); E.pos.set(-3, 0, -6); state = 'title'; } }
+  } else if (state === 'show') { stepShow(dt); return;
   } else if (state === 'ko') {
     stateT += dt; if (E.ai) aiIntent(E, dt); P.intent = blankIntent(); P.intent.aim.copy(chest(E));
     if (stateT > .55) afterKO();
@@ -3415,6 +3620,7 @@ function frame(now) {
   let sdt = rdt * timeScale;
   if (hitstopT > 0) { hitstopT -= rdt; sdt = rdt * .06; }
   if (state === 'ko') { timeScale = damp(timeScale, 1, 1.2, rdt); }
+  if (state === 'show') { if (show.slowT > 0) { show.slowT -= rdt; timeScale = damp(timeScale, show.slowK, 14, rdt); } else timeScale = damp(timeScale, 1, 3, rdt); } // 演武的慢动作
   if (village.slow > 0) { village.slow -= rdt; if (village.slow <= 0) timeScale = 1; }
   if (state === 'free' && free.fallback && !paused && mouse.seen) { const dz = v => Math.sign(v) * Math.max(0, Math.abs(v) - .12) / .38; free.yaw -= dz(mouse.x / innerWidth - .5) * 2.4 * rdt; free.pitch = clamp(free.pitch + dz(mouse.y / innerHeight - .5) * 1.6 * rdt, -.6, 1.15); }
   acc += sdt; let n = 0;
@@ -3511,9 +3717,10 @@ resize();
 startDemo();
 warmUp();
 if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mute').style.display = 'none'; }
+else if (Q.has('show')) startShow(); // ?show 直接进演武
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei };
+window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
 </script>
 </body>
 </html>
