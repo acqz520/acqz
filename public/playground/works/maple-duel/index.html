@@ -2994,9 +2994,12 @@ const sfx = {
 function toggleMute() {
   muted = !muted; if (master) master.gain.value = muted ? 0 : .8; if (muted) sfx.chargeStop();
   document.getElementById('muteIco').innerHTML = muted ? '<path d="M4 9h4l5-4v14l-5-4H4zM17 9l4 6M21 9l-4 6"/>' : '<path d="M4 9h4l5-4v14l-5-4H4zM17 8.5a5 5 0 0 1 0 7M19.5 6a8.5 8.5 0 0 1 0 12"/>';
+  try { localStorage.setItem('maple-duel-mute', muted ? '1' : '0'); } catch (_) {} // 静音状态记住，下次打开还是静音
 }
 document.getElementById('mute').addEventListener('click', () => { audioInit(); toggleMute(); });
-muted = !muted; toggleMute();
+// 开局静音与否：?mute 强制静音，否则按上次的选择
+let mute0 = Q.has('mute'); try { if (!mute0) mute0 = localStorage.getItem('maple-duel-mute') === '1'; } catch (_) {}
+muted = !mute0; toggleMute();
 
 /* ============================================================ 镜头、震动、浮字 */
 const camS = { pos: new V3(0, 6, 22), look: new V3(), shake: 0, orbit: 0 };
