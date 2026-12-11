@@ -1300,7 +1300,7 @@ function stepGale(p, dt) {
 function killProj(p) { p.dead = true; scene.remove(p.mesh); p.mesh.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.userData.keep) return; if (o.material) o.material.dispose(); if (o.geometry && o.type === 'Mesh') o.geometry.dispose(); }); }
 function sparks(pos, hex, n = 14, sp = 6) { for (let i = 0; i < n; i++) fx.emit(pos.x, pos.y, pos.z, rnd(-sp, sp), rnd(-sp * .4, sp), rnd(-sp, sp), rnd(.2, .45), .35, .05, hex, 1, 5, 6); }
 
-function explode(pos, radius, dmg, owner, kb, big = 1) {
+function explode(pos, radius, dmg, owner, kb, big = 1, glow = true) { // glow=false：不要大光球和地面光环（陨石落地有自己的火团）
   const c = new V3(), dir = new V3();
   for (const w of [P, E]) {
     if (w === owner || w.dead) continue;
@@ -1318,8 +1318,8 @@ function explode(pos, radius, dmg, owner, kb, big = 1) {
   for (let i = 0; i < n; i++) { const v = new V3(rnd(-1, 1), rnd(-.3, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(2, 9) * Math.sqrt(big));
     fx.emit(pos.x, pos.y, pos.z, v.x, v.y, v.z, rnd(.35, .8), rnd(.6, 1.4) * big, .1, i % 3 ? 0xff8a30 : 0xffe0a0, 1, 3.5, -1); }
   for (let i = 0; i < n / 3; i++) dust.emit(pos.x + rnd(-.5, .5), pos.y + rnd(0, .5), pos.z + rnd(-.5, .5), rnd(-2, 2), rnd(.5, 2.5), rnd(-2, 2), rnd(.8, 1.5), .5 * big, 1.6 * big, 0x8a6a58, .32, 1.8, -.4);
-  fx.emit(pos.x, pos.y, pos.z, 0, 0, 0, .25, radius * 1.4, radius * 2.6, 0xffc070, 1);
-  ringFx(pos, radius, 0xffb060);
+  // 大光球抬到离地半个半径以上，免得下半截被地面切掉成一个半圆
+  if (glow) { fx.emit(pos.x, Math.max(pos.y, radius * .5), pos.z, 0, 0, 0, .25, radius * 1.1, radius * 2, 0xffc070, .8); ringFx(pos, radius, 0xffb060); }
   flash.position.copy(pos); flash.color.set(0xff9a40); flash.intensity = 60 * big;
   sfx.boom(pos, big); shake(.35 * big, pos);
 }
@@ -1503,16 +1503,50 @@ function firePillar(p, k = 1) {
   sfx.pillar(p); shake(.18, p);
 }
 function updatePillars(dt) { for (let i = pillars.length - 1; i >= 0; i--) { const q = pillars[i]; q.t += dt; const k = q.t / q.life; q.m.scale.set(1 + k * .4, Math.min(1, k * 5), 1 + k * .4); q.m.position.y = q.h / 2 * q.m.scale.y; q.m.material.opacity = .95 * (1 - smooth(.35, 1, k)); if (k >= 1) { scene.remove(q.m); q.m.geometry.dispose(); q.m.material.dispose(); pillars.splice(i, 1); } } }
-// 爆炸的火球穹顶：一个球从地里鼓出来、变大变淡，再冒一股黑烟
+// 爆炸火团：几颗被噪声推得坑坑洼洼的球挤在一起（不是一个规整的半球），表面按翻滚的噪声查火的色带；
+// 一边往上滚一边冷下来，白热→橙红→黑烟，噪声低的地方先被吃掉，最后整团散成烟。再冒一股黑烟粒子接着往上走
+const BLAST_GEO = new THREE.IcosahedronGeometry(1, 5);
+function blastMat(warm) {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uAge: { value: 0 }, uTime: clockU, uSeed: { value: Math.random() * 50 }, uWarm: { value: warm ? 1 : 0 } },
+    vertexShader: `uniform float uAge,uTime,uSeed; varying vec3 vP,vN,vV; ${NOISE_GLSL}
+      void main(){
+        vec3 q=position*1.7+vec3(uSeed,-uAge*2.2,uSeed*.5);
+        float n=fbm3(q); vec3 p=position*(1.+(n-.5)*.75);
+        vec4 w=modelMatrix*vec4(p,1.); vP=position*1.6+vec3(uSeed); vN=normalize(mat3(modelMatrix)*normal); vV=normalize(cameraPosition-w.xyz);
+        gl_Position=projectionMatrix*viewMatrix*w; }`,
+    fragmentShader: `uniform float uAge,uWarm; varying vec3 vP,vN,vV; ${NOISE_GLSL}
+      void main(){
+        float n=fbm3(vP*1.2+vec3(0.,-uAge*3.,0.)), n2=fbm3(vP*3.2+vec3(uAge*2.,0.,0.)), nn=n*.7+n2*.3;
+        float face=clamp(dot(normalize(vN),vV),0.,1.);
+        float heat=clamp(nn*1.6-.4+face*.3-uAge*1.9+.42-uWarm*.06,0.,1.);
+        vec3 smoke=vec3(.075,.065,.06)*(.55+nn*.9);
+        vec3 c=mix(smoke,fireRamp(heat)*1.35,smoothstep(.1,.38,heat));
+        float a=smoothstep(uAge*1.1-.08,uAge*1.1+.1,nn+face*.22)*(1.-uAge*uAge*uAge)*smoothstep(0.,.08,uAge+.02);
+        if(a<.01) discard;
+        gl_FragColor=vec4(c,a); }`,
+  });
+}
 const domes = [];
 function fireDome(c, r, warm = false) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: warm ? 0xc04010 : 0xff9a40, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .95 }));
-  m.position.set(c.x, .2, c.z); m.scale.setScalar(.2); scene.add(m); domes.push({ m, t: 0, life: .55, r });
-  const m2 = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: warm ? 0xff8a30 : 0xffe0a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .9 }));
-  m2.position.set(c.x, .2, c.z); m2.scale.setScalar(.2); scene.add(m2); domes.push({ m: m2, t: 0, life: .32, r: r * .6 });
+  const n = r > 3 ? 6 : 4;
+  for (let i = 0; i < n; i++) {
+    const main = i === 0, sz = main ? r * .42 : r * rnd(.2, .32), a = rnd(6.28), off = main ? 0 : r * rnd(.15, .4);
+    const m = new THREE.Mesh(BLAST_GEO, blastMat(warm)); m.rotation.set(rnd(6.28), rnd(6.28), rnd(6.28));
+    m.position.set(c.x + Math.cos(a) * off, sz * (main ? .5 : rnd(.6, 1.1)), c.z + Math.sin(a) * off); m.scale.setScalar(.01); scene.add(m);
+    domes.push({ m, t: -(main ? 0 : rnd(0, .12)), life: (main ? 1.4 : rnd(.9, 1.3)) * (r > 3 ? 1.3 : 1), sz, y0: m.position.y, rise: sz * rnd(.6, 1.1) });
+  }
   for (let i = 0; i < 70; i++) { const a = rnd(6.28), rr = rnd(0, r * .6); dust.emit(c.x + Math.cos(a) * rr, rnd(.5, 2), c.z + Math.sin(a) * rr, Math.cos(a) * rnd(.5, 2), rnd(3, 7), Math.sin(a) * rnd(.5, 2), rnd(1.6, 2.8), .9, 3.2, i % 3 ? 0x2a1c16 : 0x6a4a3a, .55, 1.1, -.6); }
 }
-function updateDomes(dt) { for (let i = domes.length - 1; i >= 0; i--) { const q = domes[i]; q.t += dt; const k = q.t / q.life, e = 1 - (1 - k) * (1 - k); q.m.scale.set(q.r * e, q.r * e * .8, q.r * e); q.m.position.y = .2 + q.r * e * .15; q.m.material.opacity = .95 * (1 - k * k); if (k >= 1) { scene.remove(q.m); q.m.geometry.dispose(); q.m.material.dispose(); domes.splice(i, 1); } } }
+function updateDomes(dt) {
+  for (let i = domes.length - 1; i >= 0; i--) {
+    const q = domes[i]; q.t += dt; if (q.t < 0) continue;
+    const k = Math.min(1, q.t / q.life), e = 1 - Math.pow(1 - k, 3);
+    q.m.scale.setScalar(q.sz * (.3 + .7 * e)); q.m.position.y = q.y0 + q.rise * k * k; q.m.material.uniforms.uAge.value = k;
+    if (k >= 1) { scene.remove(q.m); q.m.material.dispose(); domes.splice(i, 1); }
+  }
+}
 function scorch(c, r) { const m = groundDisc(SOFT, 0x000000, r, .7); m.material.blending = THREE.NormalBlending; m.material.color.set(0x1a0c08); m.position.set(c.x, .05, c.z); m.renderOrder = 4; fadeOut(m, 12, .7); }
 function castArray(w, pos) {
   const S = SPELL.array, c = pos.clone().setY(0);
@@ -1522,23 +1556,23 @@ function castArray(w, pos) {
   pts.forEach((p, i) => after(i * .07, () => meteor(p, .55, 70, hit => { meteorHit(hit, 1.6); blastBlocks(hit.clone().setY(hit.y + .8), 1.8, 14, 'fire', w); }, 1, away)));
   sfx.arrayRise(c);
   const land = () => {
-    noQi = true; explode(c.clone().setY(.6), S.r, S.dmg, w, S.kb, 2.6); noQi = false;
+    noQi = true; explode(c.clone().setY(.6), S.r, S.dmg, w, S.kb, 2.6, false); noQi = false;
     if (state === 'show') showSlow(.28, 1.5); // 演武里焚天阵炸开的一瞬放慢
-    fireDome(c, S.r, true); ringFx(c, S.r * 1.3, 0xff7030);
+    fireDome(c, S.r, true);
     // 蘑菇云：一柱黑烟往上冲，顶上摊开
     for (let i = 0; i < 60; i++) { const a = rnd(6.28), rr = rnd(0, 1.5), top = i > 36; dust.emit(c.x + Math.cos(a) * rr, rnd(.5, 2), c.z + Math.sin(a) * rr, Math.cos(a) * (top ? rnd(2, 5) : rnd(.2, 1)), top ? rnd(9, 13) : rnd(4, 12), Math.sin(a) * (top ? rnd(2, 5) : rnd(.2, 1)), rnd(2.8, 4.2), 1.6, top ? 6 : 4, i % 3 ? 0x1e1816 : 0x3a2e28, .8, top ? 1.1 : .8, -.2); } scorch(c, S.r * .95); hitstop(.1); shake(.9, c); flash.intensity = 160; flashScreen(.28, 0xffc080);
-    for (let i = 0; i < 160; i++) { const a = rnd(6.28), r = rnd(0, S.r); fx.emit(c.x + Math.cos(a) * r, rnd(0, .5), c.z + Math.sin(a) * r, rnd(-1, 1), rnd(3, 10), rnd(-1, 1), rnd(.6, 1.3), rnd(.4, .9), .1, i % 3 ? 0xff7a28 : 0xffd070, 1, 1.2, -2); }
+    for (let i = 0; i < 160; i++) { const a = rnd(6.28), r = rnd(0, S.r); fx.emit(c.x + Math.cos(a) * r, rnd(.5, 1), c.z + Math.sin(a) * r, rnd(-1, 1), rnd(3, 10), rnd(-1, 1), rnd(.6, 1.3), rnd(.2, .45), .05, i % 3 ? 0xff7a28 : 0xffd070, 1, 1.2, -2); }
     for (let i = 0; i < 50; i++) { const a = rnd(6.28), r = rnd(0, S.r); dust.emit(c.x + Math.cos(a) * r, .3, c.z + Math.sin(a) * r, Math.cos(a) * rnd(1, 4), rnd(1, 4), Math.sin(a) * rnd(1, 4), rnd(1, 2), .6, 2.4, 0x4a3028, .5, 1.5, -.3); }
     sfx.arrayBoom(c);
-    for (let k = 1; k <= 12; k++) after(k * .2, () => { for (let i = 0; i < 10; i++) { const a = rnd(6.28), r = rnd(0, S.r * .9); fx.emit(c.x + Math.cos(a) * r, .1, c.z + Math.sin(a) * r, 0, rnd(1.5, 3.5), 0, rnd(.5, 1), .3, .05, 0xff8a30, .8, 1, -1.5); } });
+    for (let k = 1; k <= 12; k++) after(k * .2, () => { for (let i = 0; i < 10; i++) { const a = rnd(6.28), r = rnd(0, S.r * .9); fx.emit(c.x + Math.cos(a) * r, .45, c.z + Math.sin(a) * r, rnd(-.3, .3), rnd(1.5, 3.5), rnd(-.3, .3), rnd(.5, 1), .14, .03, 0xff8a30, .9, 1, -1.5); } });
   };
   meteor(c, 1.5, 68, land, 1.25, away);
 }
 // 小陨石落地：一团火鼓起来、火星四溅、焦痕
 function meteorHit(hit, r) {
   fireDome(hit, r * .7, true);
-  for (let i = 0; i < 16; i++) dust.emit(hit.x + rnd(-.6, .6), hit.y + rnd(.5, 1.5), hit.z + rnd(-.6, .6), rnd(-.8, .8), rnd(2.5, 6), rnd(-.8, .8), rnd(2, 3.4), 1, 3.4, i % 2 ? 0x1e1816 : 0x2e2622, .75, 1.3, -.4); ringFx(hit, r * 1.3, 0xffb060); if (hit.y < .3) scorch(hit, r * .7);
-  for (let i = 0; i < 26; i++) fx.emit(hit.x, hit.y + .2, hit.z, rnd(-5, 5), rnd(2, 8), rnd(-5, 5), rnd(.4, .9), .5, .08, i % 2 ? 0xff7a28 : 0xffd080, 1, 1.5, -4);
+  for (let i = 0; i < 16; i++) dust.emit(hit.x + rnd(-.6, .6), hit.y + rnd(.5, 1.5), hit.z + rnd(-.6, .6), rnd(-.8, .8), rnd(2.5, 6), rnd(-.8, .8), rnd(2, 3.4), 1, 3.4, i % 2 ? 0x1e1816 : 0x2e2622, .75, 1.3, -.4); if (hit.y < .3) scorch(hit, r * .7);
+  for (let i = 0; i < 26; i++) fx.emit(hit.x, hit.y + .7, hit.z, rnd(-5, 5), rnd(2, 8), rnd(-5, 5), rnd(.4, .9), .3, .05, i % 2 ? 0xff7a28 : 0xffd080, 1, 1.5, -4);
   for (let i = 0; i < 10; i++) dust.emit(hit.x, hit.y + .3, hit.z, rnd(-2, 2), rnd(1, 3), rnd(-2, 2), rnd(1, 1.8), .6, 2.2, 0x3a2a24, .4, 1.2, -.3);
   flash.position.set(hit.x, hit.y + 2, hit.z); flash.color.set(0xff8a30); flash.intensity = Math.max(flash.intensity, 70);
   sfx.pillar(hit); shake(.2, hit);
@@ -2233,10 +2267,10 @@ function cloudMaterial() {
   CLOUD_NOISE = CLOUD_NOISE || cloudNoise3D();
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.BackSide,
-    uniforms: { uTime: clockU, uCover: { value: 0 }, uFlash: { value: 0 }, uFlashPos: { value: new V3() }, uFl2: { value: 0 }, uFl2Pos: { value: new V3() }, uCenter: { value: new V3() }, uR: { value: CLOUD_R }, uNoise: { value: CLOUD_NOISE }, uSun: { value: SUN_DIR }, uSteps: { value: LOW ? 22 : 40 } },
+    uniforms: { uTime: clockU, uCover: { value: 0 }, uFlash: { value: 0 }, uFlashPos: { value: new V3() }, uFl2: { value: 0 }, uFl2Pos: { value: new V3() }, uFl3: { value: 0 }, uFl3Pos: { value: new V3() }, uCenter: { value: new V3() }, uR: { value: CLOUD_R }, uNoise: { value: CLOUD_NOISE }, uSun: { value: SUN_DIR }, uSteps: { value: LOW ? 22 : 40 } },
     vertexShader: `varying vec3 vW; void main(){ vec4 w=modelMatrix*vec4(position,1.); vW=w.xyz; gl_Position=projectionMatrix*viewMatrix*w; }`,
     fragmentShader: `precision highp sampler3D;
-      uniform sampler3D uNoise; uniform float uTime,uCover,uFlash,uFl2,uR,uSteps; uniform vec3 uFlashPos,uFl2Pos,uCenter,uSun; varying vec3 vW;
+      uniform sampler3D uNoise; uniform float uTime,uCover,uFlash,uFl2,uFl3,uR,uSteps; uniform vec3 uFlashPos,uFl2Pos,uFl3Pos,uCenter,uSun; varying vec3 vW;
       float cov(){ return uR*clamp(uCover*1.25,0.,1.)+.001; }
       // 这点的云密度：包络（云底平、云顶中间高四周低、外圈收边）减去噪声侵蚀
       float dens(vec3 p, float R){
@@ -2273,7 +2307,7 @@ function cloudMaterial() {
             c+=vec3(.5,.5,.53)*lt*(.25+.75*hg)*pw;                                   // 天光和太阳透过上面的云照下来
             c+=vec3(.55,.42,.3)*lt*sunV*.6;                                         // 对着太阳的薄边泛暖
             c+=vec3(.75,.85,1.1)*uFlash*exp(-distance(p,uFlashPos)/7.)*2.2;         // 闪电在云里亮
-            c+=vec3(.62,.72,1.15)*uFl2*exp(-distance(p,uFl2Pos)/4.5)*3.6;              // 云中闪：不落地的雷光，一团团在云里跳
+            c+=vec3(.62,.72,1.15)*(uFl2*exp(-distance(p,uFl2Pos)/5.5)+uFl3*exp(-distance(p,uFl3Pos)/5.5))*7.;              // 云中闪：不落地的雷光，一团团在云里跳
             float a=1.-exp(-d*dt*1.3);
             col+=T*a*c; T*=1.-a;
           }
@@ -2309,19 +2343,20 @@ function updateCloud(rdt) {
   cloudFit(c); cloudFlicker(c, rdt);
   if (!want && u.uCover.value < .02) c.visible = false;
 }
-// 云中闪：云够厚时隔一会儿在云里随便一处闪一阵，一阵两到五下、亮了马上暗，偶尔挨着上一阵的位置接着闪（雷光在云里窜）
+// 云中闪：两路各自独立地在云里随便一处闪一阵，一阵两到六下、亮了马上暗，常常挨着上一处接着闪（雷光在云里窜），两路会叠在一起
 function cloudFlicker(c, rdt) {
-  const u = c.material.uniforms, F = c.userData.flk || (c.userData.flk = { wait: 1, t: 0, hits: [], pos: new V3() });
-  F.t += rdt; let v = 0;
-  for (const [at, amp] of F.hits) if (F.t >= at) v += amp * Math.exp(-(F.t - at) * 16);
-  u.uFl2.value = v;
-  if (!c.userData.want || u.uCover.value < .45) return;
-  if ((F.wait -= rdt) > 0) return;
-  const R = u.uR.value * u.uCover.value * .8, near = F.hits.length && Math.random() < .4;
-  if (near) F.pos.add(_a.set(rnd(-5, 5), rnd(-.5, .8), rnd(-5, 5))); else { const a = rnd(6.28), r = R * Math.sqrt(Math.random()); F.pos.set(c.position.x + Math.cos(a) * r, rnd(11.3, 13.8), c.position.z + Math.sin(a) * r); }
-  u.uFl2Pos.value.copy(F.pos);
-  F.t = 0; F.hits = []; let at = 0; for (let i = 0, n = 2 + Math.floor(rnd(4)); i < n; i++) { F.hits.push([at, rnd(.45, 1.15)]); at += rnd(.04, .16); }
-  F.wait = near ? rnd(.12, .4) : rnd(.5, 2.4);
+  const u = c.material.uniforms, chans = c.userData.flk || (c.userData.flk = [0, 1].map(k => ({ wait: .3 + k * .5, t: 0, hits: [], pos: new V3(), u: k ? 'uFl3' : 'uFl2' })));
+  for (const F of chans) {
+    F.t += rdt; let v = 0;
+    for (const [at, amp] of F.hits) if (F.t >= at) v += amp * Math.exp(-(F.t - at) * 14);
+    u[F.u].value = v; u[F.u + 'Pos'].value.copy(F.pos);
+    if (!c.userData.want || u.uCover.value < .4) continue;
+    if ((F.wait -= rdt) > 0) continue;
+    const R = u.uR.value * u.uCover.value * .8, near = F.hits.length && Math.random() < .55;
+    if (near) F.pos.add(_a.set(rnd(-6, 6), rnd(-.5, .8), rnd(-6, 6))); else { const a = rnd(6.28), r = R * Math.sqrt(Math.random()); F.pos.set(c.position.x + Math.cos(a) * r, rnd(11.3, 13.8), c.position.z + Math.sin(a) * r); }
+    F.t = 0; F.hits = []; let at = 0; for (let i = 0, n = 2 + Math.floor(rnd(5)); i < n; i++) { F.hits.push([at, rnd(.6, 1.4)]); at += rnd(.03, .13); }
+    F.wait = near ? rnd(.06, .25) : rnd(.2, 1.1);
+  }
 }
 // 打闪：at 是闪电从云里出来的位置，不给就在云里随便挑一处
 function cloudFlash(a = 1, at = null) {
@@ -3931,7 +3966,7 @@ function warmUp() {
   for (const mat in MATS) { const m = new THREE.InstancedMesh(GEO.cube, blockMaterial(mat), 1); m.setColorAt(0, new THREE.Color(0xffffff)); m.setMatrixAt(0, new THREE.Matrix4()); add(m); }
   const d = new THREE.InstancedMesh(debris.mesh.geometry, debris.mesh.material, 1); d.setColorAt(0, new THREE.Color(0xffffff)); d.setMatrixAt(0, new THREE.Matrix4()); add(d);
   // 火球、乌云、雷电
-  add(makeFireball(.5)); add(makeMeteor(.5, 1)); add(makeCloudMesh()); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
+  add(makeFireball(.5)); add(makeMeteor(.5, 1)); add(new THREE.Mesh(BLAST_GEO, blastMat(true))); add(makeCloudMesh()); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
   // 巫师身上平时藏着的东西（护盾、冰壳、藤缚、光球）也各画一遍
   if (P) P.m.root.traverse(o => { if (!o.material || o.isSprite) return; add(new THREE.Mesh(o.geometry, o.material)); });
   g.traverse(o => { if (o.material) PINNED.push(o.material); });
