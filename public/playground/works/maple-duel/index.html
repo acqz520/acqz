@@ -1725,7 +1725,7 @@ function strike(pos, owner, mult = 1, from = null) {
   sfx.thunder(pos, 0); shake(.5, pos);
   sparks(hit.clone().setY(hy + .3), 0xdfefff, 26, 9); ringFx(hit, S.r * 1.25, 0xbfe0ff); if (hy < .01 && !inW) scorch(hit, S.r * .5);
   blastBlocks(hit, S.r + .6, 44, 'bolt', owner); blastTrees(hit, S.r + 1, 70, 'bolt');
-  if (inW) { splash(hit.x, hy, hit.z, 2.4); for (let i = 0; i < 10; i++) { const a = rnd(6.28), r = rnd(2, 6); arcFx(hit.clone(), new V3(hit.x + Math.cos(a) * r, hy + .1, hit.z + Math.sin(a) * r), 0xd6e8ff, .22); } } // 雷在水面上窜开
+  if (inW) { splash(hit.x, hy, hit.z, 2.4); for (let i = 0; i < 10; i++) { const a = rnd(6.28), r = rnd(2, 6); arcFx(hit.clone(), new V3(hit.x + Math.cos(a) * r, hy + .1, hit.z + Math.sin(a) * r), 0xd6e8ff, .22); } shockWater(hit, S.r * 2.2, S.dmg * mult * .8, owner); } // 雷在水面上窜开、导电
   else for (let i = 0; i < 20; i++) dust.emit(pos.x, hy + .1, pos.z, rnd(-4, 4), rnd(1, 4), rnd(-4, 4), rnd(.5, 1), .3, .9, 0x8a7a6a, .4, 2);
   for (const w of [P, E]) {
     if (w === owner || w.dead) continue;
@@ -2244,8 +2244,26 @@ function steamAt(x, y, z, k = 1) {
 }
 function waterHit(hp, p) {
   if (p.type === 'fire') { explode(hp, p.aoe, p.dmg, p.owner, p.kb, .7 + p.c, false, false); splash(hp.x, hp.y, hp.z, 1.2 + p.c); steamAt(hp.x, hp.y, hp.z, 1.5 + p.c * 1.5); meltIce(hp, p.aoe); flash.position.set(hp.x, hp.y + 1, hp.z); flash.color.set(0xffb070); flash.intensity = 25; shake(.15, hp); }
-  else if (p.type === 'bolt') { splash(hp.x, hp.y, hp.z, .7); for (let i = 0; i < 7; i++) { const a = rnd(6.28), r = rnd(1.5, 4); arcFx(hp.clone(), new V3(hp.x + Math.cos(a) * r, hp.y + .1, hp.z + Math.sin(a) * r), 0xd6e8ff, .18); } sparks(hp.clone().setY(hp.y + .2), 0xbfe0ff, 14, 5); sfx.bolt(hp); }
+  else if (p.type === 'bolt') { splash(hp.x, hp.y, hp.z, .7); for (let i = 0; i < 7; i++) { const a = rnd(6.28), r = rnd(1.5, 4); arcFx(hp.clone(), new V3(hp.x + Math.cos(a) * r, hp.y + .1, hp.z + Math.sin(a) * r), 0xd6e8ff, .18); } sparks(hp.clone().setY(hp.y + .2), 0xbfe0ff, 14, 5); sfx.bolt(hp); shockWater(hp, 4.5, p.dmg, p.owner); }
   else splash(hp.x, hp.y, hp.z, .6);
+}
+// 雷在水里导电：水里的人（站在冰上的不算）一起麻痹，施法的自己也不例外（水不认人，只是轻一半）；冰面挨雷就碎
+function shockWater(hit, r, dmg, owner) {
+  for (const w of [P, E]) {
+    if (w.dead || !(w.wade > 0) || Math.hypot(w.pos.x - hit.x, w.pos.z - hit.z) > r) continue;
+    const e = elemHit(w, 'bolt', dmg * (w === owner ? .5 : 1));
+    noQi = true; hurt(w, e.dmg, null, owner); noQi = false;
+    w.stunT = Math.max(w.stunT, SPELL.storm.stun * 1.5); w.charging = false; w.frosting = false; w.chill = Math.min(1, w.chill + .1);
+    rxText(w, '导电', 'volt'); arcBurst(chest(w), 0xd6e8ff); if (w === P) { shake(.3, w.pos); flashScreen(.2, 0xe8f2ff); }
+    for (let i = 0; i < 3; i++) arcFx(hit.clone().setY(hit.y + .05), chest(w).add(new V3(rnd(-.4, .4), rnd(-.6, .3), rnd(-.4, .4))), 0xd6e8ff, .2);
+  }
+  shatterIce(hit, r);
+}
+function shatterIce(pos, r) {
+  for (const c of ices) if (!c.melt && Math.hypot(c.x - pos.x, c.z - pos.z) < r + c.r) {
+    c.melt = true; c.mk = 25; sfx.shatter(c.m.position); splash(c.x, LAKE.y, c.z, .5 + c.r * .3, false);
+    for (let i = 0; i < 18 + c.r * 10; i++) { const a = rnd(6.28), rr = rnd(0, c.r); dust.emit(c.x + Math.cos(a) * rr, LAKE.y + .1, c.z + Math.sin(a) * rr, rnd(-4, 4), rnd(2, 7), rnd(-4, 4), rnd(.5, 1), .2, .1, 0xdff6ff, 1, 1, 12); }
+  }
 }
 function meteorSplash(hit, r) {
   splash(hit.x, hit.y, hit.z, 1.5 + r * 1.2);
@@ -3037,6 +3055,7 @@ function stepWizard(w, it, dt) {
   } else if (state === 'free' && w.onGround) { w.onGround = false; w.jumps = Math.max(w.jumps, 1); }
   w.wade = wd > 0 && w.pos.y < wy ? clamp((wy - w.pos.y) / 1.1, 0, 1) : 0;
   if (w.wade > 0) {
+    w.wet = Math.max(w.wet, SPELL.storm.wet); // 下过水就是淋湿的：更容易冻、更怕雷
     if (w.burn > 0) { w.burn = 0; w.burnHot = false; rxText(w, '熄灭', 'ice'); steamAt(w.pos.x, wy, w.pos.z, .8); }
     const sp = Math.hypot(w.vel.x, w.vel.z);
     if (sp > 1.5 && Math.random() < dt * sp * 3) fx.emit(w.pos.x + rnd(-.3, .3), wy, w.pos.z + rnd(-.3, .3), rnd(-1, 1) + w.vel.x * .3, rnd(1.5, 3.5), rnd(-1, 1) + w.vel.z * .3, rnd(.35, .6), rnd(.06, .11), .02, 0xdbe8ee, .8, 1, 13);
@@ -4197,7 +4216,7 @@ if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mut
 else if (Q.has('show')) startShow(); // ?show 直接进演武
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { fx, dust, debrisEmit, dbg: DBG, LAKE, SEA, hgt, waterAt, waterDepth, ices, freezeWater, splash, meteorSplash, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
+window.__duel = { fx, dust, debrisEmit, dbg: DBG, strike, shockWater, LAKE, SEA, hgt, waterAt, waterDepth, ices, freezeWater, splash, meteorSplash, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
 </script>
 </body>
 </html>
