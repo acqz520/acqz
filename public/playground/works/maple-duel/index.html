@@ -819,9 +819,9 @@ function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1, flower = false) {
 }
 
 // 撒一片东西：按方位切成 sectors 个扇区，每个扇区一个 InstancedMesh 带自己的包围球，镜头背后的扇区就不画了（草是帧时间里最大的单项，整圈全画要 4ms）
-function scatterInstanced(geo, mat, count, place, sectors = 8) {
+function scatterInstanced(geo, mat, count, place, sectors = 8, wet = -.15) {
   const items = [];
-  for (let i = 0; i < count * 3 && items.length < count; i++) { const r = place(); if (!r) continue; r.y = hgt(r.x, r.z); if (r.y > waterAt(r.x, r.z) + .15) items.push(r); } // 水里不长草
+  for (let i = 0; i < count * 3 && items.length < count; i++) { const r = place(); if (!r) continue; r.y = hgt(r.x, r.z); if (r.y - waterAt(r.x, r.z) > -wet) items.push(r); } // 水里不长草（芦苇例外，能长在半米深的水里）
   const buckets = Array.from({ length: sectors }, () => []);
   for (const r of items) buckets[Math.floor((Math.atan2(r.z, r.x) / 6.2832 + .5) * sectors) % sectors].push(r);
   const group = new THREE.Group(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new V3(), p = new V3(), cc = new THREE.Color();
@@ -931,7 +931,23 @@ function buildWorld() {
     if (!lily && cl < .52) return null;
     return { x, z, w: rnd(.9, 1.3), h: r < ARENA_R ? rnd(.4, .62) : rnd(.55, .9), c: lily ? 0xe2321e : FL[Math.floor(Math.random() * FL.length)] };
   });
-  world.grassMats = [grassMat, plumeMat, flowerMat];
+  // 芦苇：湖岸一圈，细长的茎顶一根褐色的蒲棒，长在岸上和半米深的浅水里；栈桥那条道上不长
+  const reed = (() => {
+    const gs = [];
+    for (let i = 0; i < 3; i++) { const g = bladeGeometry(.028, 5, .08 + i * .05); g.rotateY(i * 2.1); g.translate(Math.cos(i * 2.1) * .05, 0, Math.sin(i * 2.1) * .05); gs.push(g); }
+    const head = new THREE.CylinderGeometry(.035, .03, .22, 5); head.deleteAttribute('normal'); head.deleteAttribute('uv'); head.translate(0, 1.02, 0); gs.push(head);
+    return mergeGeometries(gs);
+  })();
+  const reedMat = makeGrassMaterial(0x4a5a26, 0x9a8a4a, 0x6b4a2a, 0x8a9a52, 1.3);
+  const pierZ = Math.floor(LAKE.z) - .5;
+  world.reeds = scatterInstanced(reed, reedMat, LOW ? 500 : 1100, () => {
+    const a = Math.random() * 6.28, r = LAKE.r + rnd(-3.5, 4.5), x = LAKE.x + Math.cos(a) * r, z = LAKE.z + Math.sin(a) * r;
+    const d = hgt(x, z) - LAKE.y; if (d < -.5 || d > .7) return null;
+    if (x > LAKE.x && Math.abs(z - pierZ) < 2.2) return null;
+    if (fbm(x * .11 + 3, z * .11 + 9) < .42) return null;
+    return { x, z, w: rnd(.8, 1.2), h: rnd(1.3, 2.1) };
+  }, 8, .55);
+  world.grassMats = [grassMat, plumeMat, flowerMat, reedMat];
 
   // 枫树、小树苗
   const placed = [], trees = [];
@@ -1017,7 +1033,7 @@ function buildWorld() {
   const L = [];
   for (let i = 0; i < LN; i++) {
     const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 42;
-    L.push({ x: Math.cos(a) * r, y: Math.random() * 13, z: Math.sin(a) * r, ph: Math.random() * 6.28, sp: rnd(.6, 1.2), rx: rnd(6.28), ry: rnd(6.28), w: rnd(1, 3) });
+    L.push({ x: Math.cos(a) * r, y: Math.random() * 13, z: Math.sin(a) * r, ph: Math.random() * 6.28, sp: rnd(.6, 1.2), rx: rnd(6.28), ry: rnd(6.28), w: rnd(1, 3), gy: 0, wet: false });
     leaves.setColorAt(i, new THREE.Color(PAL[i % PAL.length]));
   }
   scene.add(leaves); world.leaves = { mesh: leaves, L };
@@ -1039,14 +1055,19 @@ function hgtTexture() {
 function waterMaterial(sea) {
   const S = world.sky.material.uniforms;
   const m = new THREE.ShaderMaterial({
-    transparent: true, depthWrite: false,
+    transparent: true, depthWrite: false, defines: LOW ? { LOWQ: 1 } : {}, // 低档：两层噪声、不算雨点涟漪和泡沫
     uniforms: { uHgt: { value: WATER_U.hgt }, uLevel: { value: sea ? SEA.y : LAKE.y }, uSea: { value: sea ? 1 : 0 }, uTime: clockU, uStorm: S.uStorm, uSun: { value: SUN_DIR }, uSunCol: S.uSunCol, uTop: S.uTop, uMid: S.uMid, uHor: S.uHor, uFogCol: { value: scene.fog.color }, uFog: WATER_U.fog },
     vertexShader: `varying vec3 vW; void main(){ vec4 wp=modelMatrix*vec4(position,1.); vW=wp.xyz; gl_Position=projectionMatrix*viewMatrix*wp; }`,
     fragmentShader: `uniform sampler2D uHgt; uniform float uLevel,uSea,uTime,uStorm; uniform vec3 uSun,uSunCol,uTop,uMid,uHor,uFogCol; uniform vec2 uFog; varying vec3 vW;
       float h21(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
       float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
       float waves(vec2 p, float det){ float t=uTime, s=uSea>.5?.45:1.;
-        return n2(p*.8*s+vec2(t*.22,t*.09))*.5+n2(p*2.1*s+vec2(-t*.3,t*.17)+3.)*.3+n2(p*5.3*s+vec2(t*.45,-t*.35)+7.)*.2*det; }
+        #ifdef LOWQ
+        return n2(p*.9*s+vec2(t*.22,t*.09))*.6+n2(p*2.4*s+vec2(-t*.3,t*.17)+3.)*.4;
+        #else
+        return n2(p*.8*s+vec2(t*.22,t*.09))*.5+n2(p*2.1*s+vec2(-t*.3,t*.17)+3.)*.3+n2(p*5.3*s+vec2(t*.45,-t*.35)+7.)*.2*det;
+        #endif
+      }
       float rain(vec2 p){ float a=0.;
         for(int k=0;k<2;k++){ vec2 q=p*1.4+float(k)*vec2(3.7,1.3); vec2 i=floor(q), f=fract(q)-.5;
           float ph=fract(uTime*1.6+h21(i+float(k)*31.)); vec2 c=(vec2(h21(i+7.),h21(i+13.))-.5)*.6;
@@ -1063,7 +1084,9 @@ function waterMaterial(sea) {
         float e=.15, h0=waves(p,det), hx=waves(p+vec2(e,0.),det), hz=waves(p+vec2(0.,e),det);
         float amp=(uSea>.5?.55:.17)*(1.+uStorm*1.3)*mix(1.,.45,smoothstep(40.,400.,dist));
         vec2 g=vec2(hx-h0,hz-h0)/e*amp;
+        #ifndef LOWQ
         if(uStorm>0.){ float r0=rain(p), rx=rain(p+vec2(.05,0.)), rz=rain(p+vec2(0.,.05)); g+=vec2(rx-r0,rz-r0)*.5*uStorm*det; }
+        #endif
         vec3 n=normalize(vec3(-g.x,1.,-g.y));
         vec3 V=normalize(cameraPosition-vW); vec3 R=reflect(-V,n); R.y=abs(R.y)+.02;
         vec3 sky=skyCol(normalize(R))*.85;
@@ -1075,7 +1098,11 @@ function waterMaterial(sea) {
         vec3 col=mix(body,sky,fres); alpha=mix(alpha,1.,fres);
         vec3 H=normalize(V+uSun); float sp=pow(max(dot(n,H),0.),uSea>.5?140.:360.);
         col+=uSunCol*sp*(uSea>.5?3.5:2.)*(1.-uStorm*.93);
+        #ifdef LOWQ
+        float foam=smoothstep(.4,0.,depth)*.35;
+        #else
         float foam=smoothstep(.55,0.,depth)*smoothstep(.4,.7,n2(p*3.+vec2(uTime*.4,0.))+n2(p*7.-vec2(0.,uTime*.3))*.5)*.55*det;
+        #endif
         col=mix(col,vec3(.92,.9,.86),foam); alpha=max(alpha,foam);
         alpha*=smoothstep(0.,.1,depth);
         float f=smoothstep(uFog.x,uFog.y,dist);
@@ -1101,7 +1128,10 @@ function updateLeaves(dt, t) {
     const l = L[i];
     l.y -= l.sp * dt; l.x += (Math.sin(t * .7 + l.ph) * .6 + .5) * dt; l.z += Math.cos(t * .5 + l.ph) * .4 * dt;
     l.rx += l.w * dt; l.ry += l.w * .7 * dt;
-    if (l.y < .03) { l.y = .03; l.sp = 0; l.w = 0; l.rest = (l.rest || 0) + dt; if (l.rest > 6) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 42; Object.assign(l, { x: Math.cos(a) * r, z: Math.sin(a) * r, y: 10 + Math.random() * 4, sp: rnd(.6, 1.2), w: rnd(1, 3), rest: 0 }); } }
+    if (l.sp && l.y < l.gy + 2.5 && !l.gyOk) { l.gyOk = true; const wy = waterAt(l.x, l.z), g = hgt(l.x, l.z); l.wet = wy > g; l.gy = Math.max(g, wy) + .03; } // 快落地时看一眼脚下是地还是水
+    if (l.y < l.gy) { l.sp = 0; l.w = 0; l.rest = (l.rest || 0) + dt;
+      if (l.wet) { l.y = l.gy + Math.sin(t * 1.7 + l.ph) * .02; l.x += Math.sin(t * .3 + l.ph) * .12 * dt; l.z += Math.cos(t * .23 + l.ph) * .12 * dt; l.ry += .15 * dt; } else l.y = l.gy;
+      if (l.rest > (l.wet ? 16 : 6)) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * 42, lake = Math.random() < .22; Object.assign(l, { x: lake ? LAKE.x + Math.cos(a) * r * .3 : Math.cos(a) * r, z: lake ? LAKE.z + Math.sin(a) * r * .3 : Math.sin(a) * r, y: 10 + Math.random() * 4, sp: rnd(.6, 1.2), w: rnd(1, 3), rest: 0, gyOk: false, gy: -9 }); } }
     tmpE.set(l.sp ? l.rx : Math.PI / 2, l.ry, 0); tmpQ.setFromEuler(tmpE); tmpP.set(l.x, l.y, l.z);
     const cd = tmpP.distanceTo(camera.position); tmpS.setScalar(smooth(2, 4.5, cd));
     tmpM.compose(tmpP, tmpQ, tmpS); mesh.setMatrixAt(i, tmpM);
@@ -1429,7 +1459,7 @@ let GALE_LEAF_MAT = null;
 function spawnGale(w) {
   const S = SPELL.gale, pos = w.pos.clone().addScaledVector(w.fwd, 1.3); pos.y = 0;
   // 起手就预判一点对手走位，不然对手横着跑时风刚出就偏了
-  const foe = w.foe, dir = foe.pos.clone().addScaledVector(foe.vel, .5).sub(pos).setY(0).normalize();
+  const foe = w.foe, dir = state === 'free' ? w.fwd.clone().setY(0).normalize() : foe.pos.clone().addScaledVector(foe.vel, .5).sub(pos).setY(0).normalize(); // 自由探索里没对手，往准星方向走
   const mesh = new THREE.Group(); mesh.position.copy(pos); scene.add(mesh);
   const shells = [];
   for (const [inner, top, bot, h] of [[0, S.r * 1.15, S.r * .16, S.h], [1, S.r * .62, S.r * .08, S.h * .85]]) {
@@ -1452,10 +1482,16 @@ function spawnGale(w) {
 function stepGale(p, dt) {
   const S = SPELL.gale, foe = p.owner.foe;
   // 慢慢拐向对手
-  if (!p.spent && !foe.dead) { const want = foe.pos.clone().sub(p.pos).setY(0).normalize().multiplyScalar(S.speed); p.vel.lerp(want, 1 - Math.exp(-S.turn * dt)); }
-  p.pos.addScaledVector(p.vel, dt); p.pos.y = 0; p.life -= dt; p.age += dt; p.spin += dt * 9;
+  if (!p.spent && !foe.dead && state !== 'free') { const want = foe.pos.clone().sub(p.pos).setY(0).normalize().multiplyScalar(S.speed); p.vel.lerp(want, 1 - Math.exp(-S.turn * dt)); }
+  p.pos.addScaledVector(p.vel, dt); p.life -= dt; p.age += dt; p.spin += dt * 9;
+  // 自由探索里贴着地走，过湖面时贴着水面：卷成一道水龙卷；火旋风碰到水整团熄灭
+  const over = state === 'free' ? waterDepth(p.pos.x, p.pos.z) > .3 : false;
+  p.pos.y = state === 'free' ? Math.max(hgt(p.pos.x, p.pos.z), waterAt(p.pos.x, p.pos.z)) : 0;
+  if (over !== !!p.water) { p.water = over; for (const sh of p.shells) sh.material.uniforms.uCol.value.set(over ? 0xdcedf4 : 0xe6dcc4); p.ring.material.color.set(over ? 0xcfe4ee : (p.fire ? 0xff7a30 : 0xb9a582));
+    if (over) { splash(p.pos.x, p.pos.y, p.pos.z, 1.6); if (p.fire) { p.fire = false; p.dmg -= S.fireDmg; steamAt(p.pos.x, p.pos.y, p.pos.z, 3); floater(p.pos.clone().setY(p.pos.y + S.h + .3), '熄灭', 'rx ice'); sfx.hiss(p.pos, 2); } } }
+  if (p.water) { p.rip = (p.rip || 0) + dt; if (p.rip > .12) { p.rip = 0; ripple(p.pos.x, p.pos.y, p.pos.z, 1.2 + rnd(0, 1.2), .9); } if (Math.random() < dt * 6) sfx.splash(p.pos, .5); }
   p.mesh.position.copy(p.pos);
-  if (village.built) { p.gem = (p.gem || 0) + dt; if (p.gem > .15) { p.gem = 0; blastBlocks(_c.set(p.pos.x, S.h * .5, p.pos.z), S.r + .6, 4, 'gale', p.owner); blastTrees(_c, S.r + .6, 3, 'gale'); } }
+  if (village.built) { p.gem = (p.gem || 0) + dt; if (p.gem > .15) { p.gem = 0; blastBlocks(_c.set(p.pos.x, p.pos.y + S.h * .5, p.pos.z), S.r + .6, 4, 'gale', p.owner); blastTrees(_c, S.r + .6, 3, 'gale'); } }
   // 壳：出生时从地面长起来，消散时塌下去
   const grow = Math.min(1, p.age / .3), fade = clamp(p.life / .45, 0, 1), t = performance.now() / 1000;
   p.mesh.scale.set(.6 + grow * .4, grow, .6 + grow * .4);
@@ -1472,20 +1508,22 @@ function stepGale(p, dt) {
   const rate = p.fire ? 220 : 150;
   while (p.em > 1 / rate) {
     p.em -= 1 / rate; const y = Math.pow(Math.random(), 1.6) * S.h, rr = .25 + (y / S.h) * S.r, a = p.spin * 2 + rnd(6.28);
-    const x = p.pos.x + Math.cos(a) * rr, z = p.pos.z + Math.sin(a) * rr, tv = 7 + y;
-    if (p.fire && Math.random() < .6) fx.emit(x, y, z, -Math.sin(a) * tv, rnd(2, 5), Math.cos(a) * tv, rnd(.25, .45), .4, .08, Math.random() < .5 ? 0xff6a20 : 0xffb040, .9, 3);
-    else dust.emit(x, y, z, -Math.sin(a) * tv, rnd(1, 3), Math.cos(a) * tv, rnd(.25, .45), .3, .8, y < .7 ? 0xb9a07a : 0xe8dfcf, .4, 3);
+    const x = p.pos.x + Math.cos(a) * rr, z = p.pos.z + Math.sin(a) * rr, tv = 7 + y, py = p.pos.y + y;
+    if (p.water) { if (Math.random() < .55) fx.emit(x, py, z, -Math.sin(a) * tv, rnd(3, 7), Math.cos(a) * tv, rnd(.3, .5), rnd(.07, .13), .02, Math.random() < .3 ? 0xffffff : 0xdbe8ee, .85, 1, 13); else dust.emit(x, py, z, -Math.sin(a) * tv, rnd(1, 3), Math.cos(a) * tv, rnd(.3, .5), .3, .8, 0xe4eef2, .4, 3); }
+    else if (p.fire && Math.random() < .6) fx.emit(x, py, z, -Math.sin(a) * tv, rnd(2, 5), Math.cos(a) * tv, rnd(.25, .45), .4, .08, Math.random() < .5 ? 0xff6a20 : 0xffb040, .9, 3);
+    else dust.emit(x, py, z, -Math.sin(a) * tv, rnd(1, 3), Math.cos(a) * tv, rnd(.25, .45), .3, .8, y < .7 ? 0xb9a07a : 0xe8dfcf, .4, 3);
   }
   if (p.life <= 0 || Math.hypot(p.pos.x, p.pos.z) > (state === 'free' ? FREE_R : ARENA_R + 2)) { killProj(p); return; }
   // 吞火球
-  for (const q of projs) if (!q.dead && q.type === 'fire' && Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < S.r + q.r + .45 && q.pos.y < S.h + .5) {
-    killProj(q); if (!p.fire) { p.fire = true; p.dmg += S.fireDmg; p.ring.material.color.set(0xff7a30); floater(p.pos.clone().setY(S.h + .3), '火旋风', 'rx fire'); sfx.fireLaunch(p.pos, 1); }
+  for (const q of projs) if (!q.dead && q.type === 'fire' && Math.hypot(q.pos.x - p.pos.x, q.pos.z - p.pos.z) < S.r + q.r + .45 && q.pos.y - p.pos.y < S.h + .5) {
+    killProj(q); if (p.water) { steamAt(p.pos.x, p.pos.y, p.pos.z, 2); continue; }
+    if (!p.fire) { p.fire = true; p.dmg += S.fireDmg; p.ring.material.color.set(0xff7a30); floater(p.pos.clone().setY(p.pos.y + S.h + .3), '火旋风', 'rx fire'); sfx.fireLaunch(p.pos, 1); }
     p.life = Math.max(p.life, 1.5);
   }
   for (const wl of walls) if (!wl.dead && inWall(_a.set(p.pos.x, 1, p.pos.z), wl, p.r * .6)) { damageWall(wl, 25); sparks(p.pos.clone().setY(1), 0xd8c8a8, 16, 4); killProj(p); return; }
   if (p.spent) return;
   for (const w of [P, E]) {
-    if (w === p.owner || w.dead || w.pos.y > S.h) continue;
+    if (w === p.owner || w.dead || w.pos.y - p.pos.y > S.h) continue;
     if (Math.hypot(w.pos.x - p.pos.x, w.pos.z - p.pos.z) > S.r + .4) continue;
     if (w.dashT > 0) { if (!p.dodged) { p.dodged = true; floater(chest(w).add(new V3(0, 1, 0)), '闪', 'blk'); } continue; }
     const dir = w.pos.clone().sub(p.pos).setY(0); if (dir.lengthSq() < 1e-4) dir.copy(p.vel); dir.normalize();
@@ -1505,14 +1543,15 @@ function explode(pos, radius, dmg, owner, kb, big = 1, glow = true, vis = true) 
   for (const w of [P, E]) {
     if (w === owner || w.dead) continue;
     chest(w, c); const d = c.distanceTo(pos); if (d > radius) continue;
-    const f = 1 - .55 * (d / radius);
+    let f = 1 - .55 * (d / radius);
     dir.copy(c).sub(pos).setY(0).normalize();
     if (w.ward.on && -dir.dot(w.fwd) > .2) { absorbWard(w, dmg * f, pos); w.vel.addScaledVector(dir, kb * .3); shieldHeat(w, .8); continue; }
-    const e = elemHit(w, 'fire', dmg * f);
+    if (w.wade > 0) { f *= .5; rxText(w, '水汽', 'ice'); steam(w); } // 泡在水里的人挨火减半，身上腾起一团蒸汽，烧不起来
+    const e = elemHit(w, 'fire', dmg * f); if (w.wade > 0) { w.burn = 0; w.burnHot = false; }
     hurt(w, e.dmg, dir.multiplyScalar(kb * f).setY(kb * .35 * f), owner);
   }
   for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(pos.x, 0, pos.z)) < radius + wl.hw) damageWall(wl, dmg * .9);
-  blastBlocks(pos, radius, dmg, 'fire', owner); blastTrees(pos, radius, dmg, 'fire');
+  blastBlocks(pos, radius, dmg, 'fire', owner); blastTrees(pos, radius, dmg, 'fire'); if (state === 'free') meltIce(pos, radius * .8);
   if (!vis) return;
   // 视觉
   const n = Math.floor(40 * big);
@@ -3064,7 +3103,117 @@ function steamAt(x, y, z, k = 1) {
 function waterHit(hp, p) {
   if (p.type === 'fire') { explode(hp, p.aoe, p.dmg, p.owner, p.kb, .7 + p.c, false, false); splash(hp.x, hp.y, hp.z, 1.2 + p.c); steamAt(hp.x, hp.y, hp.z, 1.5 + p.c * 1.5); meltIce(hp, p.aoe); flash.position.set(hp.x, hp.y + 1, hp.z); flash.color.set(0xffb070); flash.intensity = 25; shake(.15, hp); }
   else if (p.type === 'bolt') { splash(hp.x, hp.y, hp.z, .7); for (let i = 0; i < 7; i++) { const a = rnd(6.28), r = rnd(1.5, 4); arcFx(hp.clone(), new V3(hp.x + Math.cos(a) * r, hp.y + .1, hp.z + Math.sin(a) * r), 0xd6e8ff, .18); } sparks(hp.clone().setY(hp.y + .2), 0xbfe0ff, 14, 5); sfx.bolt(hp); shockWater(hp, 4.5, p.dmg, p.owner); }
-  else splash(hp.x, hp.y, hp.z, .6);
+  else { splash(hp.x, hp.y, hp.z, .6); if (p.type === 'vine' && waterAt(hp.x, hp.z) === LAKE.y) growLily(hp.x, hp.z); } // 藤落湖里长出一片睡莲叶
+}
+// 睡莲叶：藤缚落在湖里长出来，能踩着过湖；火一烧就没，雷打会枯、慢慢沉下去
+const lilies = []; let LILY_MAT = null, LILY_GEO = null;
+function growLily(x, z) {
+  if (!LILY_MAT) { LILY_MAT = new THREE.MeshStandardMaterial({ color: 0x4f8f3c, roughness: .7, side: THREE.DoubleSide }); LILY_GEO = new THREE.CircleGeometry(1, 22, .35, 5.6); }
+  const m = new THREE.Mesh(LILY_GEO, LILY_MAT.clone()); m.rotation.x = -Math.PI / 2; m.rotation.z = rnd(6.28); m.position.set(x, LAKE.y + .04, z); m.scale.setScalar(.1); m.receiveShadow = true; scene.add(m);
+  const fl = new THREE.Mesh(new THREE.SphereGeometry(.16, 8, 6), std(0xf2a8c8, { roughness: .6 })); fl.position.set(rnd(-.5, .5), .12, rnd(-.5, .5)); fl.scale.y = .6; m.add(fl); PINNED.push(fl.material);
+  lilies.push({ x, z, r: .1, want: 1.7, t: 0, life: 24, gone: false, sink: 0, m }); return lilies[lilies.length - 1];
+  if (state === 'free') { for (let i = 0; i < 14; i++) dust.emit(x + rnd(-.8, .8), LAKE.y + .1, z + rnd(-.8, .8), rnd(-.5, .5), rnd(.5, 1.5), rnd(-.5, .5), rnd(.5, .9), .25, .8, 0x8be05a, .6, 1.5, -.3);
+    splash(x, LAKE.y, z, .5, false); sfx.vine(_wv.set(x, LAKE.y, z)); }
+}
+function lilyUnder(x, z) { for (const l of lilies) if (!l.gone && l.sink <= 0 && Math.hypot(l.x - x, l.z - z) < l.r * .9) return l; return null; }
+function burnLilies(pos, r) { for (const l of lilies) if (!l.gone && Math.hypot(l.x - pos.x, l.z - pos.z) < r + l.r) { l.gone = true; l.r = 0; scene.remove(l.m);
+  for (let i = 0; i < 20; i++) fx.emit(l.x + rnd(-1, 1), LAKE.y + .1, l.z + rnd(-1, 1), rnd(-.5, .5), rnd(1, 3), rnd(-.5, .5), rnd(.4, .8), .35, .08, i % 2 ? 0xff8a30 : 0xffd080, .9, 2, -1); steamAt(l.x, LAKE.y, l.z, .5); floater(new V3(l.x, LAKE.y + 1.2, l.z), '烧没', 'rx fire'); } }
+function witherLilies(pos, r) { for (const l of lilies) if (!l.gone && l.sink <= 0 && Math.hypot(l.x - pos.x, l.z - pos.z) < r + l.r) { l.sink = .01; l.m.material.color.set(0x7a6a3a); floater(new V3(l.x, LAKE.y + 1.2, l.z), '枯', 'rx wood'); } }
+// 湖边的小动静：水声随离岸远近变，偶尔一条鱼跳起来，傍晚岸边蛙叫
+let lakeT = 0;
+function stepLake(dt) {
+  const near = state === 'free' ? clamp(1 - (lakeD(camera.position.x, camera.position.z) - LAKE.r) / 18, 0, 1) : 0;
+  if (AC && !muted) lakeGain.gain.setTargetAtTime(.09 * near * near, AC.currentTime, .4);
+  if (near <= 0 || paused) return;
+  lakeT -= dt; if (lakeT > 0) return; lakeT = rnd(2.5, 6);
+  if (Math.random() < .55) { const a = rnd(6.28), r = rnd(2, LAKE.r - 3), x = LAKE.x + Math.cos(a) * r, z = LAKE.z + Math.sin(a) * r; if (waterDepth(x, z) > .6) fishJump(x, z); }
+  else { const a = rnd(6.28), x = LAKE.x + Math.cos(a) * (LAKE.r + 1), z = LAKE.z + Math.sin(a) * (LAKE.r + 1); sfx.frog(_wv.set(x, LAKE.y, z)); }
+}
+// 小船：系在栈桥边的木船。能站上去（人走动会晃、带着船漂），从水里推它也走；雷劈翻（人掉水里，十秒后自己翻回来），火烧六秒沉掉；重建村子回到桥边
+const boat = { g: null, rope: null, riderWas: null, row: new V3(), home: { x: 0, z: 0 }, x: 0, z: 0, yaw: 0, vx: 0, vz: 0, vyaw: 0, heel: 0, pitch: 0, bob: 0, roll: 0, sinkY: 0, state: 'ok', t: 0, rider: null, fireT: 0 };
+function boatShape(k) { const sh = new THREE.Shape(); for (let i = 0; i <= 40; i++) { const a = i / 40 * Math.PI * 2, c = Math.cos(a), x = 1.55 * c * k, y = .66 * Math.sin(a) * Math.sqrt(1 - Math.pow(Math.abs(c), 3)) * k; if (i === 0) sh.moveTo(x, y); else sh.lineTo(x, y); } return sh; }
+function buildBoat() {
+  const wood = std(0x6e4a2a, { roughness: .85 }), wood2 = std(0x8a6236, { roughness: .8 }); PINNED.push(wood, wood2);
+  const outer = boatShape(1); outer.holes.push(boatShape(.8));
+  const hull = new THREE.Mesh(new THREE.ExtrudeGeometry(outer, { depth: .55, bevelEnabled: false }), wood); hull.geometry.rotateX(-Math.PI / 2); hull.position.y = -.28;
+  const floor = new THREE.Mesh(new THREE.ExtrudeGeometry(boatShape(.82), { depth: .08, bevelEnabled: false }), wood2); floor.geometry.rotateX(-Math.PI / 2); floor.position.y = -.28;
+  const g = new THREE.Group(); g.add(hull, floor);
+  for (const sx of [-.7, .5]) { const seat = new THREE.Mesh(new THREE.BoxGeometry(.2, .05, 1.05), wood2); seat.position.set(sx, .12, 0); g.add(seat); }
+  const oar = new THREE.Mesh(new THREE.BoxGeometry(1.9, .05, .07), wood2); oar.position.set(-.1, .3, .25); oar.rotation.y = .25; g.add(oar);
+  g.traverse(o => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } }); g.rotation.order = 'YXZ'; scene.add(g); boat.g = g;
+  const rope = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new V3(), new V3()]), new THREE.LineBasicMaterial({ color: 0xb8a070 })); scene.add(rope); boat.rope = rope; PINNED.push(rope.material);
+  // 桥尾那对桩在湖里，船系在桥南侧
+  const z0 = Math.floor(LAKE.z) - 1; let xs = Math.floor(LAKE.x + LAKE.r + 9); while (xs > LAKE.x && hgt(xs + .5, z0 + 1) > LAKE.y + .3) xs--;
+  // 从桥尾往湖心挪，挪到船头船尾都浮得起来的深水
+  let hx = xs + 1.5, hz = z0 + 3.2; const dx = LAKE.x - hx, dz = LAKE.z - hz, dl = Math.hypot(dx, dz), ux = dx / dl, uz = dz / dl;
+  for (let i = 0; i < 40 && !(waterDepth(hx, hz) > .7 && waterDepth(hx + 1.6, hz) > .5 && waterDepth(hx - 1.6, hz) > .5 && waterDepth(hx, hz + .8) > .5 && waterDepth(hx, hz - .8) > .5); i++) { hx += ux * .4; hz += uz * .4; }
+  boat.home.x = hx; boat.home.z = hz; boat.post = new V3(xs + 2.5, LAKE.y + .9, z0 + 1.9);
+  resetBoat();
+}
+function resetBoat() { if (!boat.g) return; Object.assign(boat, { x: boat.home.x, z: boat.home.z, yaw: .15, vx: 0, vz: 0, vyaw: 0, heel: 0, pitch: 0, roll: 0, sinkY: 0, state: 'ok', t: 0, rider: null, fireT: 0 }); boat.g.visible = true; boat.rope.visible = true; }
+function boatLocal(x, z) { const dx = x - boat.x, dz = z - boat.z, c = Math.cos(boat.yaw), sn = Math.sin(boat.yaw); return [dx * c + dz * sn, -dx * sn + dz * c]; }
+function boatDeck(x, z) {
+  if (!boat.g || boat.state !== 'ok') return null; const [lx, lz] = boatLocal(x, z); if (Math.abs(lx) > 1.4) return null;
+  const hw = .66 * Math.sqrt(Math.max(0, 1 - Math.pow(Math.abs(lx / 1.55), 3))) + .12; if (Math.abs(lz) > hw) return null;
+  return LAKE.y - .2 + boat.bob + boat.pitch * -lx * .5 + boat.heel * lz * .5;
+}
+function boatHit(kind, pos, r) {
+  if (!boat.g || boat.state === 'sunk' || boat.state === 'sinking') return; if (Math.hypot(pos.x - boat.x, pos.z - boat.z) > r + 1.6) return;
+  if (kind === 'bolt' && boat.state === 'ok') { boat.state = 'capsized'; boat.t = 0; boat.vx *= .3; boat.vz *= .3; floater(new V3(boat.x, LAKE.y + 1.4, boat.z), '翻了', 'rx volt'); splash(boat.x, LAKE.y, boat.z, 2); sfx.crash(_wv.set(boat.x, LAKE.y, boat.z), .8); sfx.splash(_wv, 2); ripple(boat.x, LAKE.y, boat.z, 4, 1.5); }
+  else if (kind === 'fire' && boat.state !== 'burning') { boat.state = 'burning'; boat.t = 0; floater(new V3(boat.x, LAKE.y + 1.4, boat.z), '着火', 'rx fire'); sfx.fireLaunch(_wv.set(boat.x, LAKE.y, boat.z), .5); }
+}
+function stepBoat(dt, t) {
+  if (!boat.g || state !== 'free') { if (boat.g) boat.g.visible = state === 'free' && boat.state !== 'sunk'; return; }
+  const B = boat, rider = B.rider; B.riderWas = rider; B.rider = null; B.t += dt;
+  let heelW = 0, pitchW = 0;
+  if (B.state === 'ok' || B.state === 'burning') {
+    if (rider) { const [lx, lz] = boatLocal(rider.pos.x, rider.pos.z); heelW = lz * .32; pitchW = -lx * .1;
+      // 人在船上：船慢慢跟着人走的方向漂，人也被船带着
+      const mv = B.row, c = Math.cos(B.yaw), sn = Math.sin(B.yaw);
+      if (mv.lengthSq() > .01) { const want = 2.8; B.vx += (mv.x * want - B.vx) * 1.4 * dt; B.vz += (mv.z * want - B.vz) * 1.4 * dt; const rel = Math.atan2(-(mv.x * -sn + mv.z * c), mv.x * c + mv.z * sn); B.vyaw += (rel * .3 - B.vyaw) * .8 * dt; heelW += (mv.x * -sn + mv.z * c) * .12; pitchW -= (mv.x * c + mv.z * sn) * .05; }
+      B.row.set(0, 0, 0);
+      rider.pos.x += B.vx * dt; rider.pos.z += B.vz * dt;
+      if (B.state === 'ok' && Math.hypot(B.vx, B.vz) > .3 && Math.random() < dt * 3) ripple(B.x + rnd(-1, 1), LAKE.y, B.z + rnd(-.6, .6), rnd(1, 2), 1);
+    } else {
+      // 没人在船上：水里的人贴着船走会把船推开
+      for (const w of [P, E]) { if (w.dead || !(w.wade > 0)) continue; const [lx, lz] = boatLocal(w.pos.x, w.pos.z); if (Math.abs(lx) < 2 && Math.abs(lz) < 1.3) { const k = 2.2 * dt; B.vx += w.vel.x * k; B.vz += w.vel.z * k; B.vyaw += (w.vel.x * -Math.sin(B.yaw) + w.vel.z * Math.cos(B.yaw)) * Math.sign(lx) * -.25 * dt; heelW = lz * .15; } }
+    }
+    const dr = Math.exp(-.55 * dt); B.vx *= dr; B.vz *= dr; B.vyaw *= Math.exp(-1.2 * dt);
+    const nx = B.x + B.vx * dt, nz = B.z + B.vz * dt, c = Math.cos(B.yaw), sn = Math.sin(B.yaw);
+    if (waterDepth(nx, nz) > .35 && waterDepth(nx + c * 1.5, nz + sn * 1.5) > .3 && waterDepth(nx - c * 1.5, nz - sn * 1.5) > .3) { B.x = nx; B.z = nz; } else { B.vx *= -.3; B.vz *= -.3; if (Math.hypot(B.vx, B.vz) > .4) sfx.thud(_wv.set(B.x, LAKE.y, B.z)); }
+    B.yaw += B.vyaw * dt;
+    if (B.state === 'burning') { if (B.t > 6) { B.state = 'sinking'; B.t = 0; floater(new V3(B.x, LAKE.y + 1.2, B.z), '沉了', 'rx ice'); sfx.hiss(_wv.set(B.x, LAKE.y, B.z), 2); steamAt(B.x, LAKE.y, B.z, 2); }
+      else for (let i = 0; i < 3; i++) { const [fx1, fz1] = [rnd(-1.2, 1.2), rnd(-.4, .4)]; fx.emit(B.x + fx1 * Math.cos(B.yaw) - fz1 * Math.sin(B.yaw), LAKE.y + .1, B.z + fx1 * Math.sin(B.yaw) + fz1 * Math.cos(B.yaw), rnd(-.3, .3), rnd(1.5, 3.5), rnd(-.3, .3), rnd(.4, .9), rnd(.2, .4), .05, i ? 0xff7a20 : 0xffd060, .9, 1.6, -1); if (Math.random() < .3) dust.emit(B.x, LAKE.y + .6, B.z, rnd(-.3, .3), rnd(1, 2), rnd(-.3, .3), rnd(1.5, 2.5), .5, 1.6, 0x3a3230, .35, .5, -.3); } }
+  } else if (B.state === 'capsized') { heelW = Math.PI; if (B.t > 10) { B.state = 'ok'; B.t = 0; splash(B.x, LAKE.y, B.z, 1.5); } }
+  else if (B.state === 'sinking') { B.sinkY -= .45 * dt; if (Math.random() < dt * 8) { const a = rnd(6.28); fx.emit(B.x + Math.cos(a) * rnd(0, 1.4), LAKE.y, B.z + Math.sin(a) * rnd(0, .6), 0, rnd(.3, .8), 0, rnd(.3, .6), .06, .02, 0xffffff, .8, .8, 1); } if (B.t > 3) { B.state = 'sunk'; B.g.visible = false; } }
+  const k = 1 - Math.exp(-4 * dt); B.heel += (heelW - B.heel) * k; B.pitch += (pitchW - B.pitch) * k;
+  B.bob = Math.sin(t * 1.3) * .035 + Math.sin(t * 2.3 + 1) * .015 + storm.on * Math.sin(t * 3) * .06;
+  B.g.position.set(B.x, LAKE.y + B.bob + B.sinkY, B.z); B.g.rotation.set(B.pitch + Math.sin(t * 1.1) * .012, B.yaw, B.heel + Math.sin(t * 1.7) * .02);
+  const tied = B.state !== 'sunk' && Math.hypot(B.x - B.home.x, B.z - B.home.z) < 2.6; B.rope.visible = tied;
+  if (tied) { const pts = B.rope.geometry.attributes.position; pts.setXYZ(0, B.x - Math.sin(B.yaw) * -.6 + Math.cos(B.yaw) * 1.1, LAKE.y + B.bob + .2, B.z + Math.cos(B.yaw) * -.6 + Math.sin(B.yaw) * 1.1); pts.setXYZ(1, B.post.x, B.post.y, B.post.z); pts.needsUpdate = true; }
+}
+let FISH_GEO = null, FISH_MAT = null;
+function fishJump(x, z) {
+  if (!FISH_GEO) { FISH_GEO = new THREE.SphereGeometry(.14, 7, 5); FISH_GEO.scale(1, .55, 2.2); FISH_MAT = std(0xc8d4dc, { roughness: .35, metalness: .5 }); PINNED.push(FISH_MAT); }
+  const m = new THREE.Mesh(FISH_GEO, FISH_MAT); scene.add(m); const dir = rnd(6.28), vx = Math.cos(dir) * 1.6, vz = Math.sin(dir) * 1.6; let vy = 4.2, t = 0; const p = new V3(x, LAKE.y, z);
+  splash(x, LAKE.y, z, .5); ripple(x, LAKE.y, z, 1.4, 1);
+  const r = { step(dt) { t += dt; vy -= 12 * dt; p.x += vx * dt; p.z += vz * dt; p.y += vy * dt; m.position.copy(p); m.rotation.y = -dir + Math.PI / 2; m.rotation.x = -Math.atan2(vy, 1.6) * .8;
+    if (p.y < LAKE.y - .1) { scene.remove(m); splash(p.x, LAKE.y, p.z, .7); ripple(p.x, LAKE.y, p.z, 2, 1.2); return false; } return true; } };
+  fishes.push(r);
+}
+const fishes = [];
+function updateLilies(dt) {
+  for (let i = fishes.length - 1; i >= 0; i--) if (!fishes[i].step(dt)) fishes.splice(i, 1);
+  for (let i = lilies.length - 1; i >= 0; i--) { const l = lilies[i]; if (l.gone) { lilies.splice(i, 1); continue; } l.t += dt;
+    if (l.sink > 0) { l.sink += dt; l.m.position.y = LAKE.y + .04 - l.sink * .3; l.m.rotation.x = -Math.PI / 2 + l.sink * .15; if (l.sink > 2.5) { l.gone = true; scene.remove(l.m); } continue; }
+    if (l.t > l.life) l.sink = .01;
+    l.r = damp(l.r, l.want, 4, dt); l.m.scale.setScalar(l.r); }
+}
+function clearLilies() { for (let i = lilies.length - 1; i >= 0; i--) { const l = lilies[i]; if (l.wild && !l.gone && l.sink <= 0) continue; scene.remove(l.m); lilies.splice(i, 1); } if (!lilies.some(l => l.wild)) wildLilies(); }
+// 野生的荷花：湖的西北角一丛，长好了就不走；被烧了、枯了，重建村子会回来
+function wildLilies() {
+  const rng = mulberry(7), got = []; for (let i = 0; i < 40 && got.length < 10; i++) { const a = rng() * 6.28, r = Math.sqrt(rng()) * 7, x = LAKE.x - 4 + Math.cos(a) * r, z = LAKE.z - 3 + Math.sin(a) * r; if (waterDepth(x, z) < .5 || got.some(g => Math.hypot(g[0] - x, g[1] - z) < 2.4)) continue; got.push([x, z]);
+    const l = growLily(x, z); l.wild = true; l.life = Infinity; l.want = .7 + rng() * .7; l.m.material.color.offsetHSL(rng() * .04 - .02, 0, rng() * .1 - .08); if (rng() < .4) l.m.children[0].visible = false; }
 }
 // 雷在水里导电：水里的人（站在冰上的不算）一起麻痹，施法的自己也不例外（水不认人，只是轻一半）；冰面挨雷就碎
 function shockWater(hit, r, dmg, owner) {
@@ -3079,6 +3228,7 @@ function shockWater(hit, r, dmg, owner) {
   shatterIce(hit, r);
 }
 function shatterIce(pos, r) {
+  witherLilies(pos, r); boatHit('bolt', pos, r);
   for (const c of ices) if (!c.melt && Math.hypot(c.x - pos.x, c.z - pos.z) < r + c.r) {
     c.melt = true; c.mk = 25; sfx.shatter(c.m.position); splash(c.x, LAKE.y, c.z, .5 + c.r * .3, false);
     for (let i = 0; i < 18 + c.r * 10; i++) { const a = rnd(6.28), rr = rnd(0, c.r); dust.emit(c.x + Math.cos(a) * rr, LAKE.y + .1, c.z + Math.sin(a) * rr, rnd(-4, 4), rnd(2, 7), rnd(-4, 4), rnd(.5, 1), .2, .1, 0xdff6ff, 1, 1, 12); }
@@ -3105,15 +3255,16 @@ function freezeWater(x, z, dt) {
   if (Math.random() < dt * 40) fx.emit(x + rnd(-.5, .5), LAKE.y + .15, z + rnd(-.5, .5), rnd(-.3, .3), rnd(.3, 1), rnd(-.3, .3), rnd(.3, .6), .12, .02, 0xcfefff, .9, 2);
 }
 function iceUnder(x, z) { for (const c of ices) if (!c.melt && Math.hypot(c.x - x, c.z - z) < c.r * .9) return c; return null; }
-function meltIce(pos, r) { for (const c of ices) if (!c.melt && Math.hypot(c.x - pos.x, c.z - pos.z) < r + c.r) { c.melt = true; c.mk = 7; steamAt(c.x, LAKE.y, c.z, .6 + c.r * .3); } }
+function meltIce(pos, r) { burnLilies(pos, r); boatHit('fire', pos, r); for (const c of ices) if (!c.melt && Math.hypot(c.x - pos.x, c.z - pos.z) < r + c.r) { c.melt = true; c.mk = 7; steamAt(c.x, LAKE.y, c.z, .6 + c.r * .3); } }
 function updateIce(dt) {
+  updateLilies(dt);
   for (let i = ices.length - 1; i >= 0; i--) { const c = ices[i]; c.t += dt;
     if (!c.melt && c.t > c.life) c.melt = true;
     c.r = damp(c.r, c.melt ? 0 : c.want, c.melt ? c.mk : 2.5, dt); c.m.scale.set(c.r, 1, c.r);
     if (c.melt && c.r < .06) { scene.remove(c.m); ices.splice(i, 1); }
   }
 }
-function clearIce() { for (const c of ices) scene.remove(c.m); ices.length = 0; for (const q of ripples) { scene.remove(q.m); q.m.material.dispose(); } ripples.length = 0; }
+function clearIce() { clearLilies(); resetBoat(); for (const c of ices) scene.remove(c.m); ices.length = 0; for (const q of ripples) { scene.remove(q.m); q.m.material.dispose(); } ripples.length = 0; }
 
 const PINNED = []; // 常驻不 dispose 的材质：three.js 在最后一个引用某 shader 程序的材质 dispose 时会把程序删掉，再用就得重编
 
@@ -3520,6 +3671,7 @@ function castTensei(w, pos, orb) {
   T.on = true; T.phase = 'rise'; T.t = 0; T.owner = w; T.center.set(pos.x, 0, pos.z); T.core = orb || darkOrb(); T.rocks.length = 0; T.vy = 0; T.spin = 0; T.sr = 1.3; T.spawnAcc = 0;
   orbPos(w, T.from); T.from.y += .4; T.core.position.copy(T.from); T.core.scale.setScalar(.45);
   T.ground = groundAt(pos.x, pos.z);
+  T.water = state === 'free' && waterAt(pos.x, pos.z) > T.ground; if (T.water) T.ground = waterAt(pos.x, pos.z); // 放在湖上：以水面为地，拽起来的是水
   // 先把要拽的方块排好：离中心近的先走；村子里没有的（对战场地）就从地里拔石头
   T.cand = [];
   if (village.built) { for (const b of blocks) { if (b.dead || b.chunk) continue; const d = Math.hypot(b.x + .5 - pos.x, b.z + .5 - pos.z); if (d < S.r) T.cand.push([d + Math.random() * 2, b]); } T.cand.sort((a, b) => a[0] - b[0]); }
@@ -3565,7 +3717,9 @@ function stepTensei(dt) {
       if (!done) groundRock(T, S); }
     T.sr = 1.3 + T.rocks.length * .011;
     // 地上的土往上飘、核心往石头上打闪
-    for (let i = 0; i < 3; i++) { const a = rnd(6.28), rr = rnd(1, S.r); dust.emit(T.center.x + Math.cos(a) * rr, T.ground + .2, T.center.z + Math.sin(a) * rr, 0, rnd(2, 5), 0, rnd(.8, 1.4), .35, .9, 0x8a7a60, .35, .6, -4); }
+    if (T.water) { for (let i = 0; i < 6; i++) { const a = rnd(6.28), rr = rnd(.5, S.r); fx.emit(T.center.x + Math.cos(a) * rr, T.ground + .05, T.center.z + Math.sin(a) * rr, -Math.cos(a) * rr * .6, rnd(4, 9), -Math.sin(a) * rr * .6, rnd(.6, 1.1), rnd(.08, .16), .02, i % 3 ? 0xdbe8ee : 0xffffff, .85, .8, 2); }
+      T.rip = (T.rip || 0) + dt; if (T.rip > .25) { T.rip = 0; ripple(T.center.x + rnd(-2, 2), T.ground, T.center.z + rnd(-2, 2), rnd(1, 3), 1); } }
+    else for (let i = 0; i < 3; i++) { const a = rnd(6.28), rr = rnd(1, S.r); dust.emit(T.center.x + Math.cos(a) * rr, T.ground + .2, T.center.z + Math.sin(a) * rr, 0, rnd(2, 5), 0, rnd(.8, 1.4), .35, .9, 0x8a7a60, .35, .6, -4); }
     if (Math.random() < dt * 9 && T.rocks.length) { const r = T.rocks[Math.floor(Math.random() * T.rocks.length)]; arcFx(core, r.p, 0xb08cff, .1); }
     if (T.t >= S.gather) { T.phase = 'hold'; T.t = 0; sfx.chantLock(core); }
   } else if (T.phase === 'hold') {
@@ -3603,6 +3757,16 @@ function stepTensei(dt) {
     if (l < sr + 1.1) { w.held = .2; w.heldRel = c.clone().sub(core).setLength(sr + .5).sub(new V3(0, .9, 0)).applyQuaternion(tmpQ2); w.crushT = 0; rxText(w, '困住', 'gravity'); sfx.root(w.pos); if (w.chant) breakChant(w, true); }
   }
 }
+// 天星砸进湖里：一个大浪往外推，岸边几米内的人和碎块一起被推开，涟漪一圈圈荡到岸上
+function tenseiWave(c, sr) {
+  meteorSplash(c, 2.2); splash(c.x, c.y, c.z, 3.5);
+  for (let i = 0; i < 4; i++) after(i * .12, () => ripple(c.x, c.y, c.z, 6 + i * 4, 2.4 + i * .4));
+  for (let i = 0; i < 90; i++) { const a = rnd(6.28), rr = rnd(.5, sr + 2); fx.emit(c.x + Math.cos(a) * rr, c.y + .1, c.z + Math.sin(a) * rr, Math.cos(a) * rnd(6, 14), rnd(2, 7), Math.sin(a) * rnd(6, 14), rnd(.8, 1.5), rnd(.12, .28), .03, i % 3 ? 0xdbe8ee : 0xffffff, .9, .9, 10); }
+  for (let i = 0; i < 40; i++) { const a = rnd(6.28), rr = rnd(2, sr + 6); dust.emit(c.x + Math.cos(a) * rr, c.y + .1, c.z + Math.sin(a) * rr, Math.cos(a) * rnd(3, 8), rnd(.5, 2), Math.sin(a) * rnd(3, 8), rnd(1.2, 2), .9, 3, 0xe4ecf0, .5, 1.5, -.4); }
+  for (const w of [P, E]) { if (w.dead) continue; const d = Math.hypot(w.pos.x - c.x, w.pos.z - c.z); if (d > sr + 9 || d < .5) continue; const f = 1 - d / (sr + 9), dir = _a.set(w.pos.x - c.x, 0, w.pos.z - c.z).normalize();
+    w.vel.addScaledVector(dir, 14 * f).y += 5 * f; w.onGround = false; w.wet = Math.max(w.wet, SPELL.storm.wet); if (w.burn > 0) { w.burn = 0; w.burnHot = false; } rxText(w, '大浪', 'ice'); }
+  meltIce(c, sr + 6); shatterIce(c, sr + 8); sfx.splash(c, 3); sfx.hiss(c, 1.5);
+}
 function landTensei() {
   const T = tensei, S = SPELL.tensei, sr = T.sr, c = new V3(T.center.x, T.ground, T.center.z);
   noQi = true;
@@ -3615,7 +3779,8 @@ function landTensei() {
   for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(c.x, 0, c.z)) < sr + 3 + wl.hw) damageWall(wl, 100);
   for (const r of T.rocks) { const d = _a.copy(r.p).sub(c).setY(0), l = d.length() || 1; d.divideScalar(l); debrisEmit(r.p.x, Math.max(T.ground + .3, r.p.y), r.p.z, d.x * rnd(3, 10), rnd(2, 9), d.z * rnd(3, 10), r.col, Math.min(.42, r.s * .45), rnd(1.5, 3)); }
   for (let i = 0; i < 70; i++) { const a = rnd(6.28), rr = rnd(.5, sr + 3); dust.emit(c.x + Math.cos(a) * rr, T.ground + .3, c.z + Math.sin(a) * rr, Math.cos(a) * rnd(2, 7), rnd(.5, 3), Math.sin(a) * rnd(2, 7), rnd(1.2, 2.2), .8, 3.5, 0x9a8a74, .55, 1.6, -.2); }
-  ringFx(c.clone().setY(T.ground + .1), sr + 3, 0xb08cff); scorch(c, sr + 1); sparks(c.clone().setY(T.ground + 1), 0xb08cff, 30, 9);
+  ringFx(c.clone().setY(T.ground + .1), sr + 3, 0xb08cff); if (!T.water) scorch(c, sr + 1); sparks(c.clone().setY(T.ground + 1), 0xb08cff, 30, 9);
+  if (T.water) tenseiWave(c, sr);
   flash.position.set(c.x, T.ground + 3, c.z); flash.color.set(0x9a7cff); flash.intensity = 140; flashScreen(.4, 0xb8a4ff);
   sfx.crash(c, 1); sfx.boom(c, 1.6); shake(1.2); hitstop(.12); floater(c.clone().setY(T.ground + 3), '天星落', 'rx gravity');
   endTensei(false);
@@ -3850,6 +4015,7 @@ function stepWizard(w, it, dt) {
   let speed = w.cls.speed * (w.slowT > 0 ? S.frost.slowMul : 1) * (w.charging ? .62 : 1) * (w.ward.on ? .55 : 1) * (w.frosting ? .55 : 1) * (1 - .45 * (w.wade || 0)) * (w.cls.speedK ? w.cls.speedK(w) : 1);
   _a.copy(w.fwd).multiplyScalar(it.mz).addScaledVector(w.right, it.mx);
   if (_a.lengthSq() > 1) _a.normalize();
+  if (state === 'free' && boat.riderWas === w && boat.state === 'ok' && w.onGround) { boat.row.copy(_a); _a.set(0, 0, 0); } // 站在船上：脚下不动，方向键是划船，跳起来才离船
   _a.multiplyScalar(speed);
   if (it.dash && w.dashCd <= 0 && !w.dead) {
     const l = Math.hypot(_a.x, _a.z);
@@ -3878,7 +4044,9 @@ function stepWizard(w, it, dt) {
   w.pos.addScaledVector(w.vel, dt);
   let gy = state === 'free' ? hgt(w.pos.x, w.pos.z) : 0, wd = -1, wy = -Infinity;
   // 水里：站在冰上就踩冰面；没冰的话水深过腰就浮着游（脚下垫一块看不见的地）
-  if (state === 'free') { wy = waterAt(w.pos.x, w.pos.z); if (wy > gy) { if (iceUnder(w.pos.x, w.pos.z)) gy = wy + .09; else { wd = wy - gy; gy = Math.max(gy, wy - 1.15); } } }
+  if (state === 'free') { wy = waterAt(w.pos.x, w.pos.z); const bd = wy > gy ? boatDeck(w.pos.x, w.pos.z) : null;
+    if (bd !== null) { gy = Math.max(gy, bd); if (w.pos.y <= gy + .25) boat.rider = w; }
+    else if (wy > gy) { if (iceUnder(w.pos.x, w.pos.z) || lilyUnder(w.pos.x, w.pos.z)) gy = wy + .09; else { wd = wy - gy; gy = Math.max(gy, wy - 1.15); } } }
   let landed = false;
   if (w.pos.y <= gy) { w.pos.y = gy; w.vel.y = 0; landed = true; }
   // 自由模式：还要和村子的方块碰，站在上面、撞到墙、碰到头
@@ -4249,7 +4417,7 @@ function bindTouchButtons() {
 }
 
 /* ============================================================ 声音 */
-let AC = null, master = null, noiseBuf = null, muted = false, chargeOsc = null, frostGain = null, windGain = null, rainGain = null;
+let AC = null, master = null, noiseBuf = null, muted = false, chargeOsc = null, frostGain = null, windGain = null, rainGain = null, lakeGain = null;
 function audioInit() {
   if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
   try { AC = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
@@ -4266,6 +4434,11 @@ function audioInit() {
   const rn = AC.createBufferSource(); rn.buffer = noiseBuf; rn.loop = true;
   const rf = AC.createBiquadFilter(); rf.type = 'highpass'; rf.frequency.value = 1500;
   rainGain = AC.createGain(); rainGain.gain.value = 0; rn.connect(rf); rf.connect(rainGain); rainGain.connect(master); rn.start();
+  // 湖水声：走近湖边才听得到的轻轻拍岸
+  const ln = AC.createBufferSource(); ln.buffer = noiseBuf; ln.loop = true;
+  const lf = AC.createBiquadFilter(); lf.type = 'lowpass'; lf.frequency.value = 700; lf.Q.value = .4;
+  lakeGain = AC.createGain(); lakeGain.gain.value = 0; ln.connect(lf); lf.connect(lakeGain); lakeGain.connect(master); ln.start();
+  const llfo = AC.createOscillator(), llg = AC.createGain(); llfo.frequency.value = .23; llg.gain.value = .5; llfo.connect(llg); llg.connect(lf.frequency); llfo.start();
   // 霜息的嘶声
   const fn = AC.createBufferSource(); fn.buffer = noiseBuf; fn.loop = true;
   const ff = AC.createBiquadFilter(); ff.type = 'highpass'; ff.frequency.value = 2600;
@@ -4313,6 +4486,7 @@ const sfx = {
   crumble: (p, b) => noise({ dur: .6 + b * .5, vol: .18 + b * .15, f0: 500, f1: 120, pos: p, attack: .05 }),
   crash: (p, b) => { noise({ dur: .5 + b * .6, vol: .3 + b * .25, f0: 900, f1: 100, pos: p }); tone({ f0: 80, f1: 30, dur: .5 + b * .3, vol: .2 + b * .2, pos: p }); },
   tick: () => tone({ type: 'square', f0: 2200, f1: 1500, dur: .045, vol: .045 }),
+  frog: p => { const f = rnd(150, 220); for (let i = 0; i < 3; i++) tone({ type: 'square', f0: f, f1: f * .8, dur: .09, vol: .05, when: i * .13, pos: p }); },
   splash: (p, k = 1) => { noise({ dur: .22 + k * .12, vol: Math.min(.4, .1 + k * .09), f0: 2200, f1: 500, type: 'bandpass', q: .6, pos: p }); noise({ dur: .5 + k * .2, vol: Math.min(.2, .04 + k * .04), f0: 3500, f1: 1200, type: 'highpass', pos: p, attack: .08, when: .05 }); },
   hiss: (p, k = 1) => noise({ dur: .9 + k * .3, vol: Math.min(.3, .08 + k * .05), f0: 5500, f1: 2800, type: 'highpass', pos: p, attack: .05 }),
   jump: (p, k = 1) => tone({ f0: 300 * k, f1: 520 * k, dur: .1, vol: .035, pos: p }),
@@ -4494,7 +4668,7 @@ function updateWizardVisual(w, dt, t) {
   m.ward.scale.setScalar(w.ward.on ? 1 + Math.max(0, .12 - w.ward.t) * 2 : 1);
   m.ward.position.y = 1.05 - (w.dead ? 9 : 0);
   // 受击、减速
-  const hit = Math.max(0, w.hitT / .16), bn = w.burn > 0 ? .12 + Math.sin(t * 22) * .05 : 0, ch = w.slowT > 0 ? .5 + w.chill * .5 : 0, ir = w.ironT > 0 ? .18 + Math.sin(t * 7) * .06 : 0, rg = w.rageT > 0 ? .14 + Math.sin(t * 14) * .05 : 0, ps = w.poison > 0 ? .06 + Math.sin(t * 5) * .03 : 0;
+  const hit = Math.max(0, w.hitT / .16), bn = w.burn > 0 ? .12 + Math.sin(t * 22) * .05 : 0, ch = w.slowT > 0 ? .5 + w.chill * .5 : 0, ir = w.ironT > 0 ? .18 + Math.sin(t * 7) * .06 : 0, rg = w.rageT > 0 ? .05 + Math.sin(t * 14) * .02 : 0, ps = w.poison > 0 ? .06 + Math.sin(t * 5) * .03 : 0;
   for (const mt of m.mats) mt.emissive.setRGB((hit * .5 + bn) * .4 + ir * .4 + rg, (hit * .1 + ch * .1 + bn * .35) * .4 + ir * .55 + rg * .25 + ps, (hit * .08 + ch * .28) * .4 + ir * .9);
   m.ice.visible = w.frozen > 0; if (w.frozen > 0) { const pop = Math.max(0, w.frozen - SPELL.frost.freeze + .15) * 2; m.ice.scale.set(1 + pop, 1.45, 1 + pop); }
   if (w.slowT > 0 && Math.random() < .3) fx.emit(w.pos.x + rnd(-.4, .4), w.pos.y + rnd(.2, 1.6), w.pos.z + rnd(-.4, .4), 0, rnd(.2, .6), 0, .6, .15, .05, 0xcff0ff, .8);
@@ -5012,7 +5186,7 @@ function frame(now) {
       for (let i = 0; i < 2; i++) { const g = gs[i], u = m.uniforms[i ? 'uG1' : 'uG0'].value; if (g) u.set(g.pos.x, Math.min(1, g.age / .3) * clamp(g.life / .45, 0, 1), g.pos.z, g.r * 2.4); else u.y = 0; } } }
   const nearEdge = Math.max(Math.hypot(P.pos.x, P.pos.z), Math.hypot(E.pos.x, E.pos.z));
   world.ringMat.uniforms.uPulse.value = state === 'free' ? 0 : smooth(ARENA_R - 3, ARENA_R - .6, nearEdge);
-  updateLeaves(sdt, t);
+  updateLeaves(sdt, t); stepLake(rdt); stepBoat(sdt, t);
   camera.updateMatrixWorld(); sunV.value.copy(SUN_DIR).transformDirection(camera.matrixWorldInverse);
   updateWizardVisual(P, sdt, t); if (state !== 'free') updateWizardVisual(E, sdt, t);
   updateWalls(sdt);
@@ -5098,7 +5272,7 @@ async function loadAssets() {
   ASSETS.maples = { trees, leafMat: ASSETS.leafMat0, barkMat: ASSETS.barkMat0 };
 }
 await loadAssets();
-buildWorld();
+buildWorld(); wildLilies(); buildBoat();
 resize();
 startDemo();
 warmUp();
@@ -5107,7 +5281,7 @@ else if (Q.has('show')) startShow(); // ?show 直接进演武
 else showTitle();
 requestAnimationFrame(frame);
 function simMatch(pc, ri) { state = 'title'; paused = false; timeScale = 1; rivalIdx = ri; setLooks(pc); resetRound(); P.ai = makeAI(demoAI(pc)); E.ai = makeAI(RIVALS[ri].ai); P.pos.set(3, 0, 6); E.pos.set(-3, 0, -6); }
-window.__duel = { fx, dust, debrisEmit, dbg: DBG, strike, shockWater, CLASSES, RIVALS, traps, get miasma() { return miasma; }, elemHit, addPoison, startChant, simMatch, makeAI, demoAI, get playerCls() { return playerCls; }, set playerCls(v) { playerCls = v; }, setLooks, resetRound, LAKE, SEA, hgt, waterAt, waterDepth, ices, freezeWater, splash, meteorSplash, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
+window.__duel = { fx, dust, debrisEmit, dbg: DBG, strike, shockWater, CLASSES, RIVALS, traps, get miasma() { return miasma; }, elemHit, addPoison, startChant, simMatch, makeAI, demoAI, explode, meltIce, lilies, growLily, fishJump, boat, get leaves() { return world.leaves.L; }, get playerCls() { return playerCls; }, set playerCls(v) { playerCls = v; }, setLooks, resetRound, LAKE, SEA, hgt, waterAt, waterDepth, ices, freezeWater, splash, meteorSplash, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
 </script>
 </body>
 </html>
