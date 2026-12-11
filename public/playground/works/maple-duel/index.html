@@ -1468,6 +1468,7 @@ function castArray(w, pos) {
   sfx.arrayRise(c);
   const land = () => {
     noQi = true; explode(c.clone().setY(.6), S.r, S.dmg, w, S.kb, 2.6); noQi = false;
+    if (state === 'show') showSlow(.28, 1.5); // 演武里焚天阵炸开的一瞬放慢
     fireDome(c, S.r); ringFx(c, S.r * 1.3, 0xff7030); scorch(c, S.r * .95); hitstop(.1); shake(.9, c); flash.intensity = 160; flashScreen(.28, 0xffc080);
     for (let i = 0; i < 160; i++) { const a = rnd(6.28), r = rnd(0, S.r); fx.emit(c.x + Math.cos(a) * r, rnd(0, .5), c.z + Math.sin(a) * r, rnd(-1, 1), rnd(3, 10), rnd(-1, 1), rnd(.6, 1.3), rnd(.4, .9), .1, i % 3 ? 0xff7a28 : 0xffd070, 1, 1.2, -2); }
     for (let i = 0; i < 50; i++) { const a = rnd(6.28), r = rnd(0, S.r); dust.emit(c.x + Math.cos(a) * r, .3, c.z + Math.sin(a) * r, Math.cos(a) * rnd(1, 4), rnd(1, 4), Math.sin(a) * rnd(1, 4), rnd(1, 2), .6, 2.4, 0x4a3028, .5, 1.5, -.3); }
@@ -1534,7 +1535,7 @@ function strike(pos, owner, mult = 1, from = null) {
   const S = SPELL.storm, hy = village.built ? topAt(pos.x, pos.z) : 0, hit = new V3(pos.x, hy, pos.z);
   const cp = from || (stormCloud && stormCloud.visible ? stormCloud.position : null);
   const top = cp ? new V3(cp.x + rnd(-6, 6), 12.5, cp.z + rnd(-6, 6)) : new V3(pos.x + rnd(-4, 4), 44, pos.z + rnd(-4, 4));
-  lightning(top, hit, mult > 1 ? .55 : .3, mult > 1 ? .32 : .1, mult > 1 ? 7 : 4); cloudFlash(mult > 1 ? 1.4 : .8);
+  lightning(top, hit, mult > 1 ? .55 : .3, mult > 1 ? .32 : .1, mult > 1 ? 7 : 4); cloudFlash(mult > 1 ? 1.4 : .8, top);
   for (let i = 0; i < 24; i++) { const p = top.clone().lerp(hit, i / 23); fx.emit(p.x + rnd(-.5, .5), p.y, p.z + rnd(-.5, .5), 0, 0, 0, .22, 1.6, .4, 0xdfefff, .9); }
   flash.position.set(pos.x, hy + 3, pos.z); flash.color.set(0xcfe6ff); flash.intensity = 180 * mult; flashScreen(Math.min(.55, .45 * mult), 0xe8f2ff);
   sfx.thunder(pos, 0); shake(.5, pos);
@@ -2137,41 +2138,144 @@ function updateBolts(rdt) {
 }
 
 // 乌云盘：一张圆盘，fbm 算云的覆盖度，中间厚边上散；uCover 从 0 涨到 1 是「乌云汇聚」；uFlash 让云从里面亮起来
-const CLOUD_GEO = new THREE.CircleGeometry(1, 64);
-function cloudDiscMat() {
+// 雷暴云：三百来团软云贴片（永远面朝镜头的方片）拼成一朵积雨云——厚云底、云底垂下的乳状云包、中间往上长的云塔和顶上摊开的砧状云顶。
+// 云团贴图是开局用噪声画好的四种棉团（花椰菜形轮廓 + 碎边），明暗按云团在云里的高度、朝太阳的一面、薄边透光来算；
+// 闪电时离落雷点近的云团从里面亮起来。每帧按离镜头远近排序（远的先画），半透明叠起来才不穿帮。
+const CLOUD_N = 290, CLOUD_R = 22, CLOUD_DISC = new THREE.CircleGeometry(1, 64);
+let CLOUD_TEX = null;
+function cloudTexture() {
+  const S = 160, W = S * 2, cv = document.createElement('canvas'); cv.width = cv.height = W;
+  const g = cv.getContext('2d'), img = g.createImageData(W, W), d = img.data;
+  const perm = new Uint8Array(512); for (let i = 0; i < 256; i++) perm[i] = i;
+  for (let i = 255; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = perm[i]; perm[i] = perm[j]; perm[j] = t; }
+  for (let i = 0; i < 256; i++) perm[i + 256] = perm[i];
+  const hs = (x, y) => perm[perm[x & 255] + (y & 255)] / 255;
+  const vn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
+    const a = hs(xi, yi), b = hs(xi + 1, yi), c = hs(xi, yi + 1), e = hs(xi + 1, yi + 1); return a + (b - a) * u + (c - a) * v + (a - b - c + e) * u * v; };
+  const fbm = (x, y) => { let s = 0, a = .5, f = 1; for (let o = 0; o < 5; o++) { s += vn(x * f, y * f) * a; f *= 2.03; a *= .5; } return s; };
+  for (let t = 0; t < 4; t++) {
+    const ox = (t & 1) * S, oy = (t >> 1) * S, sx = Math.random() * 100, sy = Math.random() * 100, lobes = [];
+    for (let k = 0; k < 7; k++) { const a = Math.random() * 6.28, r = k ? .2 + Math.random() * .2 : 0; lobes.push([Math.cos(a) * r, Math.sin(a) * r * .8, k ? .22 + Math.random() * .16 : .4]); }
+    for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+      const u = x / S * 2 - 1, v = y / S * 2 - 1; let m = 0;
+      for (const [cx, cy, r] of lobes) { const q = Math.hypot(u - cx, v - cy) / r; m = Math.max(m, 1 - q * q); }
+      let a = m * .85 + (fbm(u * 2.5 + sx, v * 2.5 + sy) - .5) * .9; a = Math.max(0, Math.min(1, a / .8)); a = a * a * (3 - 2 * a) * Math.max(0, 1 - Math.pow(Math.hypot(u, v), 4));
+      const det = Math.max(0, Math.min(1, .5 + (fbm(u * 4 + sy, v * 4 + sx) - .5) * .9 + m * .15)), i = ((oy + y) * W + ox + x) * 4;
+      d[i] = d[i + 1] = d[i + 2] = det * 255; d[i + 3] = a * 255;
+    }
+  }
+  g.putImageData(img, 0, 0);
+  return new THREE.CanvasTexture(cv);
+}
+function cloudLayout() {
+  const L = [], edge = a => 1 - .2 * (.5 + .5 * Math.sin(a * 3 + 1.3)) * (.5 + .5 * Math.sin(a * 5 + .4)) - .08 * Math.sin(a * 7 + 2);
+  const put = (x, y, z, s, shade) => L.push({ x, y, z, s, shade, seed: Math.random(), tile: Math.floor(Math.random() * 4), grow: Math.min(1, Math.hypot(x, z) / CLOUD_R * .85 + Math.random() * .15) });
+  // 云底：厚的一层，边缘不规则，越往外云团越小越薄
+  for (let i = 0; i < 175; i++) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * CLOUD_R * edge(a); put(Math.cos(a) * r, rnd(-.3, 1.8), Math.sin(a) * r, rnd(11, 17) * (1 - r / CLOUD_R * .45), .06 + Math.pow(r / CLOUD_R, 2) * .3 + rnd(.06)); }
+  // 乳状云包：云底下垂的一个个小鼓包，最暗
+  for (let i = 0; i < 50; i++) { const a = Math.random() * 6.28, r = Math.sqrt(Math.random()) * CLOUD_R * .68; put(Math.cos(a) * r, rnd(-1.8, -.7), Math.sin(a) * r, rnd(4.5, 7.5), 0); }
+  // 云塔往上长，顶上摊开成砧
+  for (let i = 0; i < CLOUD_N - 225; i++) { const h = Math.random(), a = Math.random() * 6.28, r = (h < .72 ? (1 - h) * 6 + 2.5 : 5 + (h - .72) * 55) * Math.sqrt(Math.random()); put(Math.cos(a) * r - 3, 2.5 + h * 17, Math.sin(a) * r + 2, rnd(8, 13), .45 + h * .55); }
+  return L;
+}
+function cloudMaterial() {
+  CLOUD_TEX = CLOUD_TEX || cloudTexture();
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uTime: clockU, uCover: { value: 0 }, uFlash: { value: 0 }, uFlashPos: { value: new V3() }, uScale: { value: 1 }, uTex: { value: CLOUD_TEX }, uSun: { value: SUN_DIR } },
+    vertexShader: `uniform float uTime,uCover,uFlash,uScale; uniform vec3 uFlashPos; attribute vec3 aOff; attribute vec4 aMisc; attribute float aGrow;
+      varying vec2 vUv,vQ; varying float vA,vShade,vGlow,vRot;
+      void main(){
+        float v=smoothstep(aGrow-.05,aGrow+.3,uCover*1.35);
+        vec3 off=aOff; off.xz*=uScale;
+        float ang=uTime*.02*(1.3-length(off.xz)/30.), c=cos(ang), s=sin(ang); off.xz=mat2(c,-s,s,c)*off.xz;   // 整朵云慢慢旋
+        vec4 wc=modelMatrix*vec4(off,1.), mv=viewMatrix*wc;
+        // 从云底下往上看时，云底挡住上面的云塔：镜头到云团的视线要是穿过云底那块圆，这团就不画
+        if(aOff.y>2.2){ vec3 ctr=(modelMatrix*vec4(0.,0.,0.,1.)).xyz; float by=ctr.y+1.6;
+          if(cameraPosition.y<by){ float k=(by-cameraPosition.y)/max(.01,wc.y-cameraPosition.y); vec2 hp=cameraPosition.xz+(wc.xz-cameraPosition.xz)*k;
+            v*=smoothstep(.72,.98,length(hp-ctr.xz)/(${CLOUD_R}.*uScale)); } }
+        float rot=aMisc.z*6.283+uTime*.03*(aMisc.z-.5);
+        vec2 p=mat2(cos(rot),-sin(rot),sin(rot),cos(rot))*position.xy;
+        mv.xy+=p*aMisc.x*(.55+.45*v);
+        gl_Position=projectionMatrix*mv;
+        vUv=(uv+vec2(mod(aMisc.w,2.),floor(aMisc.w/2.)))*.5; vQ=uv*2.-1.; vRot=rot;
+        vA=v; vShade=aMisc.y;
+        float fd=distance(wc.xyz,uFlashPos); vGlow=uFlash*(exp(-fd/8.)*1.3+.1);
+      }`,
+    fragmentShader: `uniform sampler2D uTex; uniform vec3 uSun; varying vec2 vUv,vQ; varying float vA,vShade,vGlow,vRot;
+      void main(){
+        vec4 tx=texture2D(uTex,vUv); float a=tx.a*vA; if(a<.01) discard;
+        vec2 q=mat2(cos(vRot),-sin(vRot),sin(vRot),cos(vRot))*vQ;
+        vec3 nw=transpose(mat3(viewMatrix))*normalize(vec3(q,sqrt(max(0.,1.-dot(q,q)))+.25));   // 把云团当一颗球，求它这点朝哪
+        float sunL=dot(nw,normalize(uSun))*.5+.5, up=nw.y*.5+.5;
+        vec3 c=mix(vec3(.04,.045,.06),vec3(.36,.38,.45),clamp(vShade*.85+(tx.r-.5)*.3+up*.3*vShade,0.,1.));   // 云底不按单个云团打光，免得一颗颗鼓起来
+        c+=vec3(.55,.42,.34)*pow(sunL,3.)*vShade*.6;        // 朝太阳那面镶一点暖边
+        c+=vec3(.2,.22,.28)*(1.-tx.a)*sunL*vShade;                     // 薄的地方透光
+        c+=vec3(.72,.82,1.05)*vGlow*(.35+tx.r*.9)*(1.15-tx.a*.4);    // 闪电从云里照亮
+        gl_FragColor=vec4(c,a*.93);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+}
+function cloudBackMat(u) {
   return new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    uniforms: { uTime: clockU, uCover: { value: 0 }, uFlash: { value: 0 }, uSeed: { value: Math.random() * 50 } },
+    uniforms: { uTime: clockU, uCover: u.uCover, uFlash: u.uFlash, uSeed: { value: Math.random() * 50 } },
     vertexShader: `varying vec2 vUv; void main(){ vUv=uv*2.-1.; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }`,
     fragmentShader: `uniform float uTime,uCover,uFlash,uSeed; varying vec2 vUv; ${NOISE_GLSL}
       void main(){ float r=length(vUv); if(r>1.) discard;
-        float ang=atan(vUv.y,vUv.x), swirl=ang+uTime*.08-r*1.2;
-        vec3 q=vec3(cos(swirl)*r*2.6,sin(swirl)*r*2.6,uTime*.12+uSeed);
-        float n=fbm3(q*1.3+fbm3(q*.8)*.9);
-        // 汇聚：覆盖从中心往外长
-        float reach=uCover*1.25, edge=smoothstep(reach,reach-.45,r);
-        float dens=smoothstep(1.-uCover*.9-.15,1.-uCover*.3,n+.25)*edge;
-        vec3 dark=vec3(.09,.10,.13), lit=vec3(.34,.36,.42);
-        vec3 c=mix(dark,lit,n*n*1.6)*(1.-r*.25);
-        c+=vec3(.75,.85,1.1)*uFlash*(.3+n*1.4)*edge;
-        gl_FragColor=vec4(c,dens*.96);
+        float ang=atan(vUv.y,vUv.x)+uTime*.02; vec3 q=vec3(cos(ang)*r*2.2,sin(ang)*r*2.2,uSeed+uTime*.05);
+        float n=fbm3(q*1.4+fbm3(q*.7)*.8);
+        float edge=smoothstep(min(1.,uCover*1.2),min(1.,uCover*1.2)-.35,r+(n-.5)*.35);
+        vec3 c=mix(vec3(.03,.034,.048),vec3(.13,.14,.18),clamp(n*n*1.1+r*r*.5,0.,1.));
+        c+=vec3(.6,.7,.95)*uFlash*.25*(.4+n);
+        gl_FragColor=vec4(c,edge*.97);
         #include <tonemapping_fragment>
         #include <colorspace_fragment> }`,
   });
 }
+function makeCloudMesh() {
+  const base = new THREE.PlaneGeometry(1, 1), geo = new THREE.InstancedBufferGeometry();
+  geo.index = base.index; geo.setAttribute('position', base.attributes.position); geo.setAttribute('uv', base.attributes.uv);
+  const L = cloudLayout();
+  geo.setAttribute('aOff', new THREE.InstancedBufferAttribute(new Float32Array(L.length * 3), 3));
+  geo.setAttribute('aMisc', new THREE.InstancedBufferAttribute(new Float32Array(L.length * 4), 4));
+  geo.setAttribute('aGrow', new THREE.InstancedBufferAttribute(new Float32Array(L.length), 1));
+  geo.instanceCount = L.length;
+  const m = new THREE.Mesh(geo, cloudMaterial()); m.userData.L = L;
+  const back = new THREE.Mesh(CLOUD_DISC, cloudBackMat(m.material.uniforms)); back.rotation.x = Math.PI / 2; back.position.y = 1.6; back.scale.setScalar(CLOUD_R * .95); back.renderOrder = 1; back.frustumCulled = false; m.add(back); m.userData.back = back; m.userData.order = L.map((_, i) => i); m.frustumCulled = false; m.renderOrder = 2;
+  cloudSort(m, true); return m;
+}
+// 远的先画：按到镜头的距离排一遍，把云团数据按这个顺序写回实例属性
+function cloudSort(m, force) {
+  const L = m.userData.L, o = m.userData.order, u = m.material.uniforms, k = u.uScale.value, cp = camera.position, px = m.position.x, py = m.position.y, pz = m.position.z;
+  for (const e of L) { const dx = px + e.x * k - cp.x, dy = py + e.y - cp.y, dz = pz + e.z * k - cp.z; e.d = dx * dx + dy * dy + dz * dz; }
+  o.sort((a, b) => L[b].d - L[a].d);
+  const off = m.geometry.attributes.aOff, mi = m.geometry.attributes.aMisc, gr = m.geometry.attributes.aGrow;
+  for (let j = 0; j < o.length; j++) { const e = L[o[j]]; off.array[j * 3] = e.x; off.array[j * 3 + 1] = e.y; off.array[j * 3 + 2] = e.z;
+    mi.array[j * 4] = e.s; mi.array[j * 4 + 1] = e.shade; mi.array[j * 4 + 2] = e.seed; mi.array[j * 4 + 3] = e.tile; gr.array[j] = e.grow; }
+  off.needsUpdate = mi.needsUpdate = gr.needsUpdate = true;
+}
 let stormCloud = null;
 function cloudAt(pos, radius) {
-  if (!stormCloud) { stormCloud = new THREE.Mesh(CLOUD_GEO, cloudDiscMat()); stormCloud.rotation.x = Math.PI / 2; stormCloud.renderOrder = 2; stormCloud.frustumCulled = false; scene.add(stormCloud); }
-  stormCloud.position.set(pos.x, 13, pos.z); stormCloud.scale.setScalar(radius); stormCloud.visible = true; stormCloud.userData.want = 1; return stormCloud;
+  if (!stormCloud) { stormCloud = makeCloudMesh(); scene.add(stormCloud); }
+  stormCloud.position.set(pos.x, 13, pos.z); stormCloud.material.uniforms.uScale.value = radius / CLOUD_R; stormCloud.userData.back.scale.setScalar(radius * .95); stormCloud.visible = true; stormCloud.userData.want = 1; return stormCloud;
 }
 function updateCloud(rdt) {
   const c = stormCloud; if (!c || !c.visible) return;
   const u = c.material.uniforms, want = c.userData.want || 0;
   u.uCover.value = damp(u.uCover.value, want, want ? 1.1 : .9, rdt);
   u.uFlash.value = Math.max(0, u.uFlash.value - rdt * 6);
+  cloudSort(c);
   if (!want && u.uCover.value < .02) c.visible = false;
 }
-function cloudFlash(a = 1) { if (stormCloud) stormCloud.material.uniforms.uFlash.value = Math.max(stormCloud.material.uniforms.uFlash.value, a); }
+// 打闪：at 是闪电从云里出来的位置，不给就在云里随便挑一处
+function cloudFlash(a = 1, at = null) {
+  if (!stormCloud) return; const u = stormCloud.material.uniforms, k = u.uScale.value;
+  if (a >= u.uFlash.value * .6) { if (at) u.uFlashPos.value.copy(at); else u.uFlashPos.value.set(stormCloud.position.x + rnd(-14, 14) * k, 13 + rnd(-1, 6), stormCloud.position.z + rnd(-14, 14) * k); }
+  u.uFlash.value = Math.max(u.uFlash.value, a);
+}
 
 // 杖上法阵：两层符文盘竖着挂在杖尖前方，反向旋转，越到后面越亮；积雷唤雨用
 function staffCircle(w, hex) {
@@ -3333,7 +3437,7 @@ function updatePips() {
 // 演武里伤害打四折、终局前谁都留一口血，保证剧本走得完；最后一下地爆天星才放开。
 const SHOW_NAMES = { p: ['青岚', '游方巫师'], e: ['赤枭', '枫原之主'] };
 // 这些反应出现时放慢一下：[慢到几倍, 持续几秒（真实时间）]
-const SHOW_SLOW = { 弹反: [.22, .6], 火旋风: [.3, .8], 融化: [.2, .9], 碎冰: [.22, .7], 冻结: [.45, .45], 困住: [.4, .6], 扯断: [.4, .5] };
+const SHOW_SLOW = { 雷雨: [.3, 1], 天星落: [.22, 1.6], 弹反: [.22, .6], 火旋风: [.3, .8], 融化: [.2, .9], 碎冰: [.22, .7], 冻结: [.45, .45], 困住: [.4, .6], 扯断: [.4, .5] };
 const show = { t: 0, q: [], acts: [], rx: new Map(), shot: null, shotT: 0, cut: false, slowK: 1, slowT: 0, slowCd: 0, dmgK: .4, lethal: false, over: 0, card: false, capT: 0 };
 const showUi = { cap: document.getElementById('shCap'), p: document.getElementById('shP'), e: document.getElementById('shE') };
 const showDist = w => Math.hypot(w.foe.pos.x - w.pos.x, w.foe.pos.z - w.pos.z);
@@ -3384,21 +3488,30 @@ function showScript() {
     [22.0, () => { shot({ k: 'side', side: 1, h: .9, r: 6.5, ly: 1.4 }); SH.charge(e, 1.0); }],
     // 七 拉开距离，大术对决
     [24.6, () => { p.qi = e.qi = QI_MAX; SH.key(p, 'dash', 0, -1); SH.key(e, 'dash', 0, -1); SH.move(p, 0, -1, 1); SH.move(e, 0, -1, 1); shot({ k: 'side', side: -1, h: 2.4, r: 15, ly: 1.8 }); show.rx.set(p, 'none'); show.rx.set(e, 'none'); }],
-    // 赤枭念焚天阵，阵追着青岚；锁死的一刻青岚闪出阵外
-    [25.9, () => { SH.key(e, 'array'); cap('焚天阵', `${SHOW_NAMES.e[0]} · 吟唱`, 2.4); shot({ k: 'top', on: () => P.pos, h: 14, z: 9 }); SH.ward(p, 1.6); }],
-    [27.75, () => { SH.key(p, 'dash', 1, 0); SH.move(p, 1, 0, 1.4); shot({ k: 'low', w: p, side: -1, fwd: -2.5, h: .5, look: () => (E.chant ? E.chant.pos : P.pos), ly: 1.2 }); }],
+    // 赤枭念焚天阵：镜头从阵边升到高处俯看，整个大阵连同阵里的青岚都在画里
+    [25.9, () => { SH.key(e, 'array'); cap('焚天阵', `${SHOW_NAMES.e[0]} · 吟唱`, 2.4); SH.ward(p, 1.6);
+      shot({ k: 'orbit', on: () => (E.chant ? E.chant.pos : P.pos), a: Math.atan2(P.pos.z - E.pos.z, P.pos.x - E.pos.x) + 2.4, spd: .12, r: 9, r1: 19, h: 3, h1: 17, ly: 0, dur: 2.2, damp: 2.6 }); }],
+    // 阵锁死的一刻青岚闪出去；镜头切到二十多米外的侧面全景，陨石从天边斜着砸进阵心、整片火海，一直拍到火灭
+    [27.75, () => { SH.key(p, 'dash', 1, 0); SH.move(p, 1, 0, 1.4);
+      const c = (E.chant ? E.chant.pos : P.pos).clone(), aw = Math.atan2(c.z - E.pos.z, c.x - E.pos.x);
+      shot({ k: 'orbit', on: () => c, a: aw + Math.PI / 2 - .35, spd: .03, r: 22, r1: 17, h: 2.2, h1: 3, ly: 5.5, ly1: 3, dur: 3.2, damp: 3 }); }],
     [28.75, () => SH.key(p, 'dash', 1, 0)],
-    // 青岚念积雷唤雨，雷一道道劈向赤枭，赤枭看着地上的光圈闪
-    [29.8, () => { SH.key(p, 'storm'); cap('积雷唤雨', `${SHOW_NAMES.p[0]} · 吟唱`, 3); shot({ k: 'orbit', on: () => P.pos, a: 2.2, spd: .22, r: 6, h: 1.2, ly: 3.2 }); SH.move(e, 1, 0, 3); }],
-    [32.9, () => { shot({ k: 'side', side: 1, h: 2, r: 14, ly: 3.2 }); show.rx.set(e, 'dodge'); SH.move(e, -1, .2, 3.2); }],
+    // 青岚念积雷唤雨：先贴着他仰拍天色压下来，再拉到赤枭身后很远的全景，乌云、劫雷、暴雨一起进画
+    [31.0, () => { SH.key(p, 'storm'); cap('积雷唤雨', `${SHOW_NAMES.p[0]} · 吟唱`, 3); shot({ k: 'orbit', on: () => P.pos, a: 2.2, spd: .25, r: 7, h: .9, ly: 2.5 }); SH.move(e, 1, 0, 3); }],
+    [32.6, () => { const a = Math.atan2(E.pos.z - P.pos.z, E.pos.x - P.pos.x) + Math.PI / 2 + .5;
+      shot({ k: 'orbit', on: () => E.pos.clone().lerp(P.pos, .3), a, spd: .025, r: 18, r1: 27, h: 1.6, h1: 2.6, ly: 6, ly1: 8.5, dur: 3, damp: 2 }); }],
+    [35.4, () => { show.rx.set(e, 'dodge'); SH.move(e, -1, .2, 1.4); }],
     // 雨里的人一吹就冻：青岚闪近霜息，把淋湿的赤枭冻住
-    [35.0, () => { shot({ k: 'over', w: p, side: 1, back: 5.5, h: 2.2 }); show.rx.set(e, 'none'); SH.close(p, 4.5, 1.1); }],
-    [36.0, () => SH.frost(p, 1.0)],
-    // 终 地爆天星：黑核升空，冻住的赤枭化冻也跑不掉，连石头一起裹进球里，砸下来
-    [37.1, () => { p.qi = QI_MAX; SH.key(p, 'tensei'); cap('地爆天星', `${SHOW_NAMES.p[0]} · 吟唱`, 2.4); shot({ k: 'orbit', on: () => P.pos, a: 0, spd: .35, r: 5, h: .7, ly: 2.2 }); }],
-    [38.7, () => shot({ k: 'orbit', on: () => (tensei.on ? tensei.center.clone().setY(2) : E.pos), a: 4, spd: .18, r: 15, h: 3, ly: 5 })],
-    [41.4, () => { show.lethal = true; show.dmgK = 2.2; shot({ k: 'low', w: p, side: -.8, fwd: -6.5, h: 1.1, look: () => (tensei.on ? tensei.center.clone() : E.pos.clone()), ly: 0 }); }],
-    [45, () => { if (!E.dead) { show.lethal = true; hurt(E, 999, null, P); } }], // 万一赤枭从球里溜了，剧本也得收尾
+    [36.6, () => { shot({ k: 'over', w: p, side: 1, back: 6.5, h: 2.6 }); show.rx.set(e, 'none'); SH.close(p, 4.5, 1.1); }],
+    [37.6, () => SH.frost(p, 1.0)],
+    // 终 地爆天星：贴着青岚仰拍黑核离手，再退到近三十米外看它把石头连人一起拽上天裹成球
+    [38.7, () => { p.qi = QI_MAX; SH.key(p, 'tensei'); cap('地爆天星', `${SHOW_NAMES.p[0]} · 吟唱`, 2.4); shot({ k: 'orbit', on: () => P.pos, a: 0, spd: .35, r: 5, h: .7, ly: 2.4 }); }],
+    [40.3, () => { const a = Math.atan2(E.pos.z - P.pos.z, E.pos.x - P.pos.x) + Math.PI / 2 + .6;
+      shot({ k: 'orbit', on: () => (tensei.on ? tensei.center.clone().setY(0) : E.pos.clone()), a, spd: .03, r: 30, r1: 23, h: 1.6, h1: 4, ly: 9, ly1: 8, dur: 3.4, damp: 2.2 }); }],
+    // 砸下来：压低机位的侧面全景，球从画面上方整颗落进草原
+    [43.4, () => { show.lethal = true; show.dmgK = 2.2; const a = Math.atan2(E.pos.z - P.pos.z, E.pos.x - P.pos.x) - Math.PI / 2 - .4;
+      shot({ k: 'orbit', on: () => (tensei.on ? tensei.center.clone().setY(0) : E.pos.clone()), a, spd: .02, r: 18, h: 2.4, ly: 8, ly1: 2.2, dur: 1.6, damp: 2.5 }); }], // 看点从球往下摇，跟着它落地
+    [47, () => { if (!E.dead) { show.lethal = true; hurt(E, 999, null, P); } }], // 万一赤枭从球里溜了，剧本也得收尾
   ];
 }
 
@@ -3420,7 +3533,7 @@ function showKO(w) {
   show.over = .001; showSlow(.18, 1.6);
   // 镜头慢慢退到倒下的人外侧绕，把赢家和一地碎石一起框进来
   const c = w.pos.clone().setY(0), a0 = Math.atan2(w.foe.pos.z - c.z, w.foe.pos.x - c.x) + .7;
-  shot({ k: 'orbit', on: () => c, a: a0, spd: .08, r: 11, h: 2.6, ly: 1.1, damp: 1.6 }, false);
+  shot({ k: 'orbit', on: () => c, a: a0, spd: .06, r: 14, h: 3, ly: 1.2, damp: 1.4 }, false);
   const win = w === E ? SHOW_NAMES.p[0] : SHOW_NAMES.e[0];
   setTimeout(() => { if (state === 'show') cap(`${win} 胜`, '演 武 终', 9); }, 400);
 }
@@ -3477,8 +3590,10 @@ function showCamera(dt) {
   const mid = P.pos.clone().add(E.pos).multiplyScalar(.5), span = Math.hypot(P.pos.x - E.pos.x, P.pos.z - E.pos.z);
   const want = new V3(), look = new V3();
   if (s.k === 'orbit') {
-    const c = s.on ? s.on() : mid, a = (s.a || 0) + t * (s.spd ?? .15), r = s.r ?? clamp(span * .6 + 5, 8, 18);
-    want.set(c.x + Math.cos(a) * r, (s.h ?? 3) + Math.sin(t * .4) * .3, c.z + Math.sin(a) * r); look.copy(c); look.y = s.ly ?? 1.2;
+    // r1 / h1 / ly1 + dur：几秒内把机位推远、升高（推拉升降），不写就是定距环绕
+    const c = s.on ? s.on() : mid, a = (s.a || 0) + t * (s.spd ?? .15), u = s.dur ? smooth(0, s.dur, t) : 0, r0 = s.r ?? clamp(span * .6 + 5, 8, 18);
+    const r = lerp(r0, s.r1 ?? r0, u), h = lerp(s.h ?? 3, s.h1 ?? s.h ?? 3, u), ly = lerp(s.ly ?? 1.2, s.ly1 ?? s.ly ?? 1.2, u);
+    want.set(c.x + Math.cos(a) * r, h + Math.sin(t * .4) * .3, c.z + Math.sin(a) * r); look.copy(c); look.y = ly;
   } else if (s.k === 'over') {
     const w = s.w; want.copy(w.pos).addScaledVector(w.fwd, -(s.back ?? 5.5)).addScaledVector(w.right, 1.6 * (s.side ?? 1)); want.y = w.pos.y * .6 + (s.h ?? 2.5);
     look.copy(w.foe.pos).lerp(w.pos, .2); look.y = lerp(w.pos.y, w.foe.pos.y, .6) + 1.1;
@@ -3673,7 +3788,7 @@ function warmUp() {
   for (const mat in MATS) { const m = new THREE.InstancedMesh(GEO.cube, blockMaterial(mat), 1); m.setColorAt(0, new THREE.Color(0xffffff)); m.setMatrixAt(0, new THREE.Matrix4()); add(m); }
   const d = new THREE.InstancedMesh(GEO.cube, debris.mesh.material, 1); d.setColorAt(0, new THREE.Color(0xffffff)); d.setMatrixAt(0, new THREE.Matrix4()); add(d);
   // 火球、乌云、雷电
-  add(makeFireball(.5)); add(new THREE.Mesh(CLOUD_GEO, cloudDiscMat())); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
+  add(makeFireball(.5)); add(makeCloudMesh()); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
   // 巫师身上平时藏着的东西（护盾、冰壳、藤缚、光球）也各画一遍
   if (P) P.m.root.traverse(o => { if (!o.material || o.isSprite) return; add(new THREE.Mesh(o.geometry, o.material)); });
   g.traverse(o => { if (o.material) PINNED.push(o.material); });
