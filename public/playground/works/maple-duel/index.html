@@ -354,11 +354,35 @@ const SPELL = {
   holy:  { qi: 100, chant: 1.2, range: 5.5, half: 1.3, dmg: 36, kb: 14, lift: 6, waves: 3, waveDmg: 18 },
   stand: { qi: 100, chant: .8, dur: 7, reduce: .5, heal: 6 },
   wave:  { speed: 15, life: .75, r: .9 },
+  // 刺客：knife 飞刀（按住连发三把歇一下），smoke 烟雾隐身，stab 背刺瞬移，venomCone 毒雾，trap 陷阱，venom 涂毒，hook 飞索；大招 rain 千刃雨、miasma 剧毒之雾
+  poison: { dps: .9, dur: 6, max: 5 },
+  bleed:  { dps: 2.2, dur: 5 },
+  knife: { cost: 6, speed: 34, r: .3, dmg: 4, gap: .24, rest: .9, life: 1.3 },
+  smoke: { cost: 20, cd: 9, dur: 3.5, r: 2.6 },
+  stab:  { cost: 18, cd: 6, range: 7.5, dmg: 14, stun: .4 },
+  venomCone: { drain: 7, dps: 3, range: 6, halfAngle: .42, stackEvery: 1.1 },
+  trap:  { cost: 14, cd: 5, arm: .45, life: 14, r: 1, dmg: 8, root: 1.6, stacks: 2, max: 2, place: 9 },
+  venom: { cost: 12, cd: 10, dur: 8, dmgK: 1.3 },
+  hook:  { cost: 16, cd: 7, speed: 30, r: .35, dmg: 6, pull: 22, stun: .55, life: .6 },
+  rain:  { qi: 100, chant: 1, n: 16, dur: 1.6, r: 2.4, dmg: 8, h: 9, speed: 28 },
+  miasma: { qi: 100, chant: .9, dur: 7, r: 4.5, dps: 4, stackEvery: .8 },
+  // 蛮族：chop 两段劈砍（砍中流血），roar 怒吼（震断吟唱、推开），charge 撞击，axe 蓄力飞斧（飞回来），rock 拔石，leap 跳劈，blood 嗜血；大招 rage 狂暴、quake 地裂
+  chop:  { cost: 5, range: 2.6, half: .9, dmg: [9, 14], kb: [4, 10], lift: [1, 5], dur: [.5, .7], window: 1 },
+  roar:  { cost: 15, cd: 7, r: 5.5, kb: 8, stun: .35 },
+  charge: { cost: 16, cd: 6, dist: 7, speed: 22, dmg: 12, kb: 10, stun: .8 },
+  axe:   { cost: 10, costFull: 22, hold: 1, speed: 24, r: .4, dmg: 12, dmgFull: 28, out: .5, lock: 1.4 },
+  rock:  { cost: 18, cd: 6, speed: 17, r: .5, aoe: 2.3, dmg: 16, kb: 8, grav: 12 },
+  leap:  { cost: 18, cd: 7, range: 9.5, r: 3, dmg: 16, kb: 7, lift: 6, air: .8 },
+  blood: { cost: 20, cd: 12, dur: 5 },
+  rage:  { qi: 100, chant: .7, dur: 8, speedK: 1.6 },
+  quake: { qi: 100, chant: .9, waves: 3, dmg: 22, root: 1.3 },
 };
 // 气：打人涨 dealt×、挨打涨 taken×、每秒自然涨 regen，涨满一条才能放一次大术
 const QI_MAX = 100, QI = { dealt: .5, taken: .38, regen: 1.6 };
 const BIG = { array: ['焚天阵', 'fire', 0xff9a3a], storm: ['积雷唤雨', 'volt', 0x9fd0ff], tensei: ['地爆天星', 'gravity', 0xb08cff],
-  holy: ['圣光斩', 'holy', 0xfff0b0, null, (w, C) => castHoly(w), 'slash'], stand: ['不动明王', 'holy', 0xd8e8ff, null, (w, C) => castStand(w), 'punch'] }; // 大招：[名字, 飘字颜色, 法阵颜色, 吟唱画面 fn(w,C), 放出 fn(w,C), 出招动画]
+  holy: ['圣光斩', 'holy', 0xfff0b0, null, (w, C) => castHoly(w), 'slash'], stand: ['不动明王', 'holy', 0xd8e8ff, null, (w, C) => castStand(w), 'punch'],
+  rain: ['千刃雨', 'poison', 0xb8ff6a, null, (w, C) => castRain(w), 'stab2'], miasma: ['剧毒之雾', 'poison', 0x7ad060, null, (w, C) => castMiasma(w), 'punch'],
+  rage: ['狂暴', 'blood', 0xff6a3a, null, (w, C) => castRage(w), 'punch'], quake: ['地裂', 'blood', 0xd0a060, null, (w, C) => castQuake(w), 'swing'] }; // 大招：[名字, 飘字颜色, 法阵颜色, 吟唱画面 fn(w,C), 放出 fn(w,C), 出招动画]
 let noQi = false; // 大术自己打出的伤害不回气
 
 // 你的四个身份（职业在 CLASSES 里）：袍子 robe、饰边 trim、帽子 hat（只有巫师戴）、法光 orb（技能特效和飘字的颜色）
@@ -376,10 +400,10 @@ const RIVALS = [
     ai: { react: .62, ward: .22, dodge: .22, parry: 0, lead: 0, err: 1.4, rate: .75, maxCharge: .45, spells: ['bolt', 'fire', 'vine'], want: 11, aggro: .5 } },
   { name: '石牙', title: '林间蛮族', cls: 'orc', line: '一身蛮力，抡着大斧扑过来，吼一嗓子能把你的吟唱震断，飞斧砍中会流血。离它远点放风筝，它追不上你的火球。',
     robe: 0x6b5a3a, trim: 0xb98324, orb: 0xff8a4a, skin: 0x687930,
-    ai: { react: .52, ward: .15, dodge: .3, parry: 0, lead: .4, err: 1, rate: .9, maxCharge: .6, spells: ['fire', 'ward', 'blast', 'frost', 'wall', 'vine', 'gale', 'array'], want: 2.3, aggro: .95 } },
+    ai: { react: .55, ward: .15, dodge: .25, parry: 0, lead: .4, err: 1, rate: .7, maxCharge: .6, spells: ['fire', 'ward', 'blast', 'vine', 'array'], want: 2.3, aggro: .85 } },
   { name: '夜鸮', title: '暗巷刺客', cls: 'rogue', line: '飞刀带毒，一个烟雾就不见了，再出现时已经在你背后。中了毒就别沾火，毒遇火会炸。',
     robe: 0x3a3f5c, trim: 0xaca88f, orb: 0x9cff6a, skin: 0xb9a17b,
-    ai: { react: .38, ward: 0, dodge: .55, parry: 0, lead: .7, err: .7, rate: 1.1, maxCharge: .8, spells: ['fire', 'ward', 'blast', 'frost', 'wall', 'vine', 'gale', 'array', 'storm'], want: 6.5, aggro: .8 } },
+    ai: { react: .4, ward: 0, dodge: .5, parry: 0, lead: .65, err: .8, rate: .9, maxCharge: .8, spells: ['fire', 'ward', 'blast', 'frost', 'wall', 'vine', 'array'], want: 6.5, aggro: .8 } },
   { name: '铁衣', title: '枫关剑客', cls: 'sword', line: '盾挡正面、剑走三连，刚举盾那一下还能把你的法术弹回去。绕到侧面打，或者先把它冻住再砍。',
     robe: 0x4a4e57, trim: 0xaf8749, orb: 0xbfd8ff, skin: 0xcead86,
     ai: { react: .34, ward: .5, dodge: .35, parry: .35, lead: .7, err: .6, rate: 1.05, maxCharge: .9, spells: ['fire', 'ward', 'blast', 'frost', 'wall', 'vine', 'gale', 'array', 'storm'], want: 2.4, aggro: .8 } },
@@ -1104,7 +1128,16 @@ const ICON = {
   dash: '<path d="M4 12h12M12 6l6 6-6 6M4 7h5M4 17h5"/>', array: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 3v4M12 17v4M3 12h4M17 12h4M12 8l3.5 6h-7z"/>',
   storm: '<path d="M7 15a4 4 0 0 1-.5-8 5.5 5.5 0 0 1 10.6 1.2A3.5 3.5 0 0 1 17 15H7z"/><path d="M13 15l-2.5 4h3L11 23"/><path d="M7 18l-1 2M18 18l-1 2"/>', tensei: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M19 5l-3 3M5 19l3-3M19 19l-3-3"/>',
   sword: '<path d="M4 20l9-9M13 11l6-6 1 1-6 6M12 12l2 2M6 18l-2 2M8 16l2 2"/>', shield: '<path d="M12 3 4 6v6c0 5 3.5 8 8 9 4.5-1 8-4 8-9V6z"/><path d="M12 7v10M8 12h8"/>',
-  bash: '<path d="M3 12h11M10 7l5 5-5 5"/><path d="M17 5v14M20 7v10"/>', quake: '<path d="M3 17l4-4 3 3 4-6 3 4 4-5"/><path d="M4 21h16"/><path d="M12 3v5"/>',
+  bash: '<path d="M3 12h11M10 7l5 5-5 5"/><path d="M17 5v14M20 7v10"/>',
+  knife: '<path d="M3 21l7-7M10 14l9-9 2 2-9 9zM12 12l2 2"/><path d="M16 3l5 5"/>', smoke: '<path d="M6 16a3 3 0 0 1 0-6 4 4 0 0 1 8-1 3.5 3.5 0 0 1 4 7H6z"/><path d="M8 20h8M10 23h4"/>',
+  backstab: '<circle cx="12" cy="7" r="3"/><path d="M7 21v-4a5 5 0 0 1 10 0v4"/><path d="M19 3l-4 4M15 3l4 4"/>', venom: '<path d="M4 20 12 4l8 16"/><path d="M8 20c2-3 6-3 8 0"/><circle cx="12" cy="14" r="1.5"/>',
+  trap: '<circle cx="12" cy="13" r="7"/><path d="M12 6l1.5 4-1.5 3-1.5-3zM5 13l4-1.5 3 1.5-3 1.5zM19 13l-4-1.5-3 1.5 3 1.5zM12 20l1.5-4-1.5-3-1.5 3z"/>', poison: '<path d="M10 3h4M11 3v4a5 5 0 0 1-3 4.5V20h8v-8.5A5 5 0 0 1 13 7V3"/><path d="M9 15h6"/>',
+  axe: '<path d="M4 20L14 10"/><path d="M12 8l4-4c3 0 5 2 5 5l-4 4c-2-1-4-3-5-5z"/>', roar: '<path d="M8 10a4 4 0 0 1 8 0v3a4 4 0 0 1-8 0z"/><path d="M4 8l-2-2M20 8l2-2M3 13H1M23 13h-2M4 18l-2 2M20 18l2 2"/>',
+  charge: '<path d="M3 12h10M9 7l5 5-5 5"/><path d="M15 6l5 6-5 6"/>', throwaxe: '<path d="M6 18l6-6"/><path d="M11 11l3-3c2 0 4 2 4 4l-3 3c-2 0-4-2-4-4z"/><path d="M3 6c2-2 5-2 7 0M3 9c3-3 7-3 10 0"/>',
+  rock: '<path d="M7 4h8l5 6-3 9H7l-3-9z"/><path d="M9 8l3 2 3-2M10 14h4"/>', leap: '<path d="M4 19c2-7 6-11 10-13"/><path d="M14 6l5-1-1 5"/><path d="M12 19l2-3 3 3"/>',
+  blood: '<path d="M12 3c-3 5-6 8-6 12a6 6 0 0 0 12 0c0-4-3-7-6-12z"/><path d="M9 15a3 3 0 0 0 3 3"/>', rage: '<path d="M12 22c4 0 7-3 7-7 0-4-3-6-4-10-2 2-3 4-3 6-1-1-2-2-2-4-3 3-5 5-5 8 0 4 3 7 7 7z"/><path d="M9 9l2 3M15 9l-2 3"/>',
+  quakeBig: '<path d="M2 20l4-5 3 3 3-7 3 4 3-6 4 5"/><path d="M12 4v4M9 6l3 2 3-2"/>',
+  hook: '<path d="M4 4l10 10"/><path d="M14 14a4 4 0 1 0 6 4"/><path d="M4 4h5M4 4v5"/>', rain: '<path d="M6 3l1 6M12 3l1 6M18 3l1 6M9 11l1 6M15 11l1 6M12 17l1 5"/>', miasma: '<path d="M4 16c3-4 6 4 9 0s5-4 7 0"/><path d="M4 11c3-4 6 4 9 0s5-4 7 0"/><path d="M4 21c3-4 6 4 9 0s5-4 7 0"/>', quake: '<path d="M3 17l4-4 3 3 4-6 3 4 4-5"/><path d="M4 21h16"/><path d="M12 3v5"/>',
   throw: '<path d="M4 18c4-6 9-9 16-10"/><circle cx="18" cy="6" r="2.5"/><path d="M6 20l2-3"/>', iron: '<path d="M6 4h12v8c0 4-3 7-6 8-3-1-6-4-6-8z"/><path d="M9 9h6M9 13h6"/>',
   holy: '<path d="M12 2v6M12 16v6M2 12h6M16 12h6"/><circle cx="12" cy="12" r="4"/><path d="M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/>', fury: '<path d="M12 3c-2 4-6 6-6 11a6 6 0 0 0 12 0c0-5-4-7-6-11z"/><path d="M9 14c0 2 1 3 3 3s3-1 3-3"/>',
   knife: '<path d="M5 19l9-9M14 10l5-5-1-1-5 5M13 11l1 1"/><path d="M8 20l-3-3"/>', smoke: '<path d="M6 17a4 4 0 0 1 1-8 5 5 0 0 1 9-1 4 4 0 0 1 2 9H6z"/><path d="M9 21h6"/>',
@@ -1119,7 +1152,7 @@ const ICON = {
    fire=左键(按住) ward=右键(按住) frost=E(按住) blast=Q wall=F vine=T gale=R jump=空格 dash=Shift array=G storm=V tensei=B，
    每个职业自己决定槽位上放什么招；巫师走原来的 stepWizard 路径，其它职业走各自的 step 函数 */
 const CLASSES = {
-  mage: { id: 'mage', name: '巫师', sub: 'MAGE', model: 'wizard', weapon: 'Wizard_Staff', hp: 100, speed: 6.4, want: 9, orb: ORB_LOCAL, guard: SPELL.ward,
+  mage: { id: 'mage', name: '巫师', sub: 'MAGE', howto: '左键点一下是雷击，按住蓄火球，越久越大，落地会炸，打中留灼烧；右键护盾挡正面，刚举起的一瞬间挨打会把法术原样弹回去；F 石墙挡在身前；Q 冲击波推开近身的对手；按住 E 吐霜息，叠满冰缓会冻结；R 旋风追着对手跑、把人掀飞；T 藤缚缠住对手走不动、闪不了；G 焚天阵、V 积雷唤雨、B 地爆天星三种大术，念的时候站定不能动，挨一下就断', model: 'wizard', weapon: 'Wizard_Staff', hp: 100, speed: 6.4, want: 9, orb: ORB_LOCAL, guard: SPELL.ward,
     line: '雷、火、冰、风、藤六种元素，靠反应吃人：先冻住再烧化，缠住再点燃。远程，脆。',
     clips: WIZ_CLIPS, shot: SHOT, bigs: { array: 'array', storm: 'storm', tensei: 'tensei' }, cds: ['bolt', 'fire', 'wall', 'blast', 'gale', 'vine'],
     aiSpells: DEMO_AI.spells, charge: w => w.charging ? clamp((w.chargeT - SPELL.fire.minHold) / (SPELL.fire.fullHold - SPELL.fire.minHold), 0, 1) : 0,
@@ -1258,7 +1291,7 @@ function makeWizard(look, cls = CLASSES.mage) {
 
 /* ============================================================ 巫师状态 */
 // 各职业自己的临时状态（每局清零）：连击数 combo、盾的热度 heat、铁壁 ironT、嗜血 bloodT、狂暴 rageT、隐身 stealthT、毒 poison/poisonT、流血 bleed、涂毒 venomT
-const CLS_FIELDS = { combo: 0, comboT: 0, heat: 0, ironT: 0, bloodT: 0, rageT: 0, stealthT: 0, poison: 0, poisonT: 0, bleed: 0, venomT: 0, swingT: 0 };
+const CLS_FIELDS = { combo: 0, comboT: 0, heat: 0, ironT: 0, ironK: 0, ironHeal: false, bloodT: 0, rageT: 0, stealthT: 0, poison: 0, poisonT: 0, poisonAcc: 0, bleed: 0, bleedT: 0, venomT: 0, swingT: 0, swingHit: 0, bashT: 0, venting: false, wardHeld: false, leaping: false, leapT: 0, axeOut: false, stealthWas: false };
 function makeWiz(id, look, clsId = 'mage') {
   const cls = CLASSES[clsId];
   return Object.assign({
@@ -1464,7 +1497,7 @@ function stepGale(p, dt) {
     p.spent = true; p.life = Math.min(p.life, .45); shake(.2, p.pos);
   }
 }
-function killProj(p) { p.dead = true; scene.remove(p.mesh); p.mesh.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.userData.keep) return; if (o.material) o.material.dispose(); if (o.geometry && o.type === 'Mesh') o.geometry.dispose(); }); }
+function killProj(p) { p.dead = true; scene.remove(p.mesh); if (p.rope) { scene.remove(p.rope); p.rope.geometry.dispose(); p.rope.material.dispose(); } p.mesh.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.userData.keep) return; if (o.material) o.material.dispose(); if (o.geometry && o.type === 'Mesh') o.geometry.dispose(); }); }
 function sparks(pos, hex, n = 14, sp = 6) { for (let i = 0; i < n; i++) fx.emit(pos.x, pos.y, pos.z, rnd(-sp, sp), rnd(-sp * .4, sp), rnd(-sp, sp), rnd(.2, .45), .35, .05, hex, 1, 5, 6); }
 
 function explode(pos, radius, dmg, owner, kb, big = 1, glow = true, vis = true) { // glow=false：不要大光球和地面光环（陨石落地有自己的火团）；vis=false：只算伤害不出画面（落在水里时另画蒸汽）
@@ -1500,9 +1533,21 @@ function ringFx(pos, radius, hex) {
 const _rx = new V3();
 function rxText(w, text, cls) { floater(chest(w, _rx).add(new V3(0, 1.45, 0)), text, 'rx ' + cls); }
 // 元素命中：按目标身上的状态改伤害、触发反应，再挂上新状态。返回改过的伤害和额外击退倍数
-function elemHit(w, kind, dmg) {
+function elemHit(w, kind, dmg, n = 1) {
   let kb = 1, lift = 1;
-  if (kind === 'fire') {
+  if (kind === 'fire' && w.poison > 0) { dmg += 4 + w.poison * 4; rxText(w, '毒爆', 'poison'); poisonBurst(w); w.poison = 0; w.poisonT = 0; }
+  if (kind === 'fire' && w.bleedT > 0) { dmg += 5; w.bleedT = 0; w.bleed = 0; rxText(w, '烙', 'fire'); steam(w); }
+  if (kind === 'blood') {
+    if (w.frozen > 0) { dmg += ELEM.shatter; w.frozen = 0; w.chill = 0; rxText(w, '碎冰', 'ice'); sfx.shatter(w.pos); hitstop(.07);
+      const c = chest(w); for (let i = 0; i < 40; i++) dust.emit(c.x, c.y + rnd(-.6, .6), c.z, rnd(-5, 5), rnd(1, 6), rnd(-5, 5), rnd(.5, 1), .22, .12, 0xdff6ff, 1, 1, 12); }
+    else if (w.burn > 0) { dmg += 4; rxText(w, '烙', 'fire'); }
+    else addBleed(w);
+  }
+  if (kind === 'poison') {
+    if (w.burn > 0) { dmg += 4 + (w.poison + n) * 4; rxText(w, '毒爆', 'poison'); poisonBurst(w); w.poison = 0; w.poisonT = 0; }
+    else if (w.frozen > 0) addPoison(w, n * 2, '凝毒');
+    else addPoison(w, n);
+  } else if (kind === 'fire') {
     if (w.rooted > 0) { dmg *= ELEM.kindle; w.rooted = 0; w.burnHot = true; rxText(w, '燃藤', 'wood'); kindleFx(w); }
     if (w.frozen > 0 || w.slowT > 0 || w.chill > .15) {
       dmg *= ELEM.melt; w.frozen = 0; w.slowT = 0; w.chill = 0; rxText(w, '融化', 'fire'); sfx.melt(w.pos); steam(w);
@@ -1532,6 +1577,22 @@ function elemHit(w, kind, dmg) {
   }
   return { dmg, kb, lift };
 }
+// 毒：叠层，每层每秒掉一点血；火引毒爆，下水洗掉，冰缓时毒走得慢，冻住时叠的层数翻倍
+function addPoison(w, n, label) {
+  const was = w.poison; w.poison = Math.min(SPELL.poison.max, w.poison + n); w.poisonT = SPELL.poison.dur;
+  if (label) rxText(w, label, 'poison'); else if (was <= 0) rxText(w, '中毒', 'poison'); else if (w.poison >= SPELL.poison.max && was < SPELL.poison.max) rxText(w, '剧毒', 'poison');
+  const c = chest(w); for (let i = 0; i < 10; i++) fx.emit(c.x + rnd(-.3, .3), c.y + rnd(-.3, .3), c.z + rnd(-.3, .3), rnd(-1, 1), rnd(.5, 2), rnd(-1, 1), rnd(.4, .7), .25, .06, 0x9cff5a, .9, 1, -1);
+}
+function addBleed(w) {
+  if (w.ironT > 0) return; const was = w.bleedT > 0; w.bleed = 1; w.bleedT = SPELL.bleed.dur; if (!was) rxText(w, '流血', 'blood');
+  const c = chest(w); for (let i = 0; i < 10; i++) fx.emit(c.x, c.y + rnd(-.3, .3), c.z, rnd(-2, 2), rnd(-.5, 2), rnd(-2, 2), rnd(.3, .6), .14, .03, 0xd01818, 1, 1, 8);
+}
+function poisonBurst(w) {
+  const c = chest(w); sfx.boom(c, .5); hitstop(.05); shake(.2, c);
+  for (let i = 0; i < 36; i++) { const v = new V3(rnd(-1, 1), rnd(-.2, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(2, 7)); fx.emit(c.x, c.y, c.z, v.x, v.y, v.z, rnd(.3, .6), rnd(.4, .9), .1, i % 2 ? 0x9cff5a : 0xffb040, 1, 3, -1); }
+  for (let i = 0; i < 14; i++) dust.emit(c.x, c.y, c.z, rnd(-2, 2), rnd(.5, 2.5), rnd(-2, 2), rnd(.8, 1.3), .5, 1.6, 0x6a9a40, .4, 1.6, -.3);
+  fx.emit(c.x, c.y, c.z, 0, 0, 0, .2, 2, 3.5, 0xb8ff6a, .7);
+}
 function kindleFx(w) { sfx.fireLaunch(w.pos, .6); for (let i = 0; i < 40; i++) { const a = rnd(6.28), r = rnd(.2, .5); fx.emit(w.pos.x + Math.cos(a) * r, rnd(.05, 1.1), w.pos.z + Math.sin(a) * r, Math.cos(a) * rnd(.5, 2), rnd(2, 5), Math.sin(a) * rnd(.5, 2), rnd(.4, .8), .5, .1, i % 3 ? 0xff7a28 : 0xffd070, 1, 1, -2); } }
 function steam(w) { const c = chest(w); for (let i = 0; i < 24; i++) dust.emit(c.x + rnd(-.5, .5), c.y + rnd(-.5, .8), c.z + rnd(-.5, .5), rnd(-1, 1), rnd(1, 3), rnd(-1, 1), rnd(.8, 1.4), .5, 1.8, 0xf2ece6, .55, 1.5, -.6); }
 // 闪电电弧
@@ -1556,6 +1617,7 @@ function hurt(w, dmg, kbv, from, silent) {
   if (w.ironT > 0) { dmg *= w.ironK || SPELL.iron.reduce; kbv = null; } // 铁壁：减伤、不被击飞
   if (w.rageT > 0 && kbv) kbv = null;
   w.hp -= dmg; w.hitT = .16; if (dmg >= 5) w.hitN = (w.hitN || 0) + 1;
+  if (from && from !== w && from.stealthT > 0 && !silent) { from.stealthT = 0; rxText(from, '现身', 'dim'); }
   // 气：打人、挨打都涨；吟唱时挨一下实打实的就断
   w.qi = Math.min(QI_MAX, w.qi + dmg * QI.taken); if (from && from !== w && !noQi) from.qi = Math.min(QI_MAX, from.qi + dmg * QI.dealt);
   if (w.chant && dmg >= 4 && !silent) breakChant(w, true);
@@ -1911,8 +1973,8 @@ function spawnWave(w, dir, dmg, kind, hex, opts = {}) {
   const kb = opts.kb || 7;
   projs.push({ type: 'wave', owner: w, pos: o, vel: dir.clone().multiplyScalar(S.speed), r: S.r * (opts.scale || 1), dmg, kb, life: S.life * (opts.scale || 1), mesh, color: hex, em: 0, dead: false, noGround: true, wallK: 2, kind,
     step(p, dt) { const g = state === 'free' ? hgt(p.pos.x, p.pos.z) : 0; p.pos.y = g + .4; const k = 1 - p.life / (S.life * (opts.scale || 1)); p.mesh.scale.setScalar((opts.scale || 1) * (1 + k * .7)); const op = clamp(p.life / .22, 0, 1); mat.opacity = .55 * op; fin.material.opacity = .45 * op; },
-    trail(p) { dust.emit(p.pos.x + rnd(-.6, .6), p.pos.y - .2, p.pos.z + rnd(-.6, .6), rnd(-1, 1), rnd(.5, 2), rnd(-1, 1), rnd(.4, .8), .3, 1.1, 0xb49a78, .4, 2); if (Math.random() < .5) fx.emit(p.pos.x + rnd(-.8, .8), p.pos.y + rnd(0, .6), p.pos.z + rnd(-.8, .8), 0, rnd(.5, 1.5), 0, .2, .2, .04, hex, .9); },
-    hit(p, t) { const e = elemHit(t, kind, p.dmg); hurt(t, e.dmg, p.vel.clone().setY(0).normalize().multiplyScalar(kb * e.kb).setY(3.5 * e.lift), p.owner); sparks(chest(t), hex, 14, 5); hitstop(.04); },
+    trail(p) { dust.emit(p.pos.x + rnd(-.6, .6), p.pos.y - .2, p.pos.z + rnd(-.6, .6), rnd(-1, 1), rnd(.5, 2), rnd(-1, 1), rnd(.4, .8), .3, 1.1, 0xb49a78, .4, 2); if (opts.dusty) { dust.emit(p.pos.x + rnd(-.8, .8), p.pos.y - .3, p.pos.z + rnd(-.8, .8), rnd(-2, 2), rnd(1, 3.5), rnd(-2, 2), rnd(.6, 1), .45, 1.6, 0xa8906c, .5, 2.5); if (Math.random() < .5) debrisEmit(p.pos.x + rnd(-.6, .6), p.pos.y, p.pos.z + rnd(-.6, .6), rnd(-2, 2), rnd(2, 5), rnd(-2, 2), 0x8a7a60, rnd(.06, .14), rnd(.6, 1)); } if (Math.random() < .5) fx.emit(p.pos.x + rnd(-.8, .8), p.pos.y + rnd(0, .6), p.pos.z + rnd(-.8, .8), 0, rnd(.5, 1.5), 0, .2, .2, .04, hex, .9); },
+    hit(p, t) { if (opts.once) { if (opts.once.has(t)) return false; opts.once.add(t); } const e = elemHit(t, kind, p.dmg); hurt(t, e.dmg, p.vel.clone().setY(0).normalize().multiplyScalar(kb * e.kb).setY(3.5 * e.lift), p.owner); sparks(chest(t), hex, 14, 5); hitstop(.04); if (opts.onHit) opts.onHit(t); },
     onBlock(p, hv, dir) { blastBlocks(hv.pos, 1.6, p.dmg * 1.5, 'force', p.owner); sparks(hv.pos, hex, 12, 5); return true; },
   });
   sfx.slash(o, .6);
@@ -1964,7 +2026,7 @@ function castHoly(w) {
   w.swingT = .55; w.comboT = 0;
   slashFx(w, S.range, S.half, hex, 2.4);
   meleeArc(w, S.range, S.half, S.dmg, 'steel', S.kb, S.lift, { hex, stop: .1, unblockable: true });
-  for (let i = 0; i < S.waves; i++) { const a = w.yaw + (i - (S.waves - 1) / 2) * .5, dir = new V3(Math.sin(a), 0, Math.cos(a)); spawnWave(w, dir, S.waveDmg, 'steel', hex, { scale: 1.3, kb: 9 }); }
+  const once = new Set(); for (let i = 0; i < S.waves; i++) { const a = w.yaw + (i - (S.waves - 1) / 2) * .5, dir = new V3(Math.sin(a), 0, Math.cos(a)); spawnWave(w, dir, S.waveDmg, 'steel', hex, { scale: 1.3, kb: 9, once }); }
   flash.position.copy(chest(w)); flash.color.set(hex); flash.intensity = 50; flashScreen(.25, 0xfff4d0);
   ringFx(new V3(w.pos.x, .12, w.pos.z), S.range, hex);
   for (let i = 0; i < 60; i++) { const a = rnd(6.28), r = rnd(.3, 1.2); fx.emit(w.pos.x + Math.cos(a) * r, w.pos.y + rnd(0, 2), w.pos.z + Math.sin(a) * r, Math.cos(a) * rnd(2, 6), rnd(2, 7), Math.sin(a) * rnd(2, 6), rnd(.4, .9), .4, .06, i % 2 ? hex : 0xffffff, 1, 2, -3); }
@@ -1979,11 +2041,223 @@ function castStand(w) {
   sfx.ward(w.pos); sfx.clang(w.pos);
 }
 
+/* ============================================================ 刺客的招：飞刀、烟雾、背刺、陷阱、飞索、千刃雨、剧毒之雾 */
+const traps = []; let miasma = null;
+function clearClassFx() { for (const t of traps) scene.remove(t.mesh); traps.length = 0; if (miasma) { fadeOut(miasma.disc, .3); miasma = null; } for (const w of [P, E]) if (w && w.standFx) { fadeOut(w.standFx, .3); w.standFx = null; } }
+function knifeMesh(hex) {
+  const g = new THREE.Group(), blade = new THREE.Mesh(new THREE.BoxGeometry(.05, .02, .42), std(0xd8dde6, { metalness: .7, roughness: .3 }));
+  blade.position.z = .1; g.add(blade); const grip = new THREE.Mesh(new THREE.BoxGeometry(.05, .05, .14), std(0x3a2a20)); grip.position.z = -.18; g.add(grip);
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: hex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true })); halo.scale.setScalar(.6); g.add(halo);
+  PINNED.push(blade.material, grip.material); return g;
+}
+function knifeHit(p, t) {
+  const n = 1 + (p.owner.venomT > 0 ? 1 : 0), e = elemHit(t, 'poison', p.dmg * (p.owner.venomT > 0 ? SPELL.venom.dmgK : 1), n);
+  hurt(t, e.dmg, p.vel.clone().setY(0).normalize().multiplyScalar(2.5 * e.kb).setY(.5), p.owner); sparks(chest(t), 0xb8ff6a, 10, 4); hitstop(.03);
+}
+function spawnKnife(w, aim) {
+  const S = SPELL.knife, o = orbPos(w), foe = w.foe, target = aim.clone();
+  if (target.distanceTo(chest(foe)) < 2.5) { const d = chest(foe).distanceTo(o); target.addScaledVector(new V3(foe.vel.x, 0, foe.vel.z), d / S.speed * (w.ai ? w.ai.cfg.lead : 1)); }
+  const dir = target.sub(o).normalize(), mesh = knifeMesh(0x9cff5a); mesh.position.copy(o); mesh.quaternion.setFromUnitVectors(_fz, dir); scene.add(mesh);
+  projs.push({ type: 'knife', owner: w, pos: o, vel: dir.multiplyScalar(S.speed), r: S.r, dmg: S.dmg, kb: 2, life: S.life, mesh, color: 0x9cff5a, em: 0, dead: false, wallK: .5,
+    trail(p) { if (Math.random() < .5) fx.emit(p.pos.x, p.pos.y, p.pos.z, rnd(-.3, .3), rnd(-.3, .3), rnd(-.3, .3), .18, .14, .03, 0x9cff5a, .7); },
+    hit: knifeHit, onBlock(p, hv, dir) { hitBlock(hv.b, p.dmg, 'force', p.owner, dir); sparks(hv.pos, 0xd8dde6, 6, 3); return true; } });
+  sfx.slash(o, 1.6); w.castAnim = .25; w.castKind = 'stab';
+}
+function smokeFx(pos, r) {
+  for (let i = 0; i < 70; i++) { const a = rnd(6.28), rr = rnd(0, r); dust.emit(pos.x + Math.cos(a) * rr * .3, pos.y + rnd(0, .6), pos.z + Math.sin(a) * rr * .3, Math.cos(a) * rr * 1.4, rnd(.3, 1.6), Math.sin(a) * rr * 1.4, rnd(1.6, 2.6), rnd(.6, 1), 2.2, i % 3 ? 0x8a8a98 : 0x6a6a78, .5, 1.1, -.25); }
+  fx.emit(pos.x, pos.y + .8, pos.z, 0, 0, 0, .2, r * 1.6, r * 2.4, 0x9a9ab0, .4); sfx.dash(pos); sfx.thud(pos);
+}
+function backstab(w) {
+  const S = SPELL.stab, foe = w.foe, from = w.pos.clone();
+  smokeFx(from, 1); const back = _a.set(-foe.fwd.x, 0, -foe.fwd.z).normalize();
+  w.pos.set(foe.pos.x + back.x * 1.15, foe.pos.y, foe.pos.z + back.z * 1.15); w.vel.set(0, 0, 0); w.dashT = 0;
+  if (state === 'free') w.pos.y = hgt(w.pos.x, w.pos.z);
+  w.yaw = Math.atan2(foe.pos.x - w.pos.x, foe.pos.z - w.pos.z); w.visYaw = w.yaw; w.fwd.set(Math.sin(w.yaw), 0, Math.cos(w.yaw)); w.right.set(w.fwd.z, 0, -w.fwd.x);
+  if (w === P && state === 'free') free.yaw = w.yaw;
+  for (let i = 0; i < 16; i++) fx.emit(w.pos.x + rnd(-.3, .3), w.pos.y + rnd(.2, 1.6), w.pos.z + rnd(-.3, .3), rnd(-.5, .5), rnd(.3, 1), rnd(-.5, .5), .35, .2, .04, 0xc8c8d8, .8);
+  const crit = foe.rooted > 0 || foe.frozen > 0 || foe.stunT > 0 || w.stealthT > 0, dmg = S.dmg * (crit ? 2 : 1) * (w.venomT > 0 ? SPELL.venom.dmgK : 1);
+  w.castAnim = .5; w.castKind = 'stab2'; w.swingT = .35;
+  after(.12, () => { if (w.dead || foe.dead) return;
+    if (foe.dashT > 0) { floater(chest(foe).add(new V3(0, 1, 0)), '闪', 'blk'); return; }
+    const e = elemHit(foe, 'poison', dmg, 1 + (w.venomT > 0 ? 1 : 0));
+    hurt(foe, e.dmg, foe.fwd.clone().multiplyScalar(4).setY(1.5), w); foe.stunT = Math.max(foe.stunT, S.stun);
+    if (crit) { rxText(foe, '背刺', 'poison'); hitstop(.09); flashScreen(.08, 0xb8ff6a); } sparks(chest(foe), 0xb8ff6a, 16, 6); sfx.slash(foe.pos, .8); sfx.hit(foe.pos, e.dmg); });
+  sfx.dash(w.pos);
+}
+function placeTrap(w, aim) {
+  const S = SPELL.trap; let pos = aim.clone(); if (pos.distanceTo(w.pos) > S.place || Math.abs(pos.y - w.pos.y) > 2) pos = w.pos.clone().addScaledVector(w.fwd, 1.2);
+  pos.y = state === 'free' ? hgt(pos.x, pos.z) : 0;
+  const mine = traps.filter(t => t.owner === w); if (mine.length >= S.max) { const old = mine[0]; scene.remove(old.mesh); traps.splice(traps.indexOf(old), 1); }
+  const g = new THREE.Group(), metal = std(0x4a4a50, { metalness: .6, roughness: .5 });
+  g.add(new THREE.Mesh(new THREE.TorusGeometry(.34, .035, 8, 28), metal).rotateX(Math.PI / 2));
+  for (let i = 0; i < 8; i++) { const a = i / 8 * 6.28, c = new THREE.Mesh(new THREE.ConeGeometry(.05, .2, 5), metal); c.position.set(Math.cos(a) * .3, .1, Math.sin(a) * .3); c.rotation.z = -Math.cos(a) * .5; c.rotation.x = Math.sin(a) * .5; g.add(c); }
+  const eye = new THREE.Mesh(new THREE.SphereGeometry(.07, 8, 6), new THREE.MeshBasicMaterial({ color: 0x9cff5a })); eye.position.y = .08; g.add(eye);
+  g.position.copy(pos).y += .03; scene.add(g); PINNED.push(metal, eye.material);
+  traps.push({ owner: w, pos, mesh: g, eye, t: 0 });
+  for (let i = 0; i < 10; i++) dust.emit(pos.x, pos.y + .1, pos.z, rnd(-1, 1), rnd(.3, 1), rnd(-1, 1), rnd(.4, .7), .25, .8, 0xb49a78, .4, 2);
+  sfx.thud(pos);
+}
+function stepTraps(w, dt) {
+  const S = SPELL.trap, foe = w.foe;
+  for (let i = traps.length - 1; i >= 0; i--) { const t = traps[i]; if (t.owner !== w) continue;
+    t.t += dt; t.eye.material.color.setHex(t.t < S.arm ? 0xffb040 : (Math.sin(t.t * 6) > 0 ? 0x9cff5a : 0x3a6a20));
+    let gone = t.t > S.life;
+    if (!gone && t.t > S.arm && !foe.dead && foe.dashT <= 0 && Math.hypot(foe.pos.x - t.pos.x, foe.pos.z - t.pos.z) < S.r && Math.abs(foe.pos.y - t.pos.y) < 1) {
+      gone = true; const e = elemHit(foe, 'poison', S.dmg, S.stacks); hurt(foe, e.dmg, new V3(0, 3, 0), w);
+      if (foe.ironT <= 0 && foe.rageT <= 0) { foe.rooted = Math.max(foe.rooted, S.root); foe.dashT = 0; rxText(foe, '踩中陷阱', 'wood'); sfx.root(foe.pos); } else rxText(foe, '不动', 'steel');
+      sfx.clang(t.pos); sparks(t.pos.clone().setY(t.pos.y + .3), 0xd8dde6, 16, 5); hitstop(.05);
+    }
+    if (gone) { fadeOut(t.mesh, .3); traps.splice(i, 1); }
+  }
+}
+function spawnHook(w, aim) {
+  const S = SPELL.hook, o = orbPos(w), dir = aim.clone().sub(o).normalize();
+  const mesh = new THREE.Group(), head = new THREE.Mesh(new THREE.ConeGeometry(.12, .4, 6), std(0xb0b4bc, { metalness: .7, roughness: .3 })); head.rotation.x = Math.PI / 2; mesh.add(head);
+  const ropeGeo = new THREE.BufferGeometry().setFromPoints([o.clone(), o.clone()]), rope = new THREE.Line(ropeGeo, new THREE.LineBasicMaterial({ color: 0x8a7a60 })); rope.frustumCulled = false; scene.add(rope);
+  mesh.position.copy(o); mesh.quaternion.setFromUnitVectors(_fz, dir); scene.add(mesh); PINNED.push(head.material);
+  const upd = p => { const a = ropeGeo.attributes.position; const oo = orbPos(w, _a); a.setXYZ(0, oo.x, oo.y, oo.z); a.setXYZ(1, p.pos.x, p.pos.y, p.pos.z); a.needsUpdate = true; };
+  projs.push({ type: 'hook', owner: w, pos: o, vel: dir.multiplyScalar(S.speed), r: S.r, dmg: S.dmg, kb: 0, life: S.life, mesh, color: 0xd8d0c0, em: 0, dead: false, noTree: true, rope,
+    step(p) { upd(p); }, trail() {},
+    hit(p, t) { const e = elemHit(t, 'poison', p.dmg, 0); const to = _b.copy(w.pos).sub(t.pos).setY(0); const d = to.length(); to.normalize();
+      t.vel.copy(to).multiplyScalar(Math.min(S.pull, d * 4)).setY(2.5); t.stunT = Math.max(t.stunT, S.stun); t.onGround = false; t.charging = false; if (t.chant) breakChant(t, true);
+      hurt(t, e.dmg, null, w); rxText(t, '飞索', 'steel'); sfx.clang(t.pos); sparks(chest(t), 0xd8dde6, 12, 4); hitstop(.05); },
+    onEnd() {}, onBlock() { return true; } });
+  w.hookRope = rope; sfx.slash(o, .8);
+}
+function castRain(w) {
+  const S = SPELL.rain, foe = w.foe;
+  for (let i = 0; i < S.n; i++) after(i * (S.dur / S.n), () => { if (w.dead) return;
+    const a = rnd(6.28), r = Math.sqrt(Math.random()) * S.r, x = foe.pos.x + Math.cos(a) * r, z = foe.pos.z + Math.sin(a) * r, y = foe.pos.y + S.h;
+    const mesh = knifeMesh(0xb8ff6a); const vel = new V3(rnd(-1, 1), -S.speed, rnd(-1, 1)); mesh.position.set(x, y, z); mesh.quaternion.setFromUnitVectors(_fz, vel.clone().normalize()); scene.add(mesh);
+    projs.push({ type: 'knife', owner: w, pos: new V3(x, y, z), vel, r: .45, dmg: S.dmg, kb: 1, life: 1, mesh, color: 0xb8ff6a, em: 0, dead: false, noTree: true, unblockable: true,
+      trail(p) { if (Math.random() < .4) fx.emit(p.pos.x, p.pos.y, p.pos.z, 0, 0, 0, .18, .16, .03, 0xb8ff6a, .7); },
+      hit(p, t) { noQi = true; knifeHit(p, t); noQi = false; },
+      onGround(p, g) { sparks(p.pos.setY(g + .1), 0xd8dde6, 6, 3); if (state === 'free') blastBlocks(p.pos, .6, 6, 'force', w); },
+      onBlock(p, hv, dir) { hitBlock(hv.b, 6, 'force', w, dir); return true; } });
+    if (i % 4 === 0) sfx.slash(new V3(x, y - 4, z), 1.4); });
+  w.swingT = .4; flashScreen(.1, 0xb8ff6a); shake(.25, w.pos);
+}
+function castMiasma(w) {
+  const S = SPELL.miasma, foe = w.foe, pos = foe.pos.clone(); pos.y = state === 'free' ? hgt(pos.x, pos.z) : 0;
+  if (miasma) fadeOut(miasma.disc, .3);
+  miasma = { owner: w, pos, t: 0, disc: runeDisc(0x7ad060, S.r), acc: 0 }; miasma.disc.position.set(pos.x, pos.y + .06, pos.z);
+  for (let i = 0; i < 80; i++) { const a = rnd(6.28), r = rnd(0, S.r); dust.emit(pos.x + Math.cos(a) * r, pos.y + rnd(0, .5), pos.z + Math.sin(a) * r, rnd(-.5, .5), rnd(.5, 2), rnd(-.5, .5), rnd(1.5, 2.5), rnd(.7, 1.2), 2.4, i % 2 ? 0x7ad060 : 0x4a7a30, .45, 1, -.2); }
+  flash.position.set(pos.x, pos.y + 1, pos.z); flash.color.set(0x8ad060); flash.intensity = 30; sfx.roar(pos); sfx.vine(pos); shake(.3, pos);
+}
+function stepMiasma(w, dt) {
+  const M = miasma; if (!M || M.owner !== w) return;
+  const S = SPELL.miasma, foe = w.foe; M.t += dt; M.disc.rotation.z += dt * .4;
+  if (M.t > S.dur) { fadeOut(M.disc, .6); miasma = null; return; }
+  const k = M.t < .3 ? M.t / .3 : M.t > S.dur - 1 ? (S.dur - M.t) : 1; M.disc.material.opacity = .55 * k;
+  for (let i = 0; i < 2; i++) { const a = rnd(6.28), r = rnd(0, S.r); dust.emit(M.pos.x + Math.cos(a) * r, M.pos.y + rnd(0, .4), M.pos.z + Math.sin(a) * r, rnd(-.4, .4), rnd(.4, 1.2), rnd(-.4, .4), rnd(1.2, 2), rnd(.6, 1), 2, Math.random() < .5 ? 0x7ad060 : 0x4a7a30, .4 * k, 1, -.15); }
+  if (!foe.dead && Math.hypot(foe.pos.x - M.pos.x, foe.pos.z - M.pos.z) < S.r && foe.pos.y - M.pos.y < 2.2) {
+    hurt(foe, S.dps * dt, null, w, true); M.acc += dt;
+    if (M.acc >= S.stackEvery) { M.acc = 0; noQi = true; const e = elemHit(foe, 'poison', 0, 1); if (e.dmg > 0) hurt(foe, e.dmg, null, w); noQi = false; }
+  }
+}
+
+/* ============================================================ 蛮族的招：怒吼、飞斧、拔石、跳劈、狂暴、地裂 */
+function axeMesh() {
+  const g = new THREE.Group(), wood = std(0x5a3a22, { roughness: .8 }), iron = std(0xb8bcc4, { metalness: .7, roughness: .35 });
+  const handle = new THREE.Mesh(new THREE.CylinderGeometry(.04, .05, 1.1, 8), wood); g.add(handle);
+  const blade = new THREE.Mesh(new THREE.CylinderGeometry(.42, .42, .06, 16, 1, false, 0, Math.PI), iron); blade.rotation.z = Math.PI / 2; blade.rotation.y = Math.PI / 2; blade.position.set(.12, .4, 0); blade.castShadow = true; g.add(blade);
+  const blade2 = blade.clone(); blade2.rotation.y = -Math.PI / 2; blade2.position.x = -.12; g.add(blade2);
+  PINNED.push(wood, iron); return g;
+}
+function spawnAxe(w, aim, c) {
+  const S = SPELL.axe, o = orbPos(w), foe = w.foe, target = aim.clone();
+  if (target.distanceTo(chest(foe)) < 2.5) { const d = chest(foe).distanceTo(o); target.addScaledVector(new V3(foe.vel.x, 0, foe.vel.z), d / S.speed * (w.ai ? w.ai.cfg.lead : 1)); }
+  const dir = target.sub(o).normalize(), mesh = axeMesh(); mesh.position.copy(o); scene.add(mesh); w.axeOut = true;
+  const dmg = lerp(S.dmg, S.dmgFull, c), hitW = new Set();
+  projs.push({ type: 'axe', owner: w, pos: o, vel: dir.multiplyScalar(S.speed * (.8 + c * .3)), r: S.r, dmg, kb: 6 + c * 4, life: 4, mesh, color: 0xffb080, em: 0, dead: false, noGround: true, spinMesh: 18, t: 0, back: false, c,
+    step(p, dt) { p.t += dt; const g = state === 'free' ? hgt(p.pos.x, p.pos.z) : 0; if (p.pos.y < g + .4) p.pos.y = g + .4;
+      if (!p.back && p.t > S.out + c * .25) p.back = true;
+      if (p.back) { const to = chest(w, _b).sub(p.pos), d = to.length(); if (d < 1 || w.dead) { killProj(p); w.axeOut = false; w.wardLock = Math.min(w.wardLock, .05); return; } p.vel.copy(to).multiplyScalar(S.speed * 1.1 / d); } },
+    trail(p) { if (Math.random() < .5) fx.emit(p.pos.x, p.pos.y, p.pos.z, rnd(-.6, .6), rnd(-.6, .6), rnd(-.6, .6), .2, .2, .04, 0xffb080, .8); },
+    hit(p, t) { if (hitW.has(t)) return false; hitW.add(t); const e = elemHit(t, 'blood', p.dmg); hurt(t, e.dmg, p.vel.clone().setY(0).normalize().multiplyScalar(p.kb * e.kb).setY(2 + c * 2), p.owner); if (c > .6) { t.stunT = Math.max(t.stunT, .4); rxText(t, '重斧', 'blood'); } sfx.clang(t.pos); sfx.hit(t.pos, e.dmg); sparks(chest(t), 0xffc8a0, 16, 6); hitstop(.05 + c * .04); p.back = true; return false; },
+    onBlock(p, hv, dir) { hitBlock(hv.b, p.dmg * 2.5, 'force', p.owner, dir); sparks(hv.pos, 0xd8c8a8, 12, 5); p.back = true; p.pos.set(hv.pos.x - dir.x * .5, hv.pos.y, hv.pos.z - dir.z * .5); return false; },
+    onEnd(p) { w.axeOut = false; w.wardLock = Math.min(w.wardLock, .05); },
+  });
+  sfx.slash(o, .5); sfx.roar(o);
+}
+function orcRoar(w) {
+  const S = SPELL.roar, foe = w.foe, c = chest(w);
+  w.castAnim = .5; w.castKind = 'punch'; w.swingT = .35;
+  if (!foe.dead) { const dx = foe.pos.x - w.pos.x, dz = foe.pos.z - w.pos.z, d = Math.hypot(dx, dz);
+    if (d < S.r) { const dir = _b.set(dx, 0, dz).normalize(), f = 1 - .5 * d / S.r;
+      if (foe.chant) { breakChant(foe, true); rxText(foe, '震断', 'blood'); }
+      if (foe.ironT <= 0) { foe.vel.addScaledVector(dir, S.kb * f).y += 2.5 * f; foe.stunT = Math.max(foe.stunT, S.stun); foe.charging = false; foe.frosting = false; if (!foe.chant) rxText(foe, '震慑', 'blood'); }
+      else rxText(foe, '不动', 'steel'); } }
+  for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(w.pos.x, 0, w.pos.z)) < S.r + wl.hw) damageWall(wl, 12);
+  for (let i = 0; i < 3; i++) after(i * .1, () => ringFx(new V3(w.pos.x, 1.1, w.pos.z), 1.5 + i * 1.5, 0xffa070));
+  for (let i = 0; i < 24; i++) { const a = rnd(6.28); fx.emit(c.x, c.y, c.z, Math.cos(a) * rnd(4, 8), rnd(-1, 2), Math.sin(a) * rnd(4, 8), rnd(.3, .5), .3, .05, 0xffa070, .8, 2); }
+  sfx.roar(w.pos); shake(.35, w.pos); flashScreen(.06, 0xffb090);
+}
+function spawnRock(w, aim) {
+  const S = SPELL.rock, o = w.pos.clone(); o.y += 1.6; const foe = w.foe;
+  const d = Math.hypot(aim.x - o.x, aim.z - o.z), t = clamp(d / S.speed, .4, 1.4), dir = new V3(aim.x - o.x, 0, aim.z - o.z).normalize();
+  const vel = dir.multiplyScalar(d / t); vel.y = (aim.y - o.y + .5 * S.grav * t * t) / t;
+  const mesh = new THREE.Mesh(new THREE.DodecahedronGeometry(.5, 0), std(0x8a8278, { roughness: .9 })); mesh.castShadow = true; mesh.position.copy(o); scene.add(mesh); PINNED.push(mesh.material);
+  for (let i = 0; i < 20; i++) dust.emit(w.pos.x + rnd(-.6, .6), w.pos.y + .1, w.pos.z + rnd(-.6, .6), rnd(-2, 2), rnd(1, 4), rnd(-2, 2), rnd(.6, 1), .35, 1.2, 0x8a7a60, .5, 2.5); 
+  for (let i = 0; i < 8; i++) debrisEmit(w.pos.x, w.pos.y + .3, w.pos.z, rnd(-3, 3), rnd(2, 6), rnd(-3, 3), 0x8a8278, rnd(.08, .16), rnd(.8, 1.3));
+  const boom = (p, pos) => { for (const t of [P, E]) { if (t === w || t.dead) continue; const c = chest(t), dd = c.distanceTo(pos); if (dd > S.aoe) continue; const f = 1 - .5 * dd / S.aoe, dir = _b.copy(c).sub(pos).setY(0).normalize();
+      if (t.ward.on && -dir.dot(t.fwd) > .2) { absorbWard(t, S.dmg * f, pos); t.vel.addScaledVector(dir, 4); continue; }
+      const e = elemHit(t, 'force', S.dmg * f); hurt(t, e.dmg, dir.clone().multiplyScalar(S.kb * f).setY(4 * f), w); rxText(t, '砸中', 'steel'); }
+    for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(pos.x, 0, pos.z)) < S.aoe + wl.hw) damageWall(wl, 50);
+    blastBlocks(pos, S.aoe, 24, 'force', w); blastTrees(pos, S.aoe, 24, 'force');
+    for (let i = 0; i < 16; i++) debrisEmit(pos.x, pos.y + .2, pos.z, rnd(-5, 5), rnd(2, 7), rnd(-5, 5), 0x8a8278, rnd(.08, .2), rnd(.8, 1.4));
+    for (let i = 0; i < 30; i++) dust.emit(pos.x, pos.y + .2, pos.z, rnd(-4, 4), rnd(.5, 3), rnd(-4, 4), rnd(.7, 1.2), .5, 1.8, 0xa8906c, .5, 2.5);
+    ringFx(new V3(pos.x, .12, pos.z), S.aoe, 0xd8c8a0); sfx.slam(pos); shake(.4, pos); hitstop(.04); };
+  projs.push({ type: 'rock', owner: w, pos: o, vel, r: S.r, dmg: S.dmg, kb: S.kb, life: 3, mesh, color: 0xb0a890, em: 0, dead: false, grav: S.grav, spinMesh: 6, wallK: 3,
+    trail(p) { if (Math.random() < .4) dust.emit(p.pos.x, p.pos.y, p.pos.z, rnd(-.5, .5), rnd(-.5, .5), rnd(-.5, .5), .5, .25, .8, 0x8a7a60, .35, 1); },
+    hit(p, t) { boom(p, p.pos.clone()); }, onGround(p, g) { boom(p, p.pos.clone().setY(g + .2)); }, onBlock(p, hv, dir) { boom(p, hv.pos.clone().addScaledVector(dir, -.3)); return true; } });
+  sfx.thud(o); w.castAnim = .3; w.castKind = 'punch';
+}
+function orcLeap(w, aim) {
+  const S = SPELL.leap; let tx = aim.x, tz = aim.z; const d = Math.hypot(tx - w.pos.x, tz - w.pos.z);
+  if (d > S.range) { tx = w.pos.x + (tx - w.pos.x) / d * S.range; tz = w.pos.z + (tz - w.pos.z) / d * S.range; }
+  const dd = Math.hypot(tx - w.pos.x, tz - w.pos.z), t = S.air;
+  w.leaping = true; w.leapT = 0; w.leapV = new V3((tx - w.pos.x) / t, 0, (tz - w.pos.z) / t); w.vel.set(w.leapV.x, 9.5, w.leapV.z); w.onGround = false; w.dashT = 0;
+  w.castAnim = .5; w.castKind = 'jump'; sfx.jump(w.pos, .7); sfx.roar(w.pos);
+  for (let i = 0; i < 14; i++) dust.emit(w.pos.x, w.pos.y + .1, w.pos.z, rnd(-2, 2), rnd(.3, 1.5), rnd(-2, 2), rnd(.5, .9), .35, 1, 0xb49a78, .5, 2.5);
+}
+function orcLand(w) {
+  const S = SPELL.leap, foe = w.foe, c = new V3(w.pos.x, w.pos.y + .2, w.pos.z);
+  w.leaping = false; w.vel.x = w.vel.z = 0; w.castAnim = .4; w.castKind = 'land'; w.swingT = .35;
+  if (!foe.dead) { const d = Math.hypot(foe.pos.x - w.pos.x, foe.pos.z - w.pos.z);
+    if (d < S.r && Math.abs(foe.pos.y - w.pos.y) < 2.5) { const dir = _b.set(foe.pos.x - w.pos.x, 0, foe.pos.z - w.pos.z).normalize();
+      if (foe.dashT > 0) floater(chest(foe).add(new V3(0, 1, 0)), '闪', 'blk');
+      else if (foe.ward.on && -dir.dot(foe.fwd) > .2) { absorbWard(foe, S.dmg * .7, c); foe.vel.addScaledVector(dir, 5).y += 3; }
+      else { const e = elemHit(foe, 'blood', S.dmg * (1 - .3 * d / S.r)); hurt(foe, e.dmg, dir.clone().multiplyScalar(S.kb).setY(S.lift * e.lift), w); foe.stunT = Math.max(foe.stunT, .4); rxText(foe, '跳劈', 'blood'); } } }
+  for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(c.x, 0, c.z)) < S.r + wl.hw) damageWall(wl, 40);
+  blastBlocks(c, S.r * .8, 24, 'force', w); blastTrees(c, S.r * .8, 24, 'force');
+  slashFx(w, S.r, 1.2, 0xff7a4a, 1.6);
+  for (let i = 0; i < 36; i++) { const a = i / 36 * 6.28, sp = rnd(4, 8); dust.emit(w.pos.x + Math.cos(a) * .6, w.pos.y + .1, w.pos.z + Math.sin(a) * .6, Math.cos(a) * sp, rnd(.5, 2), Math.sin(a) * sp, rnd(.6, 1.1), .45, 1.7, 0xa8906c, .5, 2.5); }
+  ringFx(new V3(w.pos.x, .12, w.pos.z), S.r, 0xd8a070); sfx.slam(c); shake(.5, c); hitstop(.05);
+}
+function castRage(w) {
+  const S = SPELL.rage; w.rageT = S.dur; w.rooted = 0; w.frozen = 0; w.chill = 0; w.slowT = 0;
+  flash.position.copy(chest(w)); flash.color.set(0xff6a3a); flash.intensity = 40; flashScreen(.12, 0xff8a60);
+  for (let i = 0; i < 50; i++) { const a = rnd(6.28); fx.emit(w.pos.x + Math.cos(a) * .5, w.pos.y + rnd(0, .4), w.pos.z + Math.sin(a) * .5, Math.cos(a) * rnd(1, 3), rnd(3, 7), Math.sin(a) * rnd(1, 3), rnd(.5, 1), .4, .08, i % 2 ? 0xff4a2a : 0xffb040, 1, 2, -2); }
+  for (let i = 0; i < 3; i++) after(i * .1, () => ringFx(new V3(w.pos.x, .8, w.pos.z), 1.5 + i * 1.6, 0xff6a3a));
+  sfx.roar(w.pos); sfx.slam(w.pos); shake(.5, w.pos); w.swingT = .3;
+}
+function castQuake(w) {
+  const S = SPELL.quake, hex = 0xd0a060;
+  w.swingT = .5; w.comboT = 0; w.castAnim = .5; w.castKind = 'swing';
+  const once = new Set(); for (let i = 0; i < S.waves; i++) { const a = w.yaw + (i - (S.waves - 1) / 2) * .42, dir = new V3(Math.sin(a), 0, Math.cos(a));
+    spawnWave(w, dir, S.dmg, 'force', hex, { scale: 1.4, kb: 8, once, onHit: t => { if (t.ironT <= 0 && t.rageT <= 0) { t.rooted = Math.max(t.rooted, S.root); t.dashT = 0; rxText(t, '裂地缚足', 'blood'); sfx.root(t.pos); } }, dusty: true }); }
+  for (let i = 0; i < 30; i++) debrisEmit(w.pos.x + rnd(-1, 1), w.pos.y + .2, w.pos.z + rnd(-1, 1), rnd(-4, 4), rnd(2, 7), rnd(-4, 4), 0x8a7a60, rnd(.08, .2), rnd(.8, 1.4));
+  for (let i = 0; i < 40; i++) { const a = rnd(6.28), sp = rnd(3, 7); dust.emit(w.pos.x, w.pos.y + .1, w.pos.z, Math.cos(a) * sp, rnd(.5, 2.5), Math.sin(a) * sp, rnd(.7, 1.2), .5, 1.8, 0xa8906c, .5, 2.5); }
+  ringFx(new V3(w.pos.x, .12, w.pos.z), 3, hex); sfx.slam(w.pos); sfx.roar(w.pos); shake(.7, w.pos); hitstop(.06); flashScreen(.08, 0xffd0a0);
+}
+
 /* ============================================================ 职业：剑客、刺客、蛮族 */
 // 三个近身职业的模型都是 Quaternius 的 CC0 素材，骨骼各不相同，动画按名字对上就行；出手点 orb 在身体本地坐标（右手前方）
 Object.assign(CLASSES, {
   sword: { id: 'sword', name: '剑客', sub: 'SWORDSMAN', model: 'knight', weapon: 'Sword', hp: 130, speed: 6, want: 2.4, orb: new V3(-.35, 1.25, .7), guard: { manaUp: 3, drain: 5, parry: .22 },
     tint: ['Black'], trim: ['Gold'], line: '剑走三连、盾挡正面，刚举盾那一下能把法术弹回去；盾冲、震地、掷盾、铁壁。血厚，近身。',
+    howto: '左键三连砍，第三下重击把人撞开；右键举盾挡正面，刚举起那一下挨打会把砍你的人震开、把法术弹回去，盾挡火球会烫手丢盾；Q 盾冲撞飞；按住 E 蓄力重斩，松手放出一道剑气；F 震地掀翻身边的人、砸墙破块；T 掷盾，飞出去再飞回来，盾不在手上时举不了盾；R 铁壁几秒内减伤、不被击飞、不被藤缠；G 圣光斩一记大劈加三道剑气；V 不动明王七秒减伤一半、砍中回血。剑砍冻住的人碎冰，砍被缠的人加伤',
     clips: { idle: 'Idle_Sword', run: 'Run', walk: 'Walk', chan: 'Idle_Sword', hit: 'HitRecieve', die: 'Death', slash: 'Sword_Slash', kick: 'Kick_Right', roll: 'Roll', punch: 'Punch_Right' },
     shot: { slash: { t: .45, sp: 2.4 }, kick: { t: .5, sp: 2 }, roll: { t: .55, sp: 2.2 }, punch: { t: .45, sp: 2 }, hit: { t: .4, sp: 1.6 } },
     bigs: { array: 'holy', storm: 'stand' }, cds: ['bash', 'slam', 'throw', 'iron'], aiSpells: ['fire', 'ward', 'blast', 'frost', 'wall', 'vine', 'gale', 'array', 'storm'],
@@ -2102,18 +2376,221 @@ Object.assign(CLASSES, {
     } },
   rogue: { id: 'rogue', name: '刺客', sub: 'ROGUE', model: 'rogue', weapon: null, hp: 85, speed: 7.2, want: 6.5, orb: new V3(-.3, 1.2, .6), guard: null,
     tint: ['Shirt'], trim: ['Detail'], line: '飞刀带毒，烟雾一起就不见了，绕到背后一刀。毒遇火会炸，遇水就散。快，脆。',
+    howto: '左键飞刀带毒，按住连发三把歇一下；右键烟雾隐身几秒，对手看不见你、不出手，你一打出伤害就现身；Q 背刺：对手七米内瞬移到它背后一刀，它定住或你在烟里时翻倍；按住 E 吐毒雾叠毒；F 在准星落点放陷阱，踩中缠住并叠两层毒；T 涂毒几秒内飞刀和背刺多叠一层、伤害加成；R 飞索把对手拽过来；G 千刃雨对手头顶落一阵刀；V 剧毒之雾在对手脚下铺七秒毒雾。毒每层每秒掉血，叠到五层是剧毒；毒遇火毒爆，下水洗掉，冻住的人叠毒翻倍，冰缓时毒走得慢',
     clips: { idle: 'Idle', run: 'Run', walk: 'Walk', chan: 'Attacking_Idle', hit: 'RecieveHit', die: 'Death', stab: 'Dagger_Attack', stab2: 'Dagger_Attack2', roll: 'Roll', punch: 'Punch' },
     shot: { stab: { t: .35, sp: 2.4 }, stab2: { t: .5, sp: 2.4 }, roll: { t: .5, sp: 2 }, punch: { t: .35, sp: 2.2 }, hit: { t: .4, sp: 1.6 } },
-    bigs: {}, cds: [], aiSpells: ['fire'], skills: [
+    bigs: { array: 'rain', storm: 'miasma' }, cds: ['smoke', 'stab', 'trap', 'venom', 'hook'], aiSpells: ['fire', 'ward', 'blast', 'frost', 'wall', 'vine', 'gale', 'array', 'storm'],
+    skills: [
+      { slot: 'knife', kbd: '左键', name: '飞刀', icon: 'knife', cost: SPELL.knife.cost, act: w => w.swingT > 0, t: 'fire', tLabel: '飞刀 · 按住连发', tWide: true },
+      { slot: 'smoke', kbd: '右键', name: '烟雾', icon: 'smoke', cd: 'smoke', cdMax: SPELL.smoke.cd, cost: SPELL.smoke.cost, act: w => w.stealthT > 0, t: 'ward' },
+      { slot: 'stab', kbd: 'Q', name: '背刺', icon: 'backstab', cd: 'stab', cdMax: SPELL.stab.cd, cost: SPELL.stab.cost, t: 'blast' },
+      { slot: 'venomCone', kbd: '按住 E', name: '毒雾', icon: 'venom', cost: 7, act: w => w.venting, t: 'frost' },
+      { slot: 'trap', kbd: 'F', name: '陷阱', icon: 'trap', cd: 'trap', cdMax: SPELL.trap.cd, cost: SPELL.trap.cost, t: 'wall' },
+      { slot: 'venom', kbd: 'T', name: '涂毒', icon: 'poison', cd: 'venom', cdMax: SPELL.venom.cd, cost: SPELL.venom.cost, act: w => w.venomT > 0, t: 'vine' },
+      { slot: 'hook', kbd: 'R', name: '飞索', icon: 'hook', cd: 'hook', cdMax: SPELL.hook.cd, cost: SPELL.hook.cost, t: 'gale' },
       { slot: 'dash', kbd: 'Shift', name: '闪身', icon: 'dash', p: w => Math.max(0, w.dashCd) / SPELL.move.dashCd, act: w => w.dashT > 0, t: 'dash' },
-    ], step(w, it, dt) {}, ai(w, A, cfg, d, blocked, it, dt) {}, visual(w, dt, t) {} },
-  orc: { id: 'orc', name: '蛮族', sub: 'BARBARIAN', model: 'orc', weapon: 'Orc_Weapon', hp: 150, speed: 5.8, want: 2.3, orb: new V3(-.5, 1.3, .8), guard: { manaUp: 2, drain: 4, parry: 0 },
+      { slot: 'rain', kbd: 'G', name: '千刃雨', icon: 'rain', big: 'rain', t: 'array' },
+      { slot: 'miasma', kbd: 'V', name: '剧毒之雾', icon: 'miasma', big: 'miasma', t: 'storm' },
+    ],
+    step(w, it, dt) {
+      const S = SPELL, foe = w.foe;
+      stepTraps(w, dt); stepMiasma(w, dt);
+      if (w.dead) { w.venting = false; return; }
+      if (w.stealthT > 0 && w.stealthT - dt <= 0) rxText(w, '现身', 'dim');
+      // 左键：飞刀，按住连发三把歇一下
+      if (it.fire && w.swingT <= 0 && !w.venting && w.stunT <= 0) {
+        if (w.mana >= S.knife.cost) { w.mana -= S.knife.cost; w.manaDelay = .3; spawnKnife(w, it.aim); w.combo = (w.combo + 1) % 3; w.swingT = w.combo === 0 ? S.knife.rest : S.knife.gap; }
+        else if (w === P) fizzle(w);
+      }
+      if (!it.fire) w.combo = 0;
+      // 右键：烟雾，按一下隐身几秒；AI 看不见你，打出伤害就现身
+      if (it.ward && !w.wardHeld) { w.wardHeld = true;
+        if (w.cd.smoke <= 0 && w.stunT <= 0) { if (w.mana >= S.smoke.cost) { w.mana -= S.smoke.cost; w.manaDelay = .4; w.cd.smoke = S.smoke.cd; w.stealthT = S.smoke.dur; smokeFx(w.pos, S.smoke.r); w.castAnim = .4; w.castKind = 'roll'; rxText(w, '隐身', 'dim'); } else if (w === P) fizzle(w); } }
+      if (!it.ward) w.wardHeld = false;
+      // 按住 E：毒雾，扇形里的对手慢慢叠毒
+      w.venting = it.frost && w.mana > 1 && w.stunT <= 0 && w.swingT <= 0;
+      if (w.venting) {
+        const C = S.venomCone; w.mana -= C.drain * dt; w.manaDelay = .4;
+        const o = orbPos(w, _a), aimDir = _b.copy(it.aim).sub(o).normalize(), tc = chest(foe, _c), to = tc.clone().sub(o), d = to.length(); to.divideScalar(d);
+        if (!foe.dead && d < C.range && to.dot(aimDir) > Math.cos(C.halfAngle) && !losBlocked(o, tc)) {
+          if (foe.ward.on && -to.dot(foe.fwd) > .2) { foe.mana -= 8 * dt; foe.manaDelay = .5; foe.ward.flash = Math.max(foe.ward.flash, .3); }
+          else { hurt(foe, C.dps * dt, null, w, true); foe.poisonAcc += dt; if (foe.poisonAcc >= C.stackEvery) { foe.poisonAcc = 0; const e = elemHit(foe, 'poison', 0, 1); if (e.dmg > 0) hurt(foe, e.dmg, null, w); } }
+        }
+        w.ventEm = (w.ventEm || 0) + dt;
+        while (w.ventEm > 1 / 90) { w.ventEm -= 1 / 90; const v = aimDir.clone().add(new V3(rnd(-1, 1), rnd(-.6, 1), rnd(-1, 1)).multiplyScalar(.3)).normalize().multiplyScalar(rnd(6, 9));
+          dust.emit(o.x, o.y, o.z, v.x, v.y, v.z, rnd(.6, 1), .35, 1.4, Math.random() < .5 ? 0x7ad060 : 0x4a7a30, .45, 1.2, .3); if (Math.random() < .3) fx.emit(o.x, o.y, o.z, v.x, v.y, v.z, rnd(.4, .7), .18, .05, 0xb8ff6a, .8, 1); }
+      }
+      // Q 背刺：对手在几米内就瞬移到它背后捅一刀；它定住或你在烟里时伤害翻倍
+      if (it.blast && w.cd.stab <= 0 && !foe.dead && w.stunT <= 0) {
+        const d = Math.hypot(foe.pos.x - w.pos.x, foe.pos.z - w.pos.z);
+        if (d > S.stab.range) { if (w === P) { fizzle(w); floater(chest(w).add(new V3(0, 1, 0)), '太远', 'blk'); } }
+        else if (w.mana >= S.stab.cost) { w.mana -= S.stab.cost; w.manaDelay = .4; w.cd.stab = S.stab.cd; backstab(w); }
+        else if (w === P) fizzle(w);
+      }
+      // F 陷阱：放在准星落点（几米内）或脚边，踩到缠住并叠毒
+      if (it.wall && w.cd.trap <= 0 && w.stunT <= 0) {
+        if (w.mana >= S.trap.cost) { w.mana -= S.trap.cost; w.manaDelay = .4; w.cd.trap = S.trap.cd; placeTrap(w, it.aim); w.castAnim = .35; w.castKind = 'punch'; }
+        else if (w === P) fizzle(w);
+      }
+      // T 涂毒：几秒内飞刀和背刺多叠一层毒、伤害加成
+      if (it.vine && w.cd.venom <= 0 && w.stunT <= 0) {
+        if (w.mana >= S.venom.cost) { w.mana -= S.venom.cost; w.manaDelay = .4; w.cd.venom = S.venom.cd; w.venomT = S.venom.dur; rxText(w, '涂毒', 'poison'); sfx.vine(w.pos);
+          const c = chest(w); for (let i = 0; i < 24; i++) fx.emit(c.x + rnd(-.3, .3), c.y + rnd(-.5, .5), c.z + rnd(-.3, .3), rnd(-.5, .5), rnd(.5, 1.5), rnd(-.5, .5), rnd(.5, .9), .25, .05, 0x9cff5a, .9, 1, -1); }
+        else if (w === P) fizzle(w);
+      }
+      // R 飞索：钩中对手把它拽过来
+      if (it.gale && w.cd.hook <= 0 && w.stunT <= 0) {
+        if (w.mana >= S.hook.cost) { w.mana -= S.hook.cost; w.manaDelay = .4; w.cd.hook = S.hook.cd; spawnHook(w, it.aim); w.castAnim = .35; w.castKind = 'stab'; }
+        else if (w === P) fizzle(w);
+      }
+    },
+    ai(w, A, cfg, d, blocked, it, dt) {
+      const S = SPELL, foe = w.foe, has = s => cfg.spells.includes(s);
+      if (A.mode === 'vent') { it.frost = true; if (A.t >= A.modeEnd || d > S.venomCone.range || foe.ward.on) { it.frost = false; A.mode = null; A.castCd = rnd(.4, .9); } return; }
+      if (A.mode === 'knife') { it.fire = A.t < A.modeEnd; if (A.t >= A.modeEnd) { A.mode = null; A.castCd = rnd(.2, .6); } return; }
+      if (A.castCd > 0) return;
+      const opts = [], held = foe.rooted > 0 || foe.frozen > 0 || foe.stunT > 0, threat = foe.chant || foe.charging;
+      if (!blocked && d < 16 && foe.dashT <= 0) opts.push(['knife', foe.ward.on ? .4 : 2.5]);
+      if (has('ward') && w.cd.smoke <= 0 && w.stealthT <= 0 && (w.hp < w.hpMax * .6 || threat || w.poison > 0 || w.burn > 0)) opts.push(['smoke', 2.2]);
+      if (has('blast') && w.cd.stab <= 0 && d < S.stab.range) opts.push(['stab', 1 + (held ? 4 : 0) + (w.stealthT > 0 ? 4 : 0) + (threat ? 3 : 0)]);
+      if (has('frost') && d < S.venomCone.range - .5 && w.mana > 25 && !foe.ward.on) opts.push(['vent', held ? 2.5 : .8]);
+      if (has('wall') && w.cd.trap <= 0 && d > 3) opts.push(['trap', 1.2]);
+      if (has('vine') && w.cd.venom <= 0 && w.venomT <= 0) opts.push(['venom', 1.3]);
+      if (has('gale') && w.cd.hook <= 0 && d > 6 && d < 18 && !blocked) opts.push(['hook', 1 + (threat ? 4 : 0)]);
+      if (has('array') && w.qi >= S.rain.qi && w.onGround && d > 5) opts.push(['rain', held ? 7 : 3.5]);
+      if (has('storm') && w.qi >= S.miasma.qi && w.onGround) opts.push(['miasma', held ? 6 : 3]);
+      if (!opts.length) { A.castCd = .25; return; }
+      let tot = opts.reduce((s, o) => s + o[1], 0), pick = Math.random() * tot, ch = null;
+      for (const o of opts) { pick -= o[1]; if (pick <= 0) { ch = o[0]; break; } }
+      if (ch === 'knife') { it.fire = true; A.mode = 'knife'; A.modeEnd = A.t + rnd(.3, 1.2); }
+      else if (ch === 'vent') { it.frost = true; A.mode = 'vent'; A.modeEnd = A.t + rnd(1, 2.2); }
+      else if (ch === 'smoke') { it.ward = true; A.castCd = .5; A.wardUntil = -1; }
+      else if (ch === 'stab') { it.blast = true; A.castCd = .7; }
+      else if (ch === 'trap') { it.wall = true; it.aim.copy(w.pos).setY(.5); A.castCd = .5; }
+      else if (ch === 'venom') { it.vine = true; A.castCd = .3; }
+      else if (ch === 'hook') { it.gale = true; A.castCd = .6; }
+      else if (ch === 'rain') { it.array = true; A.castCd = 1; }
+      else if (ch === 'miasma') { it.storm = true; A.castCd = 1; }
+    },
+    visual(w, dt, t) {
+      const m = w.m, st = w.stealthT > 0;
+      if (st !== m.stealthOn) { m.stealthOn = st; for (const mt of m.mats) { mt.transparent = true; mt.opacity = st ? .28 : 1; mt.depthWrite = !st; } }
+      if (st && Math.random() < .3) dust.emit(w.pos.x + rnd(-.4, .4), w.pos.y + rnd(0, 1.5), w.pos.z + rnd(-.4, .4), rnd(-.3, .3), rnd(.2, .6), rnd(-.3, .3), rnd(.8, 1.4), .3, .9, 0x8a8a98, .25, 1.2, -.2);
+      if (w.venomT > 0 && Math.random() < .25) { const o = orbPos(w, _a); fx.emit(o.x + rnd(-.2, .2), o.y + rnd(-.3, .3), o.z + rnd(-.2, .2), 0, rnd(.3, .8), 0, .5, .14, .03, 0x9cff5a, .7, 1, -1); }
+    } },
+  orc: { id: 'orc', name: '蛮族', sub: 'BARBARIAN', model: 'orc', weapon: 'Orc_Weapon', hp: 140, speed: 5.8, want: 2.3, orb: new V3(-.5, 1.3, .8), guard: null,
     tint: ['Orc_Secondary'], trim: ['Gold'], line: '抡斧、飞斧、跳劈，吼一嗓子震断吟唱；砍中的人流血。狂暴起来不怕麻痹、自己着火。最厚，最慢。',
-    clips: { idle: 'Idle', run: 'Run', walk: 'Walk', chan: 'Idle', hit: 'HitReact', die: 'Death', swing: 'Weapon', punch: 'Punch', jump: 'Jump', land: 'Jump_Land' },
-    shot: { swing: { t: .5, sp: 1.9 }, punch: { t: .4, sp: 2 }, jump: { t: .35, sp: 1.2 }, land: { t: .35, sp: 1.4 }, hit: { t: .35, sp: 1.6 } },
-    bigs: {}, cds: [], aiSpells: ['fire'], skills: [
-      { slot: 'dash', kbd: 'Shift', name: '闪身', icon: 'dash', p: w => Math.max(0, w.dashCd) / SPELL.move.dashCd, act: w => w.dashT > 0, t: 'dash' },
-    ], step(w, it, dt) {}, ai(w, A, cfg, d, blocked, it, dt) {}, visual(w, dt, t) {} },
+    howto: '左键两段劈砍，第二下重；砍中的人流血，流血的人一跑就掉血，站着不动不掉；右键怒吼把周围的人推开、震断吟唱；Q 撞击撞翻；按住 E 蓄力飞斧，斧子飞回来之前抡不了；F 拔一块石头抛出去，落地砸一片；T 跳劈跃向准星落点砸一圈；R 嗜血几秒内砍中回血；G 狂暴八秒出手快、不怕藤缠、挨打不被击飞，但自己着火，下水能灭；V 地裂三道裂地波，中的人缚足。火烙在流血的人身上止血加伤，冰也止血',
+    clips: { idle: 'Idle', run: 'Run', walk: 'Walk', chan: 'Idle', hit: 'HitReact', die: 'Death', swing: 'Weapon', punch: 'Punch', jump: 'Jump', land: 'Jump_Land', charge: 'Run' },
+    shot: { swing: { t: .55, sp: 1.9 }, punch: { t: .4, sp: 2 }, jump: { t: .5, sp: 1.2 }, land: { t: .4, sp: 1.4 }, charge: { t: .4, sp: 1.8 }, hit: { t: .35, sp: 1.6 } },
+    bigs: { array: 'rage', storm: 'quake' }, cds: ['roar', 'charge', 'rock', 'leap', 'blood'], aiSpells: ['fire', 'ward', 'blast', 'frost', 'wall', 'vine', 'gale', 'array', 'storm'],
+    charge: w => w.charging ? clamp(w.chargeT / SPELL.axe.hold, 0, 1) : 0, speedK: w => w.swingT > 0 ? .3 : w.rageT > 0 ? 1.15 : 1,
+    skills: [
+      { slot: 'chop', kbd: '左键', name: '劈砍', icon: 'axe', cost: SPELL.chop.cost, act: w => w.swingT > 0 && w.castKind === 'swing', t: 'fire', tLabel: '劈砍 · 两段', tWide: true },
+      { slot: 'roar', kbd: '右键', name: '怒吼', icon: 'roar', cd: 'roar', cdMax: SPELL.roar.cd, cost: SPELL.roar.cost, t: 'ward' },
+      { slot: 'charge', kbd: 'Q', name: '撞击', icon: 'charge', cd: 'charge', cdMax: SPELL.charge.cd, cost: SPELL.charge.cost, act: w => w.bashT > 0, t: 'blast' },
+      { slot: 'axe', kbd: '按住 E', name: '飞斧', icon: 'throwaxe', cost: SPELL.axe.cost, act: w => w.charging, p: w => w.wardLock > 0 ? w.wardLock / SPELL.axe.lock : 0, t: 'frost' },
+      { slot: 'rock', kbd: 'F', name: '拔石', icon: 'rock', cd: 'rock', cdMax: SPELL.rock.cd, cost: SPELL.rock.cost, t: 'wall' },
+      { slot: 'leap', kbd: 'T', name: '跳劈', icon: 'leap', cd: 'leap', cdMax: SPELL.leap.cd, cost: SPELL.leap.cost, act: w => w.leaping, t: 'vine' },
+      { slot: 'blood', kbd: 'R', name: '嗜血', icon: 'blood', cd: 'blood', cdMax: SPELL.blood.cd, cost: SPELL.blood.cost, act: w => w.bloodT > 0, t: 'gale' },
+      { slot: 'dash', kbd: 'Shift', name: '闪身', icon: 'dash', p: w => Math.max(0, w.dashCd) / SPELL.move.dashCd, act: w => w.dashT > 0 && !w.bashT, t: 'dash' },
+      { slot: 'rage', kbd: 'G', name: '狂暴', icon: 'rage', big: 'rage', t: 'array' },
+      { slot: 'quake', kbd: 'V', name: '地裂', icon: 'quakeBig', big: 'quake', t: 'storm' },
+    ],
+    step(w, it, dt) {
+      const S = SPELL, foe = w.foe;
+      if (w.dead) { w.leaping = false; return; }
+      if (w.rageT > 0) { if (w.wade <= 0) { w.burn = Math.max(w.burn, .4); } w.rooted = 0; w.frozen = 0; w.chill = Math.min(w.chill, .5); if (w.rageT - dt <= 0) rxText(w, '平息', 'dim'); }
+      const rk = w.rageT > 0 ? 1 / S.rage.speedK : 1;
+      // 按住 E 蓄力飞斧，松手扔出去，斧子飞回来之前没有斧子可抡
+      if (it.frost && !w.charging && w.swingT <= 0 && w.stunT <= 0 && w.wardLock <= 0 && !w.leaping && w.mana >= S.axe.cost) { w.charging = true; w.chargeT = 0; }
+      if (w.charging) {
+        if (w.stunT > 0) w.charging = false;
+        else if (it.frost) { w.chargeT += dt; if (w === P && w.chargeT > .15) sfx.chargeTick(w.chargeT); }
+        else { w.charging = false; if (w === P) sfx.chargeStop();
+          const c = clamp(w.chargeT / S.axe.hold, 0, 1), cost = lerp(S.axe.cost, S.axe.costFull, c);
+          if (w.mana < cost) fizzle(w); else { w.mana -= cost; w.manaDelay = .5; w.wardLock = S.axe.lock; spawnAxe(w, it.aim, c); w.castAnim = .4; w.castKind = 'swing'; w.swingT = .3; } }
+      }
+      // 左键：两段劈砍，第二下重
+      if (it.fire && w.swingT <= 0 && !w.charging && w.stunT <= 0 && !w.bashT && !w.leaping && w.wardLock <= 0) {
+        if (w.mana >= S.chop.cost) { w.mana -= S.chop.cost; w.manaDelay = .35;
+          const n = w.comboT > 0 ? (w.combo + 1) % 2 : 0; w.combo = n; w.comboT = S.chop.window; w.swingT = S.chop.dur[n] * rk; w.swingHit = (n ? .3 : .22) * rk; w.castAnim = .5; w.castKind = 'swing'; sfx.slash(w.pos, .6 - n * .15); }
+        else if (w === P) fizzle(w);
+      }
+      if (w.swingHit > 0) { w.swingHit -= dt; if (w.swingHit <= 0) { const n = w.combo, C = S.chop; slashFx(w, C.range, C.half, 0xff7a4a, n ? 1.7 : 1.2); meleeArc(w, C.range, C.half, C.dmg[n], 'blood', C.kb[n], C.lift[n], { stop: n ? .08 : .04, hex: 0xff6a4a }); if (n) shake(.2, w.pos); } }
+      // 右键：怒吼，周围的人推开、震断吟唱
+      if (it.ward && !w.wardHeld) { w.wardHeld = true;
+        if (w.cd.roar <= 0 && w.stunT <= 0 && !w.leaping) { if (w.mana >= S.roar.cost) { w.mana -= S.roar.cost; w.manaDelay = .4; w.cd.roar = S.roar.cd; orcRoar(w); } else if (w === P) fizzle(w); } }
+      if (!it.ward) w.wardHeld = false;
+      // Q 撞击：低头往前冲，撞到人撞翻
+      if (it.blast && w.cd.charge <= 0 && w.swingT <= 0 && !w.charging && w.stunT <= 0 && !w.leaping) {
+        if (w.mana >= S.charge.cost) { w.mana -= S.charge.cost; w.manaDelay = .4; w.cd.charge = S.charge.cd; w.bashT = S.charge.dist / S.charge.speed; w.bashHit = false;
+          w.dashDir.copy(w.fwd); w.dashT = w.bashT; w.dashSpeed = S.charge.speed; w.dashCd = Math.max(w.dashCd, .3); w.castAnim = .5; w.castKind = 'charge'; sfx.roar(w.pos); }
+        else if (w === P) fizzle(w);
+      }
+      if (w.bashT > 0) {
+        w.bashT -= dt; if (w.bashT <= 0) w.bashT = 0;
+        if (Math.random() < .8) dust.emit(w.pos.x, w.pos.y + .1, w.pos.z, rnd(-1.5, 1.5), rnd(.5, 2), rnd(-1.5, 1.5), rnd(.5, .8), .35, 1, 0xb49a78, .45, 2);
+        if (!w.bashHit && !foe.dead) { const dx = foe.pos.x - w.pos.x, dz = foe.pos.z - w.pos.z, d = Math.hypot(dx, dz);
+          if (d < 1.7 && (dx * w.fwd.x + dz * w.fwd.z) / Math.max(d, 1e-4) > .2 && foe.dashT <= 0) { w.bashHit = true; const dir = _b.set(dx, 0, dz).normalize();
+            if (foe.ward.on && -dir.dot(foe.fwd) > .2) { absorbWard(foe, S.charge.dmg, chest(w)); foe.vel.addScaledVector(dir, 7); }
+            else { const e = elemHit(foe, 'blood', S.charge.dmg); hurt(foe, e.dmg, dir.clone().multiplyScalar(S.charge.kb).setY(5), w); foe.stunT = Math.max(foe.stunT, S.charge.stun); rxText(foe, '撞翻', 'blood'); }
+            sfx.slam(foe.pos); hitstop(.07); w.dashT = Math.min(w.dashT, .06); w.bashT = 0; sparks(chest(foe), 0xffc8a0, 16, 6); } }
+        for (const wl of walls) if (!wl.dead && inWall(_a.set(w.pos.x, 1, w.pos.z), wl, .8)) { damageWall(wl, 60); sparks(_a, 0xd8c8a8, 14, 5); w.dashT = 0; w.bashT = 0; }
+      }
+      // F 拔石：从地上拔一块石头抛出去，落地炸开
+      if (it.wall && w.cd.rock <= 0 && w.onGround && w.swingT <= 0 && !w.charging && w.stunT <= 0 && !w.leaping) {
+        if (w.mana >= S.rock.cost) { w.mana -= S.rock.cost; w.manaDelay = .4; w.cd.rock = S.rock.cd; w.castAnim = .45; w.castKind = 'punch'; w.swingT = .4; const aim = it.aim.clone(); after(.2, () => { if (!w.dead) spawnRock(w, aim); }); }
+        else if (w === P) fizzle(w);
+      }
+      // T 跳劈：跃向准星落点，落地砸一圈
+      if (it.vine && w.cd.leap <= 0 && w.onGround && w.swingT <= 0 && !w.charging && w.stunT <= 0 && !w.leaping && w.rooted <= 0) {
+        if (w.mana >= S.leap.cost) { w.mana -= S.leap.cost; w.manaDelay = .4; w.cd.leap = S.leap.cd; orcLeap(w, it.aim); }
+        else if (w === P) fizzle(w);
+      }
+      if (w.leaping) { w.leapT += dt; w.vel.x = w.leapV.x; w.vel.z = w.leapV.z; w.dashT = 0;
+        if (w.leapT > .12 && (w.onGround || w.leapT > 1.6)) orcLand(w);
+        else if (Math.random() < .5) fx.emit(w.pos.x, w.pos.y + .3, w.pos.z, rnd(-.5, .5), rnd(-1, 0), rnd(-.5, .5), .3, .2, .04, 0xff7a4a, .7); }
+      // R 嗜血：几秒内砍中回血
+      if (it.gale && w.cd.blood <= 0) {
+        if (w.mana >= S.blood.cost) { w.mana -= S.blood.cost; w.manaDelay = .4; w.cd.blood = S.blood.cd; w.bloodT = S.blood.dur; rxText(w, '嗜血', 'blood'); sfx.roar(w.pos);
+          const c = chest(w); for (let i = 0; i < 24; i++) fx.emit(c.x + rnd(-.3, .3), c.y + rnd(-.5, .5), c.z + rnd(-.3, .3), rnd(-.5, .5), rnd(.5, 2), rnd(-.5, .5), rnd(.5, .9), .25, .05, 0xff4a4a, .9, 1, -2); }
+        else if (w === P) fizzle(w);
+      }
+    },
+    ai(w, A, cfg, d, blocked, it, dt) {
+      const S = SPELL, foe = w.foe, has = s => cfg.spells.includes(s);
+      if (A.mode === 'axe') { it.frost = true; if (w.chargeT >= A.chargeGoal || d < 2.5 || blocked) { it.frost = false; A.mode = null; A.castCd = rnd(.4, .9); } return; }
+      if (A.mode === 'chop') { it.fire = A.t < A.modeEnd; if (A.t >= A.modeEnd) { A.mode = null; A.castCd = rnd(.15, .45); } return; }
+      if (A.castCd > 0 || w.leaping || w.bashT > 0) return;
+      const opts = [], held = foe.rooted > 0 || foe.frozen > 0 || foe.stunT > 0, threat = foe.chant || foe.charging;
+      if (d < S.chop.range + .4 && foe.dashT <= 0 && w.wardLock <= 0) opts.push(['chop', foe.ward.on ? 1 : 3]);
+      if (has('ward') && w.cd.roar <= 0 && d < S.roar.r - .5) opts.push(['roar', .8 + (threat ? 6 : 0) + (foe.ward.on ? 1.5 : 0)]);
+      if (has('blast') && w.cd.charge <= 0 && d > 3 && d < 9 && !blocked) opts.push(['charge', 1.6 + (threat ? 3 : 0)]);
+      if (has('frost') && d > 4 && d < 16 && !blocked && w.mana > 22 && w.wardLock <= 0) opts.push(['axe', 1.4 + (held ? 1.5 : 0)]);
+      if (has('wall') && w.cd.rock <= 0 && d > 5 && w.onGround) opts.push(['rock', 1.3 + (held ? 1.5 : 0)]);
+      if (has('vine') && w.cd.leap <= 0 && d > 3.5 && d < S.leap.range && w.onGround) opts.push(['leap', 1.5 + (held ? 2 : 0) + (foe.ward.on ? 1 : 0)]);
+      if (has('gale') && w.cd.blood <= 0 && w.hp < w.hpMax * .6 && d < 4) opts.push(['blood', 1.8]);
+      if (has('array') && w.qi >= S.rage.qi && w.onGround && d < 6) opts.push(['rage', 3.5]);
+      if (has('storm') && w.qi >= S.quake.qi && w.onGround && d < 9) opts.push(['quake', held ? 7 : 3.5]);
+      if (!opts.length) { A.castCd = .25; return; }
+      let tot = opts.reduce((s, o) => s + o[1], 0), pick = Math.random() * tot, ch = null;
+      for (const o of opts) { pick -= o[1]; if (pick <= 0) { ch = o[0]; break; } }
+      if (ch === 'chop') { it.fire = true; A.mode = 'chop'; A.modeEnd = A.t + rnd(.4, 1.5); }
+      else if (ch === 'axe') { it.frost = true; A.mode = 'axe'; A.chargeGoal = rnd(.3, S.axe.hold) * cfg.maxCharge; }
+      else if (ch === 'roar') { it.ward = true; A.castCd = .5; A.wardUntil = -1; }
+      else if (ch === 'charge') { it.blast = true; A.castCd = .7; }
+      else if (ch === 'rock') { it.wall = true; A.castCd = .6; }
+      else if (ch === 'leap') { it.vine = true; A.castCd = 1; }
+      else if (ch === 'blood') { it.gale = true; A.castCd = .3; }
+      else if (ch === 'rage') { it.array = true; A.castCd = 1; }
+      else if (ch === 'quake') { it.storm = true; A.castCd = 1; }
+    },
+    visual(w, dt, t) {
+      const m = w.m; if (m.staff) m.staff.visible = !(w.wardLock > 0 && w.axeOut) && !w.dead;
+      if (w.rageT > 0 && Math.random() < .5) fx.emit(w.pos.x + rnd(-.4, .4), w.pos.y + rnd(.2, 1.9), w.pos.z + rnd(-.4, .4), rnd(-.3, .3), rnd(1, 2.5), rnd(-.3, .3), rnd(.3, .6), .3, .06, Math.random() < .5 ? 0xff4a2a : 0xffa040, .9, 1, -1);
+      if (w.bloodT > 0 && Math.random() < .2) { const c = chest(w, _a); fx.emit(c.x + rnd(-.3, .3), c.y + rnd(-.3, .3), c.z + rnd(-.3, .3), 0, rnd(.3, .8), 0, .5, .14, .03, 0xff4a4a, .7, 1, -1); }
+    } },
 });
 
 /* ============================================================ 每步：巫师 */
@@ -3267,6 +3744,16 @@ function stepWizard(w, it, dt) {
     if (Math.random() < (w.burnHot ? .9 : .5)) fx.emit(w.pos.x + rnd(-.35, .35), w.pos.y + rnd(.1, 1.5), w.pos.z + rnd(-.35, .35), rnd(-.3, .3), rnd(1, 2.5), rnd(-.3, .3), rnd(.3, .55), .45, .1, Math.random() < .5 ? 0xff6a20 : 0xffb040, .9, 1, -1);
     if (w.burn <= 0) w.burnHot = false;
   }
+  if (w.poisonT > 0 && !w.dead) {
+    w.poisonT -= dt; hurt(w, S.poison.dps * w.poison * (w.slowT > 0 ? .5 : 1) * dt, null, w.foe, true);
+    if (Math.random() < .12 * w.poison) fx.emit(w.pos.x + rnd(-.35, .35), w.pos.y + rnd(.3, 1.6), w.pos.z + rnd(-.35, .35), rnd(-.2, .2), rnd(.5, 1.2), rnd(-.2, .2), rnd(.5, .9), .22, .06, 0x9cff5a, .7, 1, -1);
+    if (w.poisonT <= 0) w.poison = 0;
+  }
+  if (w.bleedT > 0 && !w.dead) {
+    w.bleedT -= dt; const sp = Math.hypot(w.vel.x, w.vel.z);
+    if (sp > 1) { hurt(w, S.bleed.dps * (1 + sp * .25) * dt, null, w.foe, true); if (Math.random() < dt * sp * 2) fx.emit(w.pos.x + rnd(-.2, .2), w.pos.y + rnd(.5, 1.3), w.pos.z + rnd(-.2, .2), rnd(-1, 1), rnd(-.5, 1), rnd(-1, 1), rnd(.4, .7), .16, .04, 0xd01818, 1, 1, 8); }
+    if (w.bleedT <= 0) w.bleed = 0;
+  }
   if (w.rooted > 0) { w.rooted -= dt; it.jump = false; it.dash = false; }
   if (w.frozen > 0) { w.frozen -= dt; const aim = it.aim; it = blankIntent(); it.aim.copy(aim); w.ward.on = false; w.charging = false; w.dashT = 0; }
   if (w.held > 0) { w.held -= dt; const aim = it.aim; it = blankIntent(); it.aim.copy(aim); w.ward.on = false; w.charging = false; w.frosting = false; w.dashT = 0; } // 被地爆天星困在球上
@@ -3311,6 +3798,7 @@ function stepWizard(w, it, dt) {
       else {
         foe.slowT = S.frost.slow; foe.frostHit = true; hurt(foe, S.frost.dps * dt, null, w, true);
         if (foe.burn > 0) { foe.burn = 0; foe.burnHot = false; rxText(foe, '熄灭', 'ice'); steam(foe); sfx.melt(foe.pos); }
+        if (foe.bleedT > 0) { foe.bleedT = 0; foe.bleed = 0; rxText(foe, '止血', 'ice'); }
         if (foe.frozen <= 0) { foe.chill += S.frost.chillRate * (foe.wet > 0 ? 2.4 : 1) * dt; if (foe.chill >= 1) { foe.chill = 0; foe.frozen = S.frost.freeze; foe.ward.on = false; foe.charging = false; rxText(foe, '冻结', 'ice'); sfx.freeze(foe.pos); if (foe === P) sfx.chargeStop(); } }
       }
     }
@@ -3403,6 +3891,7 @@ function stepWizard(w, it, dt) {
   if (w.wade > 0) {
     w.wet = Math.max(w.wet, SPELL.storm.wet); // 下过水就是淋湿的：更容易冻、更怕雷
     if (w.burn > 0) { w.burn = 0; w.burnHot = false; rxText(w, '熄灭', 'ice'); steamAt(w.pos.x, wy, w.pos.z, .8); }
+    if (w.poison > 0) { w.poison = 0; w.poisonT = 0; rxText(w, '洗毒', 'ice'); }
     const sp = Math.hypot(w.vel.x, w.vel.z);
     if (sp > 1.5 && Math.random() < dt * sp * 3) fx.emit(w.pos.x + rnd(-.3, .3), wy, w.pos.z + rnd(-.3, .3), rnd(-1, 1) + w.vel.x * .3, rnd(1.5, 3.5), rnd(-1, 1) + w.vel.z * .3, rnd(.35, .6), rnd(.06, .11), .02, 0xdbe8ee, .8, 1, 13);
     w.rippleT = (w.rippleT || 0) - dt; if (w.rippleT <= 0 && sp > .8) { w.rippleT = .3; ripple(w.pos.x, wy, w.pos.z, .5 + sp * .06, .8); }
@@ -3539,6 +4028,11 @@ function aiIntent(w, dt) {
   A.t += dt;
   if (w.dead || foe.dead) { it.mx = it.mz = 0; it.fire = it.ward = it.frost = false; return; }
   if (w.chant) { it.mx = it.mz = 0; it.fire = it.ward = it.frost = false; A.mode = null; return; }
+  if (foe.stealthT > 0) { // 对手在烟里：看不见，原地转圈戒备，不出手
+    A.strafeT -= dt; if (A.strafeT <= 0) { A.strafe = Math.random() < .5 ? -1 : 1; A.strafeT = rnd(.5, 1.2); }
+    it.mx = A.strafe * .6; it.mz = 0; it.fire = it.frost = false; it.ward = w.cls.guard && Math.random() < .3 ? it.ward : false; A.mode = null; A.castCd = Math.max(A.castCd, .4);
+    it.aim.copy(w.pos).addScaledVector(w.fwd, 6).setY(1.2); return;
+  }
   const d = Math.hypot(foe.pos.x - w.pos.x, foe.pos.z - w.pos.z);
   const myC = chest(w), foeC = chest(foe);
   // 对手在念焚天阵：阵快定住时往外跑；雷雨的警告圈落在身边就闪开
@@ -3669,7 +4163,7 @@ canvas.addEventListener('pointerdown', e => {
   if (state === 'free' && e.pointerType !== 'mouse') { if (free.dragId === null) { free.dragId = e.pointerId; free.lx = e.clientX; free.ly = e.clientY; } return; }
   if (e.pointerType !== 'mouse') return;
   if (state === 'free' && !paused && !NOLOCK && !free.fallback && document.pointerLockElement !== canvas) { tryLock(); return; }
-  if (e.button === 0) mouse.l = true; if (e.button === 2) mouse.r = true;
+  if (e.button === 0) mouse.l = true; if (e.button === 2) { mouse.r = true; edges.add('MouseR'); }
 });
 addEventListener('pointerup', e => { if (e.pointerId === free.dragId) { free.dragId = null; return; } if (e.pointerType !== 'mouse') return; if (e.button === 0) mouse.l = false; if (e.button === 2) mouse.r = false; });
 addEventListener('pointercancel', e => { if (e.pointerId === free.dragId) free.dragId = null; });
@@ -3693,7 +4187,7 @@ function readInputs(it) {
   it.mx = (K('KeyD') || K('ArrowRight') ? 1 : 0) - (K('KeyA') || K('ArrowLeft') ? 1 : 0);
   it.mz = (K('KeyW') || K('ArrowUp') ? 1 : 0) - (K('KeyS') || K('ArrowDown') ? 1 : 0);
   it.jump = Ed('Space'); it.dash = Ed('ShiftLeft') || Ed('ShiftRight'); it.up = K('Space');
-  it.fire = mouse.l; it.ward = mouse.r; it.frost = K('KeyE');
+  it.fire = mouse.l; it.ward = mouse.r || Ed('MouseR'); it.frost = K('KeyE');
   it.wall = Ed('KeyF'); it.blast = Ed('KeyQ'); it.gale = Ed('KeyR'); it.vine = Ed('KeyT');
   it.array = Ed('KeyG'); it.storm = Ed('KeyV'); it.tensei = Ed('KeyB');
   if (touch.on) {
@@ -4032,13 +4526,13 @@ function resetRound() {
   for (const p of projs) scene.remove(p.mesh); projs.length = 0;
   for (const wl of walls) scene.remove(wl.mesh); walls.length = 0;
   for (const f of floaters) f.el.remove(); floaters.length = 0;
-  timers.length = 0; storm.on = false; weather.want = 0; endTensei(true);
+  timers.length = 0; storm.on = false; weather.want = 0; endTensei(true); clearClassFx();
   for (const wn of storm.warns) { scene.remove(wn.g); } storm.warns.length = 0;
   for (const w of [P, E]) {
     if (w.chant) breakChant(w, false);
     // 每局带 25 气开场，打着打着就能攒满一条
     Object.assign(w, CLS_FIELDS, { hp: w.hpMax, hpShow: w.hpMax, mana: MANA_MAX, qi: 25, wet: 0, rooted: 0, held: 0, crushT: 0, burn: 0, burnHot: false, chill: 0, frozen: 0, frostHit: false, dead: false, deadT: 0, charging: false, frosting: false, dashT: 0, dashCd: 0, slowT: 0, hitT: 0, stunT: 0, wardLock: 0, dmgAcc: 0 });
-    w.ward.on = false; w.ward.flash = 0; for (const k in w.cd) w.cd[k] = 0; w.vel.set(0, 0, 0); w.intent = blankIntent();
+    w.ward.on = false; w.ward.flash = 0; for (const k in w.cd) w.cd[k] = 0; w.vel.set(0, 0, 0); w.intent = blankIntent(); if (w.m.staff) w.m.staff.visible = true;
     resetAnim(w.m);
   }
   P.pos.set(0, 0, 9); E.pos.set(0, 0, -9); P.yaw = Math.PI; E.yaw = 0; P.visYaw = Math.PI; E.visYaw = 0;
@@ -4136,17 +4630,15 @@ function showHelp(back = 'title') {
     <ul>
       <li><b>W A S D</b><span>移动。镜头锁定对手，A / D 是绕着它转</span></li>
       <li><b>鼠标</b><span>瞄准，准星靠近对手会自动吸附；滚轮调镜头远近</span></li>
-      <li><b>左键</b><span>点一下是雷击；按住蓄火球，越久越大，落地会炸，打中会留下灼烧</span></li>
-      <li><b>右键</b><span>护盾，挡正面，耗蓝；刚举起的一瞬间挨打，会把法术原样弹回去</span></li>
       <li><b>空格 / Shift</b><span>跳，空中能再跳一次；闪身那一下不吃法术，按住空格再按 Shift 往上闪</span></li>
-      <li><b>F · Q · E · R · T</b><span>石墙挡在身前；冲击波推开近身的对手；按住 E 吐霜息，叠满冰缓会冻结；R 放旋风，追着对手跑、把人掀飞；T 甩出藤缚，缠住对手 1.4 秒走不动、闪不了，但还能施法举盾</span></li>
-      <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风；火烧藤 = 燃藤（伤害 ×1.4，变烈焰）；旋风卷到被缠住的人 = 扯断藤，不掀飞</span></li>
+      ${Object.values(CLASSES).map(c => `<li><b>${c.name}</b><span>${c.howto}</span></li>`).join('')}
+      <li><b>元素反应</b><span>火打冰 = 融化（伤害 ×1.6）；雷打冻结 = 碎冰；雷打灼烧 = 过载；冰浇灼烧 = 熄灭；火球卷进旋风 = 火旋风；火烧藤 = 燃藤（伤害 ×1.4，变烈焰）；旋风卷到被缠住的人 = 扯断藤，不掀飞；水里的人挨雷 = 导电；剑斧砍冻住的人 = 碎冰；火遇毒 = 毒爆；火烙流血 = 止血加伤；下水 = 洗毒、熄火、淋湿</span></li>
       <li><b>G · V · B 大术</b><span>打人、挨打都攒「气」（蓝条下面那条金的），攒满一条才能念。念的时候站定不能动，挨一下就断。G 焚天阵：对手脚下浮出大阵，跟着他挪，最后半秒定住，然后火柱升起、整片炸开——先缠住或冻住再念最稳；V 积雷唤雨：天色压下来、暴雨六秒，雷一道道劈对手周围，落地前地上先亮圈；雨里的人「淋湿」，霜息一吹就冻，火很快熄；B 地爆天星：黑核飞到对手头顶，把周围的方块、石头连人一起拽上去裹成一颗球，困在球面上的人不停被挤，最后整颗球砸下来</span></li>
       <li><b>自由探索</b><span>没有对手，一座方块砌的村子随便拆：鼠标转视角（点一下画面锁定，Esc 暂停），准星在正中，瞄哪打哪。石头硬、木头脆还会着火，火顺着木头蔓延，下雨就灭；打掉承重的部分，上面整块塌下来。暂停菜单里能把村子重建</span></li>
       <li><b>演武</b><span>标题页点「演武」，青岚对赤枭照剧本打一场给你看：试探、弹反、火旋风、冻结融化，三种大术轮番上，Esc 或左下角退出</span></li>
       <li><b>手机</b><span>左下摇杆走路，右下按钮施法，自动瞄准；自由探索里在右半边拖动转视角</span></li>
     </ul>
-    <p class="credit">巫师 Animated Wizard（CC-BY 3.0）、剑客 Hooded Adventurer、刺客 Rogue、蛮族 Orc、枫树 Maple Trees（均 CC0）都出自 Quaternius</p>
+    <p class="credit">巫师 Animated Wizard（CC-BY 3.0）、剑客 Hooded Adventurer、刺客 Character Animated、蛮族 Orc、枫树 Maple Trees（均 CC0）都来自 poly.pizza</p>
     <div class="btns"><button data-go="${back}">知道了</button></div>`);
 }
 function showCard(html) { card.innerHTML = `<div class="panel">${html}</div>`; card.classList.add('show'); }
@@ -4614,7 +5106,8 @@ if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mut
 else if (Q.has('show')) startShow(); // ?show 直接进演武
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { fx, dust, debrisEmit, dbg: DBG, strike, shockWater, CLASSES, RIVALS, get playerCls() { return playerCls; }, set playerCls(v) { playerCls = v; }, setLooks, resetRound, LAKE, SEA, hgt, waterAt, waterDepth, ices, freezeWater, splash, meteorSplash, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
+function simMatch(pc, ri) { state = 'title'; paused = false; timeScale = 1; rivalIdx = ri; setLooks(pc); resetRound(); P.ai = makeAI(demoAI(pc)); E.ai = makeAI(RIVALS[ri].ai); P.pos.set(3, 0, 6); E.pos.set(-3, 0, -6); }
+window.__duel = { fx, dust, debrisEmit, dbg: DBG, strike, shockWater, CLASSES, RIVALS, traps, get miasma() { return miasma; }, elemHit, addPoison, startChant, simMatch, makeAI, demoAI, get playerCls() { return playerCls; }, set playerCls(v) { playerCls = v; }, setLooks, resetRound, LAKE, SEA, hgt, waterAt, waterDepth, ices, freezeWater, splash, meteorSplash, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
 </script>
 </body>
 </html>
