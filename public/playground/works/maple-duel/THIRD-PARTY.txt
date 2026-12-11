@@ -11,5 +11,20 @@ assets/maples.glb  「Maple Trees」 by Quaternius
   协议：CC0（公有领域，可随意使用）
   改动：树皮贴图缩到 512 并转成 JPG，去掉了树皮法线贴图，树叶贴图缩到 512
 
-assets/models.js 是上面两个文件的 base64 打包，由 tools/pack-assets.py 生成。
+assets/knight.glb  「Hooded Adventurer」（剑客用）
+  来源：https://poly.pizza/m/y9KWOVG21R
+  协议：CC0（公有领域，可随意使用）
+  改动：没改模型；衣服和饰边颜色在游戏里换色；圆盾是另外用代码做的
+
+assets/rogue.glb  「Character Animated」（刺客用）
+  来源：https://poly.pizza/m/DgOCW9ZCRJ
+  协议：CC0（公有领域，可随意使用）
+  改动：没改模型；衣服和饰边颜色在游戏里换色
+
+assets/orc.glb  「Orc」（蛮族用）
+  来源：https://poly.pizza/m/5vO2YJsPEf
+  协议：CC0（公有领域，可随意使用）
+  改动：没改模型；皮肤副色和饰边颜色在游戏里换色
+
+assets/models.js 是上面五个文件的 base64 打包，由 tools/pack-assets.py 生成。
 其余代码、着色器、音效、草、花、远山、天空都是原创。

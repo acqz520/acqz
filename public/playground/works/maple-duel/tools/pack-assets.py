@@ -12,7 +12,7 @@ import base64, json, os, struct, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ASSETS = os.path.join(HERE, '..', 'assets')
-MODELS = ['wizard', 'maples']
+MODELS = ['wizard', 'maples', 'knight', 'rogue', 'orc']
 # 每张贴图：(最长边, 格式)；None 表示换成 1x1 占位并去掉引用
 SHRINK = {
     'Wizard_Texture.png': (1024, 'jpeg'),
