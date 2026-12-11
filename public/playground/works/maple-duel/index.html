@@ -1450,10 +1450,10 @@ function firePillar(p, k = 1) {
 function updatePillars(dt) { for (let i = pillars.length - 1; i >= 0; i--) { const q = pillars[i]; q.t += dt; const k = q.t / q.life; q.m.scale.set(1 + k * .4, Math.min(1, k * 5), 1 + k * .4); q.m.position.y = q.h / 2 * q.m.scale.y; q.m.material.opacity = .95 * (1 - smooth(.35, 1, k)); if (k >= 1) { scene.remove(q.m); q.m.geometry.dispose(); q.m.material.dispose(); pillars.splice(i, 1); } } }
 // 爆炸的火球穹顶：一个球从地里鼓出来、变大变淡，再冒一股黑烟
 const domes = [];
-function fireDome(c, r) {
-  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0xff9a40, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .95 }));
+function fireDome(c, r, warm = false) {
+  const m = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: warm ? 0xc04010 : 0xff9a40, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .95 }));
   m.position.set(c.x, .2, c.z); m.scale.setScalar(.2); scene.add(m); domes.push({ m, t: 0, life: .55, r });
-  const m2 = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: 0xffe0a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .9 }));
+  const m2 = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: warm ? 0xff8a30 : 0xffe0a0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, opacity: .9 }));
   m2.position.set(c.x, .2, c.z); m2.scale.setScalar(.2); scene.add(m2); domes.push({ m: m2, t: 0, life: .32, r: r * .6 });
   for (let i = 0; i < 70; i++) { const a = rnd(6.28), rr = rnd(0, r * .6); dust.emit(c.x + Math.cos(a) * rr, rnd(.5, 2), c.z + Math.sin(a) * rr, Math.cos(a) * rnd(.5, 2), rnd(3, 7), Math.sin(a) * rnd(.5, 2), rnd(1.6, 2.8), .9, 3.2, i % 3 ? 0x2a1c16 : 0x6a4a3a, .55, 1.1, -.6); }
 }
@@ -1469,7 +1469,9 @@ function castArray(w, pos) {
   const land = () => {
     noQi = true; explode(c.clone().setY(.6), S.r, S.dmg, w, S.kb, 2.6); noQi = false;
     if (state === 'show') showSlow(.28, 1.5); // 演武里焚天阵炸开的一瞬放慢
-    fireDome(c, S.r); ringFx(c, S.r * 1.3, 0xff7030); scorch(c, S.r * .95); hitstop(.1); shake(.9, c); flash.intensity = 160; flashScreen(.28, 0xffc080);
+    fireDome(c, S.r, true); ringFx(c, S.r * 1.3, 0xff7030);
+    // 蘑菇云：一柱黑烟往上冲，顶上摊开
+    for (let i = 0; i < 60; i++) { const a = rnd(6.28), rr = rnd(0, 1.5), top = i > 36; dust.emit(c.x + Math.cos(a) * rr, rnd(.5, 2), c.z + Math.sin(a) * rr, Math.cos(a) * (top ? rnd(2, 5) : rnd(.2, 1)), top ? rnd(9, 13) : rnd(4, 12), Math.sin(a) * (top ? rnd(2, 5) : rnd(.2, 1)), rnd(2.8, 4.2), 1.6, top ? 6 : 4, i % 3 ? 0x1e1816 : 0x3a2e28, .8, top ? 1.1 : .8, -.2); } scorch(c, S.r * .95); hitstop(.1); shake(.9, c); flash.intensity = 160; flashScreen(.28, 0xffc080);
     for (let i = 0; i < 160; i++) { const a = rnd(6.28), r = rnd(0, S.r); fx.emit(c.x + Math.cos(a) * r, rnd(0, .5), c.z + Math.sin(a) * r, rnd(-1, 1), rnd(3, 10), rnd(-1, 1), rnd(.6, 1.3), rnd(.4, .9), .1, i % 3 ? 0xff7a28 : 0xffd070, 1, 1.2, -2); }
     for (let i = 0; i < 50; i++) { const a = rnd(6.28), r = rnd(0, S.r); dust.emit(c.x + Math.cos(a) * r, .3, c.z + Math.sin(a) * r, Math.cos(a) * rnd(1, 4), rnd(1, 4), Math.sin(a) * rnd(1, 4), rnd(1, 2), .6, 2.4, 0x4a3028, .5, 1.5, -.3); }
     sfx.arrayBoom(c);
@@ -1479,7 +1481,8 @@ function castArray(w, pos) {
 }
 // 小陨石落地：一团火鼓起来、火星四溅、焦痕
 function meteorHit(hit, r) {
-  fireDome(hit, r); ringFx(hit, r * 1.3, 0xffb060); if (hit.y < .3) scorch(hit, r * .7);
+  fireDome(hit, r * .7, true);
+  for (let i = 0; i < 16; i++) dust.emit(hit.x + rnd(-.6, .6), hit.y + rnd(.5, 1.5), hit.z + rnd(-.6, .6), rnd(-.8, .8), rnd(2.5, 6), rnd(-.8, .8), rnd(2, 3.4), 1, 3.4, i % 2 ? 0x1e1816 : 0x2e2622, .75, 1.3, -.4); ringFx(hit, r * 1.3, 0xffb060); if (hit.y < .3) scorch(hit, r * .7);
   for (let i = 0; i < 26; i++) fx.emit(hit.x, hit.y + .2, hit.z, rnd(-5, 5), rnd(2, 8), rnd(-5, 5), rnd(.4, .9), .5, .08, i % 2 ? 0xff7a28 : 0xffd080, 1, 1.5, -4);
   for (let i = 0; i < 10; i++) dust.emit(hit.x, hit.y + .3, hit.z, rnd(-2, 2), rnd(1, 3), rnd(-2, 2), rnd(1, 1.8), .6, 2.2, 0x3a2a24, .4, 1.2, -.3);
   flash.position.set(hit.x, hit.y + 2, hit.z); flash.color.set(0xff8a30); flash.intensity = Math.max(flash.intensity, 70);
@@ -2292,29 +2295,119 @@ function updateStaffCircle(w, g, dt, k, pulse) {
   c.scale.setScalar(1.25 + k * .45 + Math.sin(k * 40) * .04);
 }
 
-// 陨石：从高空砸向落点的火球，带长火舌和烟；落地回调里做爆炸和伤害
+// 陨石：从高空砸向落点的一块岩石。本体是被噪声捏得坑坑洼洼的石头，边飞边翻滚；
+// 迎着气流的那面烧到白热、往后退成橙红再到焦黑，裂缝里透出岩浆光；前面裹一层烧蚀的等离子壳，
+// 后面拖一条由白到红的火尾、一路掉火星，再留下一道久久不散、慢慢变粗的黑烟。落地回调里做爆炸和伤害
+const METEOR_GEOS = (() => {
+  const out = [];
+  for (let k = 0; k < 3; k++) {
+    const g = new THREE.IcosahedronGeometry(1, 4), p = g.attributes.position, v = new V3();
+    const dents = Array.from({ length: 7 }, () => [new V3(rnd(-1, 1), rnd(-1, 1), rnd(-1, 1)).normalize(), rnd(.86, .95), rnd(.08, .16)]);
+    const ph = Array.from({ length: 9 }, () => rnd(6.28)), sq = new V3(rnd(.8, 1.15), rnd(.75, .95), rnd(.9, 1.2));
+    // 同一个顶点在 Icosahedron 的非索引几何里会出现好几次，按方向算偏移，接缝处才对得上
+    for (let i = 0; i < p.count; i++) {
+      v.fromBufferAttribute(p, i).normalize();
+      let d = 1 + .13 * Math.sin(v.x * 2.3 + ph[0]) * Math.sin(v.y * 2.1 + ph[1]) + .09 * Math.sin(v.z * 3.7 + ph[2]) * Math.sin(v.x * 3.1 + ph[3])
+        + .05 * Math.sin(v.y * 7.3 + ph[4]) * Math.sin(v.z * 6.1 + ph[5]) + .03 * Math.sin(v.x * 13 + ph[6]) * Math.sin(v.y * 11 + ph[7]) * Math.sin(v.z * 12 + ph[8]);
+      for (const [c, th, dep] of dents) { const q = v.dot(c); if (q > th) { const u = (q - th) / (1 - th); d -= dep * Math.sin(u * Math.PI * .5); } }
+      v.multiplyScalar(d).multiply(sq); p.setXYZ(i, v.x, v.y, v.z);
+    }
+    g.computeVertexNormals(); out.push(g);
+  }
+  return out;
+})();
+// 岩石：世界空间的法线对着飞行方向越正越烫
+const METEOR_ROCK_MAT = new THREE.ShaderMaterial({
+  uniforms: { uTime: clockU, uSun: { value: SUN_DIR } },
+  vertexShader: `varying vec3 vN,vP,vO; void main(){ vO=position; vec4 wp=modelMatrix*vec4(position,1.); vP=wp.xyz; vN=normalize(mat3(modelMatrix)*normal); gl_Position=projectionMatrix*viewMatrix*wp; }`,
+  fragmentShader: `uniform float uTime; uniform vec3 uSun,uDir; uniform float uHeat; varying vec3 vN,vP,vO; ${NOISE_GLSL}
+    void main(){ vec3 N=normalize(vN), V=normalize(cameraPosition-vP);
+      float front=dot(N,uDir);                                        // 1 = 正对着气流
+      float n=fbm3(vO*3.2), r=1.-abs(fbm3(vO*2.1+7.3)*2.-1.);           // r 的脊就是裂缝
+      vec3 rock=mix(vec3(.05,.042,.038),vec3(.16,.13,.11),n)*(.35+.75*max(dot(N,uSun),0.))+vec3(.03,.025,.03)*(N.y*.5+.5);
+      float heat=smoothstep(.1,.95,front+(n-.5)*.4)*uHeat;
+      vec3 c=mix(rock,fireRamp(heat)*1.9,smoothstep(.05,.45,heat));
+      float crack=smoothstep(.9,.985,r)*(.55+.45*sin(uTime*7.+n*20.));
+      c+=vec3(1.6,.42,.08)*crack*(1.-smoothstep(.4,.9,heat));          // 背风面的裂缝透岩浆光
+      c+=vec3(1.,.35,.08)*pow(1.-max(dot(N,V),0.),3.)*.6*uHeat;         // 轮廓一圈红热
+      gl_FragColor=vec4(c,1.);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment> }`,
+});
+METEOR_ROCK_MAT.uniforms.uDir = { value: new V3(0, -1, 0) }; METEOR_ROCK_MAT.uniforms.uHeat = { value: 1 };
+// 每颗陨石一份材质（同一个着色器程序），各自的飞行方向和热度才不会互相串
+function meteorRockMat(dir, heat) { const m = METEOR_ROCK_MAT.clone(); m.uniforms.uTime = clockU; m.uniforms.uSun = { value: SUN_DIR }; m.uniforms.uDir = { value: dir }; m.uniforms.uHeat = { value: heat }; return m; }
+// 烧蚀壳：比石头大一圈，只在迎风半边亮，边缘被噪声撕碎往后卷
+function meteorSheathMat() {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.FrontSide,
+    uniforms: { uTime: clockU, uDir: { value: new V3(0, -1, 0) }, uSeed: { value: rnd(100) } },
+    vertexShader: `uniform float uTime,uSeed; uniform vec3 uDir; varying vec3 vN,vP; varying float vF; ${NOISE_GLSL}
+      void main(){ vec3 Nw=normalize(mat3(modelMatrix)*normal); float f=dot(Nw,uDir); vF=f;
+        vec3 p=position*(1.+max(0.,-f)*.9);                            // 背面往后拉长，像被气流吹开的火焰包
+        vec4 wp=modelMatrix*vec4(p,1.); wp.xyz+=uDir*(-max(0.,-f))*0.; vP=wp.xyz; vN=Nw; gl_Position=projectionMatrix*viewMatrix*wp; }`,
+    fragmentShader: `uniform float uTime,uSeed; uniform vec3 uDir; varying vec3 vN,vP; varying float vF; ${NOISE_GLSL}
+      void main(){ vec3 V=normalize(cameraPosition-vP); float fr=1.-abs(dot(normalize(vN),V));
+        float n=fbm3(vP*1.6+uDir*uTime*14.+uSeed);
+        float a=smoothstep(.05,.85,vF+(n-.5)*.7)*(.25+fr*.8);
+        vec3 c=mix(vec3(1.,.3,.04),vec3(1.2,.8,.4),smoothstep(.3,.95,vF+(n-.5)*.4));
+        gl_FragColor=vec4(c*a*.6,a);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment> }`,
+  });
+}
+PINNED.push(METEOR_ROCK_MAT);
+function makeMeteor(r, heat) {
+  const g = new THREE.Group();
+  const dir = new V3(0, -1, 0), rock = new THREE.Mesh(METEOR_GEOS[Math.floor(Math.random() * 3)], meteorRockMat(dir, heat)); rock.scale.setScalar(r); rock.castShadow = true;
+  const sheath = new THREE.Mesh(FIRE_CORE_GEO, meteorSheathMat()); sheath.scale.setScalar(r * 1.16); sheath.renderOrder = 3;
+  const tail = new THREE.Mesh(TAIL_GEO, fireTailMat()); tail.material.blending = THREE.NormalBlending; tail.material.premultipliedAlpha = true; // 白天的天很亮，加色的火尾会变成一道淡光柱；改成实打实盖在天上的火
+  tail.scale.set(r * .8, r * .8, r * 6); tail.material.uniforms.uLen.value = r * 6; tail.material.uniforms.uHeat.value = heat * 1.25; tail.renderOrder = 3;
+  const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: GLOW, color: 0xff8a40, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: .35 }));
+  halo.scale.setScalar(r * 4);
+  // 烧蚀壳在白天看着像个玻璃泡，先不显示，迎风面的白热交给岩石自己
+  sheath.visible = false; g.add(rock, sheath, tail, halo); g.userData = { rock, sheath, tail, halo, dir, spin: new V3(rnd(-6, 6), rnd(-6, 6), rnd(-6, 6)) };
+  return g;
+}
 const meteors = [];
 function meteor(target, r, speed, onLand, heat = 1, away = null) {
   const from = target.clone().add(new V3(rnd(-5, 5), 30, rnd(-5, 5))); if (away) from.addScaledVector(away, 14);
-  const g = makeFireball(r, heat); g.position.copy(from); scene.add(g);
+  const g = makeMeteor(r, heat); g.position.copy(from); scene.add(g);
   const vel = target.clone().sub(from).normalize().multiplyScalar(speed);
-  aimFireball(g, vel);
+  g.userData.dir.copy(vel).normalize(); g.userData.sheath.material.uniforms.uDir.value.copy(g.userData.dir);
+  g.userData.tail.quaternion.setFromUnitVectors(_fz, g.userData.dir);
   meteors.push({ g, pos: from.clone(), vel, target: target.clone(), r, onLand, em: 0, t: 0 });
 }
+const METEOR_SMOKE = [0x1c1816, 0x2a2420, 0x3a302a];
 function stepMeteors(dt) {
   for (let i = meteors.length - 1; i >= 0; i--) { const M = meteors[i]; M.t += dt;
     const before = M.pos.y; M.pos.addScaledVector(M.vel, dt); M.g.position.copy(M.pos);
-    M.em += dt; while (M.em > 1 / 45) { M.em -= 1 / 45;
-      // 拖尾：小火苗（别大，大了叠在一起就是一团白）、一长条黑烟、火星
-      fx.emit(M.pos.x + rnd(-M.r, M.r) * .5, M.pos.y + rnd(-M.r, M.r) * .5, M.pos.z + rnd(-M.r, M.r) * .5, rnd(-1, 1), rnd(-.5, 1.5), rnd(-1, 1), rnd(.25, .5), M.r * .8, M.r * .15, Math.random() < .5 ? 0xff5a18 : 0xffb040, .5, 2, -1);
-      if (Math.random() < .7) dust.emit(M.pos.x, M.pos.y, M.pos.z, rnd(-.6, .6), rnd(.2, 1), rnd(-.6, .6), rnd(1.4, 2.4), M.r * 1.2, M.r * 4.5, 0x3a2e2a, .4, .8, -.2);
-      if (Math.random() < .3) fx.emit(M.pos.x, M.pos.y, M.pos.z, rnd(-3, 3), rnd(-2, 3), rnd(-3, 3), rnd(.5, 1.2), .12, .03, 0xffd080, 1, 1.5, 5); }
+    const U = M.g.userData; U.rock.rotation.x += U.spin.x * dt; U.rock.rotation.y += U.spin.y * dt; U.rock.rotation.z += U.spin.z * dt;
+    U.halo.material.opacity = .28 + Math.random() * .14;
+    M.em += dt; const step = 1 / 160;
+    while (M.em > step) { M.em -= step; const back = M.r * rnd(.6, 1.4), px = M.pos.x - U.dir.x * back, py = M.pos.y - U.dir.y * back, pz = M.pos.z - U.dir.z * back;
+      // 拖尾：贴着石头的白热火苗、往后剥落的火星和小碎块、一长条慢慢胀开的黑烟（留在空中好几秒）
+      fx.emit(px + rnd(-.3, .3) * M.r, py + rnd(-.3, .3) * M.r, pz + rnd(-.3, .3) * M.r, rnd(-1, 1), rnd(-.5, 1), rnd(-1, 1), rnd(.12, .25), M.r * 1.1, M.r * .3, Math.random() < .5 ? 0xffd080 : 0xff7a28, .7, 2, -1);
+      if (Math.random() < .5) fx.emit(px, py, pz, rnd(-4, 4) - U.dir.x * 6, rnd(-2, 4), rnd(-4, 4) - U.dir.z * 6, rnd(.4, 1.1), .1 + M.r * .06, .02, Math.random() < .5 ? 0xffe0a0 : 0xff9040, 1, 1.2, 9);
+      if (Math.random() < .85) { const sb = M.r * rnd(1.5, 3); for (let k = 0; k < 2; k++) dust.emit(M.pos.x - U.dir.x * sb + rnd(-.4, .4) * M.r, M.pos.y - U.dir.y * sb, M.pos.z - U.dir.z * sb + rnd(-.4, .4) * M.r, rnd(-.3, .3), rnd(.1, .6), rnd(-.3, .3), rnd(2.6, 4.6), M.r * 3, M.r * 8.5, METEOR_SMOKE[Math.floor(Math.random() * 3)], .68, 1.4, -.25); }
+    }
     const ground = village.built ? topAt(M.pos.x, M.pos.z) : hgt(M.pos.x, M.pos.z);
     if (M.pos.y <= ground + M.r * .5 || (village.built && voxelRay(_c.set(M.pos.x, before, M.pos.z), M.pos))) {
       scene.remove(M.g); M.g.traverse(o => { if (o.material && !PINNED.includes(o.material)) o.material.dispose(); });
-      meteors.splice(i, 1); M.onLand(M.pos.clone().setY(Math.max(ground, M.pos.y)));
+      meteors.splice(i, 1); const hit = M.pos.clone().setY(Math.max(ground, M.pos.y)); meteorImpact(hit, M.r, U.dir); M.onLand(hit);
     }
   }
+}
+// 落地共有的那一下：石头炸成碎块往外崩（还红着，慢慢冷成黑）、尘土贴地推出一圈冲击波、溅起一柱土
+const _rockHot = new THREE.Color(0xd8501c), _rockCold = new THREE.Color(0x2e2622);
+function meteorImpact(hit, r, dir) {
+  const n = Math.round(4 + r * 12);
+  for (let i = 0; i < n; i++) { const a = rnd(6.28), sp = rnd(4, 11) * (.7 + r * .3), up = rnd(4, 12);
+    debrisEmit(hit.x + rnd(-.3, .3), hit.y + .4, hit.z + rnd(-.3, .3), Math.cos(a) * sp + dir.x * 4, up, Math.sin(a) * sp + dir.z * 4, (Math.random() < .15 ? _rockHot : _rockCold).clone().lerp(_rockCold, rnd(.2, .5)), rnd(.1, .26) * (.6 + r * .4), rnd(2, 3.5)); }
+  const m = Math.round(26 + r * 30);
+  for (let i = 0; i < m; i++) { const a = i / m * 6.283 + rnd(.2), sp = rnd(7, 13) * (.6 + r * .35);
+    dust.emit(hit.x + Math.cos(a) * r * .6, .25, hit.z + Math.sin(a) * r * .6, Math.cos(a) * sp, rnd(.2, 1.2), Math.sin(a) * sp, rnd(1.2, 2.2), .8 + r * .4, 2.6 + r * 1.6, i % 2 ? 0x8a7458 : 0x6a5a48, .55, 2.6, -.1); }
+  for (let i = 0; i < 14 + r * 10; i++) dust.emit(hit.x + rnd(-.5, .5), hit.y + .5, hit.z + rnd(-.5, .5), rnd(-2, 2) - dir.x * 3, rnd(6, 14) * (.6 + r * .3), rnd(-2, 2) - dir.z * 3, rnd(1.2, 2), .6, 2 + r, 0x5a4a3c, .6, 1.6, 7);
 }
 
 /* ============================================================ 大术：地爆天星 */
@@ -3788,7 +3881,7 @@ function warmUp() {
   for (const mat in MATS) { const m = new THREE.InstancedMesh(GEO.cube, blockMaterial(mat), 1); m.setColorAt(0, new THREE.Color(0xffffff)); m.setMatrixAt(0, new THREE.Matrix4()); add(m); }
   const d = new THREE.InstancedMesh(GEO.cube, debris.mesh.material, 1); d.setColorAt(0, new THREE.Color(0xffffff)); d.setMatrixAt(0, new THREE.Matrix4()); add(d);
   // 火球、乌云、雷电
-  add(makeFireball(.5)); add(makeCloudMesh()); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
+  add(makeFireball(.5)); add(makeMeteor(.5, 1)); add(makeCloudMesh()); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
   // 巫师身上平时藏着的东西（护盾、冰壳、藤缚、光球）也各画一遍
   if (P) P.m.root.traverse(o => { if (!o.material || o.isSprite) return; add(new THREE.Mesh(o.geometry, o.material)); });
   g.traverse(o => { if (o.material) PINNED.push(o.material); });
@@ -3835,7 +3928,7 @@ if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mut
 else if (Q.has('show')) startShow(); // ?show 直接进演武
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
+window.__duel = { fx, dust, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
 </script>
 </body>
 </html>
