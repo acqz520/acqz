@@ -20,15 +20,17 @@
   - 元素反应：ELEM（灼烧时长和每秒伤害、融化倍率、碎冰和过载的额外伤害）；反应的规则都在 elemHit，旋风在 spawnGale / stepGale
   - 大术：SPELL.array / SPELL.storm（吟唱时长 chant、半径 r、伤害 dmg、雷的频率 rate 和警告时长 warn），气的涨法在 QI；
     吟唱流程 startChant / breakChant / finishChant，焚天阵 castArray，雷雨 castStorm / stepStorm / strike，地爆天星 castTensei / stepTensei / landTensei，天色 updateWeather，雨 buildRain
-  - 自由探索：村子图纸在 buildVillage（house / tower / gate / pen / crates / logs / well / lantern），料的血量和颜色在 MATS、形状在 GEO / GEOS、贴图在 TEX；
+  - 自由探索：村子图纸在 buildVillage（house / tower / gate / pen / crates / logs / well / lantern / pier 栈桥），料的血量和颜色在 MATS、形状在 GEO / GEOS、贴图在 TEX；
     打方块 hitBlock / blastBlocks，枫树 treeHit / blastTrees / toppleTree / stepTrees，
     支撑和坍塌 checkSupport / dropBlocks / stepChunks（SUPPORT 是横向最多撑几格），火 ignite / stepFires，人和方块碰撞 collideBlocks，视角 freeCamera
+  - 水：湖的位置和水面高度在 LAKE，海的高度和方向在 SEA（地形在 hgt 里挖湖盆、切海岸，远山在 RIDGES 里朝海那面沉下去）；水面着色器 waterMaterial（深浅、反射天色、落日光路、暴雨涟漪），高度图 hgtTexture；
+    涉水和游泳在 stepWizard 的「水里」一段，法术落水 waterHit，霜息结冰 freezeWater / iceUnder / meltIce，溅水 splash、蒸汽 steamAt、陨石落水 meteorSplash
   - 身法：SPELL.move（跑速、闪身速度和时长、跳跃）；HP_MAX、MANA_MAX、MANA_REGEN
   - 对手：RIVALS（名字、头衔、台词、配色，ai 里是反应时间 react、举盾概率 ward、闪避概率 dodge、弹反概率 parry、
     预判 lead、瞄准误差 err、出手频率 rate、火球最多蓄几成 maxCharge、会用的法术 spells、喜欢的距离 want）；WINS_NEEDED 几局制
   - 你的配色：PLAYER_LOOK；对手的大脑：aiIntent
   - 演武：剧本在 showScript（[秒, 动作]），出招 SH、镜头 shot / showCamera、字幕 cap、慢动作 SHOW_SLOW / showSlow、看招反应 showReact
-  - 场景：buildWorld（地形 hgt、草 makeGrassMaterial / tuftGeometry、花 flowerGeometry、枫树 placeMaples、芒草、石头、远山 RIDGES、符文圈）；
+  - 场景：buildWorld（地形 hgt、草 makeGrassMaterial / tuftGeometry、花 flowerGeometry、枫树 placeMaples、芒草、石头、远山 RIDGES、符文圈、水 buildWater）；
     天空颜色在 SKY；树叶颜色在 buildWorld 的 TPAL；落叶 leaves；光线 sun / hemi
   - 特效在「特效：火、雷、云、法阵」一节：火球 makeFireball（噪声球核 + 火舌锥）、雷电 lightning（中点位移 + 分叉的面向镜头亮带）、乌云 cloudAt（体积云：圆柱里沿视线步进 3D 噪声，cloudFlicker 是云中闪）、杖上法阵 staffCircle、陨石 meteor；烟尘粒子 dust 用 smokeTexture 的带法线烟团贴图打光
   - 画面：后期在「后期」一节（泛光 bloom、调色 grade：冷暖分色、暗角、颗粒）；QUALITY 是画质档位（只调像素比，抗锯齿是调色 pass 里的 FXAA），帧率低时自动降档；warmUp 在标题时预编译法术 shader
@@ -385,7 +387,21 @@ function hash2(x, y) { let h = (Math.imul(x | 0, 374761393) + Math.imul(y | 0, 6
 function vnoise(x, y) { const xi = Math.floor(x), yi = Math.floor(y), xf = x - xi, yf = y - yi, u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf);
   return lerp(lerp(hash2(xi, yi), hash2(xi + 1, yi), u), lerp(hash2(xi, yi + 1), hash2(xi + 1, yi + 1), u), v); }
 function fbm(x, y) { let s = 0, a = .5, f = 1; for (let i = 0; i < 4; i++) { s += a * vnoise(x * f, y * f); f *= 2.03; a *= .5; } return s; }
-function hgt(x, z) { const r = Math.hypot(x, z); return smooth(29, 75, r) * (fbm(x * .018 + 3, z * .018 - 7) * 15 - 2.5) + smooth(95, 210, r) * 16; }
+// 水：村子西北有一个湖（自由探索能走到），朝落日那一面高原断掉、下面是海（只远远看得见）
+const LAKE = { x: -30, z: -30, r: 11.5, y: -.35 }; // 湖心、大致半径、水面高度
+const SEA = { y: -6, ax: .72, az: -.66 }; // 海面高度、海在哪个方向（和太阳同向，水面上有一道落日的光路）
+function lakeD(x, z) { return Math.hypot(x - LAKE.x, z - LAKE.z) * (1 + (fbm(x * .06 + 11, z * .06 + 5) - .5) * .7); } // 离湖心的距离，用噪声扭一下让湖岸不圆
+function hgt(x, z) {
+  const r = Math.hypot(x, z);
+  let h = smooth(29, 75, r) * (fbm(x * .018 + 3, z * .018 - 7) * 15 - 2.5) + smooth(95, 210, r) * 16;
+  const ld = lakeD(x, z);
+  if (ld < LAKE.r + 7) { const k = smooth(LAKE.r + 7, LAKE.r - 4, ld); h = h * (1 - k * .85) - k * 4; } // 湖盆：岸边压平，湖心低到水面下 3 米多
+  if (r > 38) { const k = smooth(.42, .88, (x * SEA.ax + z * SEA.az) / r) * smooth(40, 105, r); if (k > 0) h = lerp(h, -9.5 + fbm(x * .03, z * .03) * 3, k); } // 海岸：这一面的高原从 40 米外一路斜下去，90 米左右没进海里；站在场地边上就看得见海
+  return h;
+}
+// 这一点上方的水面高度；不在水边是 -Infinity。waterDepth 是水深，不在水里为负
+function waterAt(x, z) { if (lakeD(x, z) < LAKE.r + 7) return LAKE.y; const r = Math.hypot(x, z); return r > 38 && (x * SEA.ax + z * SEA.az) / r > .42 ? SEA.y : -Infinity; }
+function waterDepth(x, z) { const wy = waterAt(x, z); return wy === -Infinity ? -1 : wy - hgt(x, z); }
 const rgb = hex => [((hex >> 16) & 255) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255];
 const store = {
   get() { try { return JSON.parse(localStorage.getItem('maple-duel-best') || '{}'); } catch (e) { return {}; } },
@@ -761,7 +777,7 @@ function makeGrassMaterial(base, tipA, tipB, tipC, lean = 1, flower = false) {
 // 撒一片东西：按方位切成 sectors 个扇区，每个扇区一个 InstancedMesh 带自己的包围球，镜头背后的扇区就不画了（草是帧时间里最大的单项，整圈全画要 4ms）
 function scatterInstanced(geo, mat, count, place, sectors = 8) {
   const items = [];
-  for (let i = 0; i < count * 3 && items.length < count; i++) { const r = place(); if (r) items.push(r); }
+  for (let i = 0; i < count * 3 && items.length < count; i++) { const r = place(); if (!r) continue; r.y = hgt(r.x, r.z); if (r.y > waterAt(r.x, r.z) + .15) items.push(r); } // 水里不长草
   const buckets = Array.from({ length: sectors }, () => []);
   for (const r of items) buckets[Math.floor((Math.atan2(r.z, r.x) / 6.2832 + .5) * sectors) % sectors].push(r);
   const group = new THREE.Group(), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), sc = new V3(), p = new V3(), cc = new THREE.Color();
@@ -769,7 +785,7 @@ function scatterInstanced(geo, mat, count, place, sectors = 8) {
     if (!list.length) continue;
     const g = geo.clone(), n = list.length, rand = new Float32Array(n), cols = new Float32Array(n * 3), mesh = new THREE.InstancedMesh(g, mat, n);
     list.forEach((r, i) => {
-      p.set(r.x, hgt(r.x, r.z) - .02, r.z); e.set(rnd(-.12, .12), rnd(6.28), rnd(-.12, .12)); q.setFromEuler(e);
+      p.set(r.x, r.y - .02, r.z); e.set(rnd(-.12, .12), rnd(6.28), rnd(-.12, .12)); q.setFromEuler(e);
       sc.set(r.w, r.h, r.w); m.compose(p, q, sc); mesh.setMatrixAt(i, m); rand[i] = Math.random();
       if (r.c !== undefined) { cc.setHex(r.c); cols[i * 3] = cc.r; cols[i * 3 + 1] = cc.g; cols[i * 3 + 2] = cc.b; }
     });
@@ -812,14 +828,18 @@ function buildWorld() {
   buildSky();
   const rng = mulberry(20261210);
   // 地面
-  const gg = new THREE.PlaneGeometry(560, 560, 230, 230); gg.rotateX(-Math.PI / 2);
+  const gg = new THREE.PlaneGeometry(560, 560, 320, 320); gg.rotateX(-Math.PI / 2);
   const gp = gg.attributes.position, gc = new Float32Array(gp.count * 3);
   const cOl = new THREE.Color(0x5a5326), cAm = new THREE.Color(0x8c6c30), cRu = new THREE.Color(0x70401f), cEa = new THREE.Color(0x6c5536), c = new THREE.Color();
+  const cMud = new THREE.Color(0x4a4630), cSand = new THREE.Color(0xb09a74);
   for (let i = 0; i < gp.count; i++) {
     const x = gp.getX(i), z = gp.getZ(i), y = hgt(x, z); gp.setY(i, y);
     const n = fbm(x * .045, z * .045), m = fbm(x * .16 + 9, z * .16 - 4), r = Math.hypot(x, z);
     c.copy(cOl).lerp(cAm, smooth(.32, .62, n)).lerp(cRu, smooth(.62, .8, m) * .55);
     c.lerp(cEa, (1 - smooth(4, ARENA_R + 3, r)) * .22 + smooth(.55, .75, m) * (1 - smooth(ARENA_R, ARENA_R + 6, r)) * .15);
+    // 水边：湖底和湖岸是湿泥，海岸是一道沙滩
+    const wy = waterAt(x, z);
+    if (wy === LAKE.y) c.lerp(cMud, smooth(1.2, -.4, y - wy) * .85); else if (wy === SEA.y) c.lerp(cSand, smooth(3.5, 1.5, y - wy) * smooth(-2.5, -.5, y - wy) * .9 + smooth(-.5, -3, y - wy) * .5);
     gc[i * 3] = c.r; gc[i * 3 + 1] = c.g; gc[i * 3 + 2] = c.b;
   }
   gg.setAttribute('color', new THREE.BufferAttribute(gc, 3)); gg.computeVertexNormals();
@@ -873,7 +893,7 @@ function buildWorld() {
   const placed = [], trees = [];
   const PAL = [0xd2401f, 0xe5652a, 0xf09a2e, 0xb0262a, 0xeec14a, 0xc8581f];
   const TPAL = [0xff5a2a, 0xff7a2e, 0xffa83a, 0xe8302a, 0xffcc4a, 0xff6838, 0xd62a22];
-  const spot = (r0, r1, minD, tries) => { for (let k = 0; k < tries; k++) { const a = rng() * 6.28, r = r0 + Math.pow(rng(), .8) * (r1 - r0), x = Math.cos(a) * r, z = Math.sin(a) * r; if (placed.every(p => Math.hypot(p[0] - x, p[1] - z) > minD)) { placed.push([x, z]); return [x, z]; } } return null; };
+  const spot = (r0, r1, minD, tries) => { for (let k = 0; k < tries; k++) { const a = rng() * 6.28, r = r0 + Math.pow(rng(), .8) * (r1 - r0), x = Math.cos(a) * r, z = Math.sin(a) * r; if (hgt(x, z) < waterAt(x, z) + .5) continue; if (placed.every(p => Math.hypot(p[0] - x, p[1] - z) > minD)) { placed.push([x, z]); return [x, z]; } } return null; };
   const tc = () => TPAL[Math.floor(rng() * TPAL.length)];
   const BIG = [0, 1, 2, 3];
   for (let i = 0; i < 18; i++) { const p = spot(35, 43, 8, 30); if (p) trees.push({ x: p[0], z: p[1], v: BIG[Math.floor(rng() * 4)], s: 1.15 + rng() * .45, rot: rng() * 6.28, c: tc(), sink: 0 }); }
@@ -902,7 +922,7 @@ function buildWorld() {
     for (let i = 0; i <= N; i++) {
       const a = i / N * 6.2832, ca = Math.cos(a), sa = Math.sin(a);
       let h = 0, amp = 1, fq = R.f; for (let k = 0; k < 5; k++) { const n = fbm(ca * fq + li * 9 + 3, sa * fq - li * 5); h += amp * (1 - Math.abs(n * 2 - 1)); amp *= .5; fq *= 2.1; }
-      const top = R.h * .3 + h * R.amp * .55;
+      const top = lerp(R.h * .3 + h * R.amp * .55, -12, smooth(.4, .8, ca * SEA.ax + sa * SEA.az)); // 朝海那一面的山脊沉到海面下，露出海平线
       pos.push(ca * R.r, -10, sa * R.r, ca * R.r, top, sa * R.r); uv.push(i / N, 0, i / N, 1);
       if (i < N) { const k = i * 2; idx.push(k, k + 2, k + 1, k + 1, k + 2, k + 3); }
     }
@@ -961,6 +981,74 @@ function buildWorld() {
   // 光尘
   world.moteT = 0;
   buildRain();
+  buildWater();
+}
+// 水面：湖和海共用一个着色器。水深 = 水面高度 − 地面高度，地面高度从一张预先烤好的高度图里读，浅处透出湖底、岸边一圈白沫；
+// 法线是三层滚动的噪声，反射的是天空的颜色（照抄天空那套公式），太阳方向上一片碎亮的光；暴雨时变灰、浪变大、水面上一圈圈雨点的涟漪。
+// 海的远处按距离淡进雾和天边。水面排在所有透明物之前画，溅起的水珠、火光才能盖在水上
+const WATER_U = { fog: { value: new THREE.Vector2(50, 200) }, hgt: null, mats: [] };
+function hgtTexture() {
+  const N = 384, data = new Uint16Array(N * N);
+  for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) data[j * N + i] = THREE.DataUtils.toHalfFloat(hgt(-280 + (i + .5) / N * 560, -280 + (j + .5) / N * 560));
+  const t = new THREE.DataTexture(data, N, N, THREE.RedFormat, THREE.HalfFloatType); t.magFilter = t.minFilter = THREE.LinearFilter; t.needsUpdate = true; return t;
+}
+function waterMaterial(sea) {
+  const S = world.sky.material.uniforms;
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false,
+    uniforms: { uHgt: { value: WATER_U.hgt }, uLevel: { value: sea ? SEA.y : LAKE.y }, uSea: { value: sea ? 1 : 0 }, uTime: clockU, uStorm: S.uStorm, uSun: { value: SUN_DIR }, uSunCol: S.uSunCol, uTop: S.uTop, uMid: S.uMid, uHor: S.uHor, uFogCol: { value: scene.fog.color }, uFog: WATER_U.fog },
+    vertexShader: `varying vec3 vW; void main(){ vec4 wp=modelMatrix*vec4(position,1.); vW=wp.xyz; gl_Position=projectionMatrix*viewMatrix*wp; }`,
+    fragmentShader: `uniform sampler2D uHgt; uniform float uLevel,uSea,uTime,uStorm; uniform vec3 uSun,uSunCol,uTop,uMid,uHor,uFogCol; uniform vec2 uFog; varying vec3 vW;
+      float h21(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+      float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x),mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x),f.y); }
+      float waves(vec2 p, float det){ float t=uTime, s=uSea>.5?.45:1.;
+        return n2(p*.8*s+vec2(t*.22,t*.09))*.5+n2(p*2.1*s+vec2(-t*.3,t*.17)+3.)*.3+n2(p*5.3*s+vec2(t*.45,-t*.35)+7.)*.2*det; }
+      float rain(vec2 p){ float a=0.;
+        for(int k=0;k<2;k++){ vec2 q=p*1.4+float(k)*vec2(3.7,1.3); vec2 i=floor(q), f=fract(q)-.5;
+          float ph=fract(uTime*1.6+h21(i+float(k)*31.)); vec2 c=(vec2(h21(i+7.),h21(i+13.))-.5)*.6;
+          float d=length(f-c), rr=ph*.5; a+=sin((d-rr)*40.)*exp(-ph*3.5)*smoothstep(.09,0.,abs(d-rr)-.03)*(1.-ph); }
+        return a; }
+      vec3 skyCol(vec3 d){ float h=d.y; vec3 col=mix(uHor,uMid,smoothstep(-.01,.24,h)); col=mix(col,uTop,smoothstep(.22,.8,h));
+        float s=max(dot(d,uSun),0.); col+=uSunCol*(pow(s,5.)*.45+pow(s,48.)*.7);
+        if(uStorm>0.){ vec3 sc=mix(vec3(.13,.15,.2),vec3(.3,.33,.4),smoothstep(-.05,.45,h)); col=mix(col,sc,uStorm); }
+        return col; }
+      void main(){
+        vec2 p=vW.xz; float terr=texture2D(uHgt,(p+280.)/560.).r; float depth=uLevel-terr;
+        if(depth<=0.) discard;
+        float dist=distance(cameraPosition,vW), det=1.-smoothstep(30.,160.,dist);
+        float e=.15, h0=waves(p,det), hx=waves(p+vec2(e,0.),det), hz=waves(p+vec2(0.,e),det);
+        float amp=(uSea>.5?.55:.17)*(1.+uStorm*1.3)*mix(1.,.45,smoothstep(40.,400.,dist));
+        vec2 g=vec2(hx-h0,hz-h0)/e*amp;
+        if(uStorm>0.){ float r0=rain(p), rx=rain(p+vec2(.05,0.)), rz=rain(p+vec2(0.,.05)); g+=vec2(rx-r0,rz-r0)*.5*uStorm*det; }
+        vec3 n=normalize(vec3(-g.x,1.,-g.y));
+        vec3 V=normalize(cameraPosition-vW); vec3 R=reflect(-V,n); R.y=abs(R.y)+.02;
+        vec3 sky=skyCol(normalize(R))*.85;
+        float fres=.03+.8*pow(1.-max(dot(n,V),0.),5.);
+        vec3 deep=mix(vec3(.04,.1,.12),vec3(.07,.09,.11),uStorm), shal=mix(vec3(.22,.3,.2),vec3(.16,.19,.19),uStorm);
+        float dk=1.-exp(-depth*(uSea>.5?.35:.8));
+        vec3 body=mix(shal,deep,dk)*mix(1.,.5,uStorm);
+        float alpha=mix(.3,.92,dk);
+        vec3 col=mix(body,sky,fres); alpha=mix(alpha,1.,fres);
+        vec3 H=normalize(V+uSun); float sp=pow(max(dot(n,H),0.),uSea>.5?140.:360.);
+        col+=uSunCol*sp*(uSea>.5?3.5:2.)*(1.-uStorm*.93);
+        float foam=smoothstep(.55,0.,depth)*smoothstep(.4,.7,n2(p*3.+vec2(uTime*.4,0.))+n2(p*7.-vec2(0.,uTime*.3))*.5)*.55*det;
+        col=mix(col,vec3(.92,.9,.86),foam); alpha=max(alpha,foam);
+        alpha*=smoothstep(0.,.1,depth);
+        float f=smoothstep(uFog.x,uFog.y,dist);
+        if(uSea>.5){ col=mix(col,uFogCol,f*.6); vec3 hd=normalize(vec3(vW.x-cameraPosition.x,0.,vW.z-cameraPosition.z)); col=mix(col,skyCol(hd),smoothstep(250.,900.,dist)*.7); alpha=max(alpha,f); } else col=mix(col,uFogCol,f);
+        gl_FragColor=vec4(col,alpha);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }`,
+  });
+  WATER_U.mats.push(m); return m;
+}
+function buildWater() {
+  WATER_U.hgt = hgtTexture();
+  const lake = new THREE.Mesh(new THREE.PlaneGeometry(62, 62), waterMaterial(false)); lake.rotation.x = -Math.PI / 2; lake.position.set(LAKE.x, LAKE.y, LAKE.z);
+  const sea = new THREE.Mesh(new THREE.PlaneGeometry(2400, 2400), waterMaterial(true)); sea.rotation.x = -Math.PI / 2; sea.position.y = SEA.y;
+  for (const m of [lake, sea]) { m.renderOrder = -1; m.frustumCulled = false; scene.add(m); }
+  world.lake = lake; world.sea = sea;
 }
 const tmpM = new THREE.Matrix4(), tmpQ = new THREE.Quaternion(), tmpE = new THREE.Euler(), tmpS = new V3(1, 1, 1), tmpP = new V3();
 function updateLeaves(dt, t) {
@@ -1300,7 +1388,7 @@ function stepGale(p, dt) {
 function killProj(p) { p.dead = true; scene.remove(p.mesh); p.mesh.traverse(o => { if (o.isInstancedMesh) o.dispose(); if (o.userData.keep) return; if (o.material) o.material.dispose(); if (o.geometry && o.type === 'Mesh') o.geometry.dispose(); }); }
 function sparks(pos, hex, n = 14, sp = 6) { for (let i = 0; i < n; i++) fx.emit(pos.x, pos.y, pos.z, rnd(-sp, sp), rnd(-sp * .4, sp), rnd(-sp, sp), rnd(.2, .45), .35, .05, hex, 1, 5, 6); }
 
-function explode(pos, radius, dmg, owner, kb, big = 1, glow = true) { // glow=false：不要大光球和地面光环（陨石落地有自己的火团）
+function explode(pos, radius, dmg, owner, kb, big = 1, glow = true, vis = true) { // glow=false：不要大光球和地面光环（陨石落地有自己的火团）；vis=false：只算伤害不出画面（落在水里时另画蒸汽）
   const c = new V3(), dir = new V3();
   for (const w of [P, E]) {
     if (w === owner || w.dead) continue;
@@ -1313,6 +1401,7 @@ function explode(pos, radius, dmg, owner, kb, big = 1, glow = true) { // glow=fa
   }
   for (const wl of walls) if (!wl.dead && wl.pos.distanceTo(tmpP.set(pos.x, 0, pos.z)) < radius + wl.hw) damageWall(wl, dmg * .9);
   blastBlocks(pos, radius, dmg, 'fire', owner); blastTrees(pos, radius, dmg, 'fire');
+  if (!vis) return;
   // 视觉
   const n = Math.floor(40 * big);
   for (let i = 0; i < n; i++) { const v = new V3(rnd(-1, 1), rnd(-.3, 1), rnd(-1, 1)).normalize().multiplyScalar(rnd(2, 9) * Math.sqrt(big));
@@ -1553,11 +1642,12 @@ function castArray(w, pos) {
   // 六颗小陨石绕着圈砸，最后一颗大的砸中心引爆；陨石很快（0.4 秒落地），时机和原来火柱一样
   const pts = []; for (let i = 0; i < S.pillars; i++) { const a = i / S.pillars * 6.2832 + .4; pts.push(c.clone().add(new V3(Math.cos(a) * S.r * .58, 0, Math.sin(a) * S.r * .58))); }
   const away = c.clone().sub(w.pos).setY(0).normalize();
-  pts.forEach((p, i) => after(i * .07, () => meteor(p, .55, 70, hit => { meteorHit(hit, 1.6); blastBlocks(hit.clone().setY(hit.y + .8), 1.8, 14, 'fire', w); }, 1, away)));
+  pts.forEach((p, i) => after(i * .07, () => meteor(p, .55, 70, (hit, inW) => { if (inW) steamAt(hit.x, hit.y, hit.z, 2.2); else meteorHit(hit, 1.6); blastBlocks(hit.clone().setY(hit.y + .8), 1.8, 14, 'fire', w); }, 1, away)));
   sfx.arrayRise(c);
-  const land = () => {
-    noQi = true; explode(c.clone().setY(.6), S.r, S.dmg, w, S.kb, 2.6, false); noQi = false;
+  const land = (hit, inW) => {
+    noQi = true; explode(c.clone().setY(.6), S.r, S.dmg, w, S.kb, 2.6, false, !inW); noQi = false;
     if (state === 'show') showSlow(.28, 1.5); // 演武里焚天阵炸开的一瞬放慢
+    if (inW) { steamAt(hit.x, hit.y, hit.z, 6); meltIce(hit, S.r + 2); sfx.arrayBoom(c); shake(.5, c); return; } // 砸进湖里：整片水腾起一大团蒸汽，没有火
     fireDome(c, S.r, true);
     // 蘑菇云：一柱黑烟往上冲，顶上摊开
     for (let i = 0; i < 60; i++) { const a = rnd(6.28), rr = rnd(0, 1.5), top = i > 36; dust.emit(c.x + Math.cos(a) * rr, rnd(.5, 2), c.z + Math.sin(a) * rr, Math.cos(a) * (top ? rnd(2, 5) : rnd(.2, 1)), top ? rnd(9, 13) : rnd(4, 12), Math.sin(a) * (top ? rnd(2, 5) : rnd(.2, 1)), rnd(2.8, 4.2), 1.6, top ? 6 : 4, i % 3 ? 0x1e1816 : 0x3a2e28, .8, top ? 1.1 : .8, -.2); } scorch(c, S.r * .95); hitstop(.1); shake(.9, c); flash.intensity = 160; flashScreen(.28, 0xffc080);
@@ -1624,16 +1714,19 @@ function boltFx(a, b) {
   for (let i = 0; i < 24; i++) { const p = a.clone().lerp(b, i / 23); fx.emit(p.x + rnd(-.5, .5), p.y, p.z + rnd(-.5, .5), 0, 0, 0, .22, 1.6, .4, 0xdfefff, .9); }
 }
 function strike(pos, owner, mult = 1, from = null) {
-  const S = SPELL.storm, hy = village.built ? topAt(pos.x, pos.z) : 0, hit = new V3(pos.x, hy, pos.z);
+  const S = SPELL.storm; let hy = village.built ? topAt(pos.x, pos.z) : 0;
+  const inW = state === 'free' && waterAt(pos.x, pos.z) > hy; if (inW) hy = waterAt(pos.x, pos.z); // 劈在水面上
+  const hit = new V3(pos.x, hy, pos.z);
   const cp = from || (stormCloud && stormCloud.visible ? stormCloud.position : null);
   const top = cp ? new V3(cp.x + rnd(-6, 6), 12.5, cp.z + rnd(-6, 6)) : new V3(pos.x + rnd(-4, 4), 44, pos.z + rnd(-4, 4));
   lightning(top, hit, mult > 1 ? .55 : .3, mult > 1 ? .32 : .1, mult > 1 ? 7 : 4); cloudFlash(mult > 1 ? 1.4 : .8, top);
   for (let i = 0; i < 24; i++) { const p = top.clone().lerp(hit, i / 23); fx.emit(p.x + rnd(-.5, .5), p.y, p.z + rnd(-.5, .5), 0, 0, 0, .22, 1.6, .4, 0xdfefff, .9); }
   flash.position.set(pos.x, hy + 3, pos.z); flash.color.set(0xcfe6ff); flash.intensity = 180 * mult; flashScreen(Math.min(.55, .45 * mult), 0xe8f2ff);
   sfx.thunder(pos, 0); shake(.5, pos);
-  sparks(hit.clone().setY(hy + .3), 0xdfefff, 26, 9); ringFx(hit, S.r * 1.25, 0xbfe0ff); if (hy < .01) scorch(hit, S.r * .5);
+  sparks(hit.clone().setY(hy + .3), 0xdfefff, 26, 9); ringFx(hit, S.r * 1.25, 0xbfe0ff); if (hy < .01 && !inW) scorch(hit, S.r * .5);
   blastBlocks(hit, S.r + .6, 44, 'bolt', owner); blastTrees(hit, S.r + 1, 70, 'bolt');
-  for (let i = 0; i < 20; i++) dust.emit(pos.x, hy + .1, pos.z, rnd(-4, 4), rnd(1, 4), rnd(-4, 4), rnd(.5, 1), .3, .9, 0x8a7a6a, .4, 2);
+  if (inW) { splash(hit.x, hy, hit.z, 2.4); for (let i = 0; i < 10; i++) { const a = rnd(6.28), r = rnd(2, 6); arcFx(hit.clone(), new V3(hit.x + Math.cos(a) * r, hy + .1, hit.z + Math.sin(a) * r), 0xd6e8ff, .22); } } // 雷在水面上窜开
+  else for (let i = 0; i < 20; i++) dust.emit(pos.x, hy + .1, pos.z, rnd(-4, 4), rnd(1, 4), rnd(-4, 4), rnd(.5, 1), .3, .9, 0x8a7a6a, .4, 2);
   for (const w of [P, E]) {
     if (w === owner || w.dead) continue;
     if (Math.hypot(w.pos.x - pos.x, w.pos.z - pos.z) > S.r * Math.sqrt(mult) + .3) continue;
@@ -1767,7 +1860,7 @@ function clearVillage() {
   village.meshes = {}; blocks.length = 0; grid.fill(-1); village.chunks.length = 0; village.fires.length = 0; village.dirty.clear();
   for (const f of floaters) f.el.remove(); floaters.length = 0;
   debris.n = 0; debris.mesh.count = 0;
-  resetTrees();
+  resetTrees(); clearIce();
   village.built = false;
 }
 // 村子的图纸：石塔、三间小屋（一间两层、一间石头的）、木头谷仓、牌坊、牲口栏、木箱、柴堆、水井、路灯
@@ -1834,7 +1927,18 @@ function buildVillage() {
   const logs = (x0, z, n) => { bid++; for (let y = 0; y < n; y++) for (let x = x0 + y; x < x0 + n * 2 - 1 - y; x++) put(x, y, z, 'wood', 'log'); };
   const well = (cx, cz) => { bid++; for (let x = cx - 1; x <= cx + 1; x++) for (let z = cz - 1; z <= cz + 1; z++) if (x !== cx || z !== cz) put(x, 0, z, 'stone'); put(cx - 1, 1, cz, 'wood', 'post'); put(cx + 1, 1, cz, 'wood', 'post'); put(cx - 1, 2, cz, 'wood'); put(cx, 2, cz, 'wood'); put(cx + 1, 2, cz, 'wood'); put(cx, 3, cz, 'tile', 'ridge'); put(cx - 1, 3, cz, 'tile', 'wedge', Math.PI / 2); put(cx + 1, 3, cz, 'tile', 'wedge', -Math.PI / 2); };
   const lantern = (x, z) => { bid++; put(x, 0, z, 'wood', 'post'); put(x, 1, z, 'lamp', 'lamp'); };
+  // 木栈桥：从湖东岸伸进湖里，两格宽，岸上一截；桥头一对矮桩，桥尾一对桩挂一盏灯
+  const pier = () => {
+    bid++;
+    const z0 = Math.floor(LAKE.z) - 1; let xs = Math.floor(LAKE.x + LAKE.r + 9);
+    while (xs > LAKE.x && hgt(xs + .5, z0 + 1) > LAKE.y + .3) xs--; // 从岸上往湖心找岸线
+    const x0 = Math.max(-VH, xs - 6), x1 = xs + 2;
+    for (let x = x0; x <= x1; x++) for (const z of [z0, z0 + 1]) put(x, 0, z, 'wood');
+    put(x1, 1, z0, 'wood', 'post'); put(x1, 1, z0 + 1, 'wood', 'post');
+    put(x0, 1, z0, 'wood', 'post'); put(x0, 1, z0 + 1, 'wood', 'post'); put(x0, 2, z0, 'lamp', 'lamp');
+  };
   tower(-10, -13, 5, 10);
+  pier();
   house(11, -11, 7, 6, 4, 1, 'plaster', { chimney: 'left' });
   house(13, 7, 7, 6, 6, -1, 'plaster', { floor: 3 });
   house(-13, 9, 7, 5, 3, -1, 'stone');
@@ -1888,6 +1992,8 @@ function updateDebris(dt) {
     if (d.life <= 0) { D.n--; if (i !== D.n) { const t = D.a[i]; D.a[i] = D.a[D.n]; D.a[D.n] = t; } continue; }
     d.v.y -= GRAV * .9 * dt; d.p.addScaledVector(d.v, dt); d.e.x += d.av.x * dt; d.e.y += d.av.y * dt; d.e.z += d.av.z * dt;
     const g = hgt(d.p.x, d.p.z) + d.s * .4;
+    if (state === 'free') { const wy = waterAt(d.p.x, d.p.z); if (wy > g) { // 落进水里：溅一下，然后慢慢沉到底
+      if (d.p.y < wy) { if (d.p.y - d.v.y * dt >= wy) { if (Math.random() < .6) splash(d.p.x, wy, d.p.z, .35 + d.s, false); d.v.multiplyScalar(.3); } const k = Math.exp(-2.5 * dt); d.v.x *= k; d.v.z *= k; d.v.y = d.v.y * k + GRAV * .9 * dt * .75; } } }
     if (d.p.y < g) { d.p.y = g; if (d.v.y < -1) { d.v.y = -d.v.y * .28; d.v.x *= .55; d.v.z *= .55; d.av.multiplyScalar(.4); } else { d.v.y = 0; d.v.x *= .8; d.v.z *= .8; d.av.multiplyScalar(.7); } }
   }
   for (let i = 0; i < D.n; i++) { const d = D.a[i]; tmpQ.setFromEuler(d.e); tmpS.copy(d.sc).multiplyScalar(d.s * Math.min(1, d.life / .45)); tmpM.compose(d.p, tmpQ, tmpS); m.setMatrixAt(i, tmpM); m.setColorAt(i, d.col); }
@@ -2089,7 +2195,7 @@ function freeCamera() {
   const want = target.clone().addScaledVector(f, -back);
   const hv = voxelRay(target, want);
   if (hv) want.copy(target).addScaledVector(f, -Math.max(1.1, back * hv.t - .45));
-  want.y = Math.max(want.y, hgt(want.x, want.z) + .35);
+  want.y = Math.max(want.y, hgt(want.x, want.z) + .35, waterAt(want.x, want.z) + .45); // 不钻到地下、水下
   camS.pos.copy(want); camS.look.copy(target).addScaledVector(f, 12); camS.look.y += freeSky * 8; // 天星在天上时看点抬高，镜头位置不动
 }
 function startFree() {
@@ -2113,6 +2219,65 @@ function updateFreeHint() {
   const h = document.getElementById('fHint'); if (!h) return;
   h.textContent = touch.on ? '左边摇杆走，右边拖动转视角' : free.fallback ? '鼠标往画面边上挪就转视角 · Esc 暂停' : (document.pointerLockElement || NOLOCK) ? 'Esc 暂停 · 暂停菜单里能重建村子' : '点一下画面，鼠标就锁进游戏里';
 }
+/* ============================================================ 水里的事：溅水、涟漪、蒸汽、冰面 */
+// 人下水腰以下走得慢、着火的灭掉、走动溅水；法术落在水面上：火球炸成一团蒸汽（伤害照旧，没有火和焦痕），雷在水面上窜开，藤只溅一下；
+// 霜息吹到湖面结出一块冰，越吹越大、能站上去，十几秒后化掉，火一烤立刻化成蒸汽；陨石砸进湖里腾起一柱水
+const _wv = new V3();
+const RIPPLE_GEO = new THREE.RingGeometry(.9, 1, 40);
+const ripples = [];
+function ripple(x, y, z, r, life = 1.1) {
+  const m = new THREE.Mesh(RIPPLE_GEO, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: .4, depthWrite: false, side: THREE.DoubleSide }));
+  m.rotation.x = -Math.PI / 2; m.position.set(x, y + .03, z); m.scale.setScalar(r * .25); scene.add(m); ripples.push({ m, t: 0, life, r });
+}
+function updateRipples(dt) { for (let i = ripples.length - 1; i >= 0; i--) { const q = ripples[i]; q.t += dt; const k = q.t / q.life; q.m.scale.setScalar(q.r * (.25 + k * 1.1)); q.m.material.opacity = .22 * (1 - k) * (1 - k); if (k >= 1) { scene.remove(q.m); q.m.material.dispose(); ripples.splice(i, 1); } } }
+function splash(x, y, z, k = 1, snd = true) {
+  const n = Math.round(16 * k);
+  for (let i = 0; i < n; i++) { const a = rnd(6.28), sp = rnd(.8, 3) * k; fx.emit(x + Math.cos(a) * .15 * k, y, z + Math.sin(a) * .15 * k, Math.cos(a) * sp, rnd(2.5, 6) * Math.sqrt(k), Math.sin(a) * sp, rnd(.45, .8), rnd(.07, .14) * k, .02, i % 4 ? 0xdbe8ee : 0xffffff, .85, 1, 13); }
+  for (let i = 0; i < n / 2; i++) dust.emit(x + rnd(-.3, .3) * k, y + .05, z + rnd(-.3, .3) * k, rnd(-1, 1) * k, rnd(.8, 2.2) * k, rnd(-1, 1) * k, rnd(.5, .9), .25 * k, .9 * k, 0xe4ecf0, .55, 2, -.6);
+  ripple(x, y, z, 1.1 * k); if (k > .6) ripple(x, y, z, .6 * k, .7);
+  if (snd) sfx.splash(_wv.set(x, y, z), k);
+}
+function steamAt(x, y, z, k = 1) {
+  const n = Math.round(14 * k);
+  for (let i = 0; i < n; i++) dust.emit(x + rnd(-.5, .5) * k, y + rnd(0, .3), z + rnd(-.5, .5) * k, rnd(-.5, .5), rnd(1, 2.5), rnd(-.5, .5), rnd(1.2, 2) * Math.sqrt(k), .5 * k, 1.9 * k, 0xf0ece8, .5, 1.4, -.7);
+  sfx.hiss(_wv.set(x, y, z), k);
+}
+function waterHit(hp, p) {
+  if (p.type === 'fire') { explode(hp, p.aoe, p.dmg, p.owner, p.kb, .7 + p.c, false, false); splash(hp.x, hp.y, hp.z, 1.2 + p.c); steamAt(hp.x, hp.y, hp.z, 1.5 + p.c * 1.5); meltIce(hp, p.aoe); flash.position.set(hp.x, hp.y + 1, hp.z); flash.color.set(0xffb070); flash.intensity = 25; shake(.15, hp); }
+  else if (p.type === 'bolt') { splash(hp.x, hp.y, hp.z, .7); for (let i = 0; i < 7; i++) { const a = rnd(6.28), r = rnd(1.5, 4); arcFx(hp.clone(), new V3(hp.x + Math.cos(a) * r, hp.y + .1, hp.z + Math.sin(a) * r), 0xd6e8ff, .18); } sparks(hp.clone().setY(hp.y + .2), 0xbfe0ff, 14, 5); sfx.bolt(hp); }
+  else splash(hp.x, hp.y, hp.z, .6);
+}
+function meteorSplash(hit, r) {
+  splash(hit.x, hit.y, hit.z, 1.5 + r * 1.2);
+  const n = Math.round(30 + r * 40);
+  for (let i = 0; i < n; i++) { const a = rnd(6.28), rr = rnd(0, .6) * r; fx.emit(hit.x + Math.cos(a) * rr, hit.y, hit.z + Math.sin(a) * rr, Math.cos(a) * rnd(.5, 3), rnd(8, 16) * (.6 + r * .4), Math.sin(a) * rnd(.5, 3), rnd(.8, 1.4), rnd(.15, .3) * (1 + r), .05, 0xe6f0f4, .9, .6, 14); }
+  steamAt(hit.x, hit.y, hit.z, 2 + r * 2);
+  ripple(hit.x, hit.y, hit.z, 3 + r * 3, 1.8); ripple(hit.x, hit.y, hit.z, 2 + r * 2, 1.2);
+  flash.position.set(hit.x, hit.y + 2, hit.z); flash.color.set(0xffb070); flash.intensity = Math.max(flash.intensity, 40); shake(.25 * r, hit);
+}
+const ICE_GEOS = [0, 1, 2].map(k => { const g = new THREE.CylinderGeometry(1, .9, .14, 16, 1); const p = g.attributes.position; for (let i = 0; i < p.count; i++) { const x = p.getX(i), z = p.getZ(i), a = Math.atan2(z, x), f = 1 + (vnoise(Math.cos(a) * 2 + k * 9, Math.sin(a) * 2) - .5) * .5; p.setX(i, x * f); p.setZ(i, z * f); } return g; });
+// 冰面贴图：中间偏蓝、边上发白，几道从中间裂出去的细纹
+function iceTexture() { return texCanvas(128, (g, s) => { const rg = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2); rg.addColorStop(0, '#bfe0ee'); rg.addColorStop(.7, '#d6ebf4'); rg.addColorStop(1, '#f6fcff'); g.fillStyle = rg; g.fillRect(0, 0, s, s); speckle(g, s, 300, .08);
+  g.strokeStyle = 'rgba(70,120,150,.5)'; g.lineWidth = 1.2; for (let i = 0; i < 7; i++) { g.beginPath(); let a = Math.random() * 6.28, x = s / 2 + Math.cos(a) * s * .08, y = s / 2 + Math.sin(a) * s * .08; g.moveTo(x, y); for (let k = 0; k < 4; k++) { a += rnd(-.6, .6); const l = s * rnd(.06, .14); x += Math.cos(a) * l; y += Math.sin(a) * l; g.lineTo(x, y); } g.stroke(); } }); }
+const ICE_MAT = new THREE.MeshStandardMaterial({ color: 0xffffff, map: iceTexture(), transparent: true, opacity: .92, roughness: .3, emissive: 0x2a5a74, emissiveIntensity: .3 });
+const ices = [];
+function freezeWater(x, z, dt) {
+  let c = null; for (const q of ices) if (!q.melt && Math.hypot(q.x - x, q.z - z) < q.r + .9) { c = q; break; }
+  if (!c) { const m = new THREE.Mesh(ICE_GEOS[Math.floor(rnd(3))], ICE_MAT); m.position.set(x, LAKE.y + .02, z); m.rotation.y = rnd(6.28); m.scale.set(.1, 1, .1); m.receiveShadow = true; scene.add(m); c = { x, z, r: .1, want: 1.2, t: 0, life: 15, melt: false, mk: 1.2, m }; ices.push(c); sfx.freeze(m.position); }
+  c.want = Math.min(3.6, c.want + dt * 1.1); c.life = Math.max(c.life, c.t + 10);
+  if (Math.random() < dt * 40) fx.emit(x + rnd(-.5, .5), LAKE.y + .15, z + rnd(-.5, .5), rnd(-.3, .3), rnd(.3, 1), rnd(-.3, .3), rnd(.3, .6), .12, .02, 0xcfefff, .9, 2);
+}
+function iceUnder(x, z) { for (const c of ices) if (!c.melt && Math.hypot(c.x - x, c.z - z) < c.r * .9) return c; return null; }
+function meltIce(pos, r) { for (const c of ices) if (!c.melt && Math.hypot(c.x - pos.x, c.z - pos.z) < r + c.r) { c.melt = true; c.mk = 7; steamAt(c.x, LAKE.y, c.z, .6 + c.r * .3); } }
+function updateIce(dt) {
+  for (let i = ices.length - 1; i >= 0; i--) { const c = ices[i]; c.t += dt;
+    if (!c.melt && c.t > c.life) c.melt = true;
+    c.r = damp(c.r, c.melt ? 0 : c.want, c.melt ? c.mk : 2.5, dt); c.m.scale.set(c.r, 1, c.r);
+    if (c.melt && c.r < .06) { scene.remove(c.m); ices.splice(i, 1); }
+  }
+}
+function clearIce() { for (const c of ices) scene.remove(c.m); ices.length = 0; for (const q of ripples) { scene.remove(q.m); q.m.material.dispose(); } ripples.length = 0; }
+
 const PINNED = []; // 常驻不 dispose 的材质：three.js 在最后一个引用某 shader 程序的材质 dispose 时会把程序删掉，再用就得重编
 
 /* ============================================================ 特效：火、雷、云、法阵 */
@@ -2476,10 +2641,11 @@ function stepMeteors(dt) {
       if (Math.random() < .5) fx.emit(px, py, pz, rnd(-4, 4) - U.dir.x * 6, rnd(-2, 4), rnd(-4, 4) - U.dir.z * 6, rnd(.4, 1.1), .1 + M.r * .06, .02, Math.random() < .5 ? 0xffe0a0 : 0xff9040, 1, 1.2, 9);
       if (Math.random() < .85) { const sb = M.r * rnd(1.5, 3); for (let k = 0; k < 2; k++) dust.emit(M.pos.x - U.dir.x * sb + rnd(-.4, .4) * M.r, M.pos.y - U.dir.y * sb, M.pos.z - U.dir.z * sb + rnd(-.4, .4) * M.r, rnd(-.3, .3), rnd(.1, .6), rnd(-.3, .3), rnd(2.6, 4.6), M.r * 3, M.r * 8.5, METEOR_SMOKE[Math.floor(Math.random() * 3)], .68, 1.4, -.25); }
     }
-    const ground = village.built ? topAt(M.pos.x, M.pos.z) : hgt(M.pos.x, M.pos.z);
+    let ground = village.built ? topAt(M.pos.x, M.pos.z) : hgt(M.pos.x, M.pos.z), inW = false;
+    if (state === 'free') { const wy = waterAt(M.pos.x, M.pos.z); if (wy > ground) { ground = wy; inW = true; } } // 砸进水里：以水面为准
     if (M.pos.y <= ground + M.r * .5 || (village.built && voxelRay(_c.set(M.pos.x, before, M.pos.z), M.pos))) {
       scene.remove(M.g); M.g.traverse(o => { if (o.material && !PINNED.includes(o.material)) o.material.dispose(); });
-      meteors.splice(i, 1); const hit = M.pos.clone().setY(Math.max(ground, M.pos.y)); meteorImpact(hit, M.r, U.dir); M.onLand(hit);
+      meteors.splice(i, 1); const hit = M.pos.clone().setY(Math.max(ground, M.pos.y)); if (inW) meteorSplash(hit, M.r); else meteorImpact(hit, M.r, U.dir); M.onLand(hit, inW);
     }
   }
 }
@@ -2776,6 +2942,7 @@ function stepWizard(w, it, dt) {
     const o = orbPos(w, _a), aimDir = _b.copy(it.aim).sub(o).normalize(), tc = chest(foe, _c), to = tc.clone().sub(o), d = to.length();
     to.divideScalar(d);
     if (state === 'free') for (const b of village.fires) { const c = bc(b, _f).sub(o), d2 = c.length(); if (d2 < S.frost.range && c.dot(aimDir) > d2 * Math.cos(S.frost.halfAngle)) b.fire = Math.min(b.fire, .05); }
+    if (state === 'free' && aimDir.y < -.03) { const t = (LAKE.y - o.y) / aimDir.y; if (t > 0 && t < S.frost.range) { const hx = o.x + aimDir.x * t, hz = o.z + aimDir.z * t; if (waterDepth(hx, hz) > .25) freezeWater(hx, hz, dt); } } // 吹到湖面上结冰
     if (!foe.dead && d < S.frost.range && to.dot(aimDir) > Math.cos(S.frost.halfAngle) && !losBlocked(o, tc)) {
       if (foe.ward.on && -to.dot(foe.fwd) > .2) { foe.mana -= 14 * dt; foe.manaDelay = .5; foe.ward.flash = Math.max(foe.ward.flash, .4); if (foe.mana <= 0) absorbWard(foe, 0, o); }
       else {
@@ -2828,7 +2995,7 @@ function stepWizard(w, it, dt) {
 
   // 移动
   const mv = S.move;
-  let speed = mv.speed * (w.slowT > 0 ? S.frost.slowMul : 1) * (w.charging ? .62 : 1) * (w.ward.on ? .55 : 1) * (w.frosting ? .55 : 1);
+  let speed = mv.speed * (w.slowT > 0 ? S.frost.slowMul : 1) * (w.charging ? .62 : 1) * (w.ward.on ? .55 : 1) * (w.frosting ? .55 : 1) * (1 - .45 * (w.wade || 0));
   _a.copy(w.fwd).multiplyScalar(it.mz).addScaledVector(w.right, it.mx);
   if (_a.lengthSq() > 1) _a.normalize();
   _a.multiplyScalar(speed);
@@ -2857,15 +3024,24 @@ function stepWizard(w, it, dt) {
   w.vel.y -= GRAV * dt;
   const prevY = w.pos.y, fallV = w.vel.y;
   w.pos.addScaledVector(w.vel, dt);
-  const gy = state === 'free' ? hgt(w.pos.x, w.pos.z) : 0;
+  let gy = state === 'free' ? hgt(w.pos.x, w.pos.z) : 0, wd = -1, wy = -Infinity;
+  // 水里：站在冰上就踩冰面；没冰的话水深过腰就浮着游（脚下垫一块看不见的地）
+  if (state === 'free') { wy = waterAt(w.pos.x, w.pos.z); if (wy > gy) { if (iceUnder(w.pos.x, w.pos.z)) gy = wy + .09; else { wd = wy - gy; gy = Math.max(gy, wy - 1.15); } } }
   let landed = false;
   if (w.pos.y <= gy) { w.pos.y = gy; w.vel.y = 0; landed = true; }
   // 自由模式：还要和村子的方块碰，站在上面、撞到墙、碰到头
   if (state === 'free' && w === P && village.built && collideBlocks(w, prevY)) landed = true;
   if (landed) {
-    if (!w.onGround && fallV < -7) for (let i = 0; i < 10; i++) dust.emit(w.pos.x, w.pos.y + .1, w.pos.z, rnd(-2, 2), rnd(.2, 1), rnd(-2, 2), rnd(.5, .9), .3, .9, 0xb49a78, .5, 3);
+    if (!w.onGround && fallV < -7) { if (wd > 0) splash(w.pos.x, wy, w.pos.z, 1.3); else for (let i = 0; i < 10; i++) dust.emit(w.pos.x, w.pos.y + .1, w.pos.z, rnd(-2, 2), rnd(.2, 1), rnd(-2, 2), rnd(.5, .9), .3, .9, 0xb49a78, .5, 3); }
     w.onGround = true; w.jumps = 0;
   } else if (state === 'free' && w.onGround) { w.onGround = false; w.jumps = Math.max(w.jumps, 1); }
+  w.wade = wd > 0 && w.pos.y < wy ? clamp((wy - w.pos.y) / 1.1, 0, 1) : 0;
+  if (w.wade > 0) {
+    if (w.burn > 0) { w.burn = 0; w.burnHot = false; rxText(w, '熄灭', 'ice'); steamAt(w.pos.x, wy, w.pos.z, .8); }
+    const sp = Math.hypot(w.vel.x, w.vel.z);
+    if (sp > 1.5 && Math.random() < dt * sp * 3) fx.emit(w.pos.x + rnd(-.3, .3), wy, w.pos.z + rnd(-.3, .3), rnd(-1, 1) + w.vel.x * .3, rnd(1.5, 3.5), rnd(-1, 1) + w.vel.z * .3, rnd(.35, .6), rnd(.06, .11), .02, 0xdbe8ee, .8, 1, 13);
+    w.rippleT = (w.rippleT || 0) - dt; if (w.rippleT <= 0 && sp > .8) { w.rippleT = .3; ripple(w.pos.x, wy, w.pos.z, .5 + sp * .06, .8); }
+  }
   // 场地边界
   const r = Math.hypot(w.pos.x, w.pos.z), lim = state === 'free' ? FREE_R : ARENA_R - .6;
   if (r > lim) { const nx = w.pos.x / r, nz = w.pos.z / r; w.pos.x = nx * lim; w.pos.z = nz * lim; const vr = w.vel.x * nx + w.vel.z * nz; if (vr > 0) { w.vel.x -= nx * vr; w.vel.z -= nz * vr; } }
@@ -2939,7 +3115,9 @@ function stepProjectiles(dt) {
     if (p.type === 'bolt' && Math.random() < dt * 30) arcFx(p.pos.clone(), p.pos.clone().addScaledVector(p.vel, -.03).add(new V3(rnd(-.3, .3), rnd(-.3, .3), rnd(-.3, .3))), 0xd6dcff, .06);
     p.mesh.position.copy(p.pos); if (p.type === 'fire') aimFireball(p.mesh, p.vel);
     if (p.life <= 0 || Math.hypot(p.pos.x, p.pos.z) > 80) { if (p.type === 'fire') explode(p.pos, p.aoe, p.dmg, p.owner, p.kb, .7 + p.c); killProj(p); continue; }
-    if (p.pos.y < .05) { if (p.type === 'fire') explode(p.pos.setY(.3), p.aoe, p.dmg, p.owner, p.kb, .7 + p.c); else sparks(p.pos.setY(.08), p.color, 10, 4); killProj(p); continue; }
+    if (state === 'free') { const wy = waterAt(p.pos.x, p.pos.z); if (p.pos.y < wy && hgt(p.pos.x, p.pos.z) < wy) { waterHit(p.pos.clone().setY(wy), p); killProj(p); continue; } } // 落进水里
+    const gnd = state === 'free' ? hgt(p.pos.x, p.pos.z) : 0;
+    if (p.pos.y < gnd + .05) { if (p.type === 'fire') explode(p.pos.setY(gnd + .3), p.aoe, p.dmg, p.owner, p.kb, .7 + p.c); else sparks(p.pos.setY(gnd + .08), p.color, 10, 4); killProj(p); continue; }
     let hitWall = null; for (const wl of walls) if (!wl.dead && inWall(p.pos, wl, p.r)) { hitWall = wl; break; }
     if (hitWall) { if (p.type === 'fire') explode(p.pos, p.aoe, p.dmg, p.owner, p.kb, .7 + p.c); else { damageWall(hitWall, p.dmg); sparks(p.pos, p.color, 12, 5); sfx.thud(p.pos); } killProj(p); continue; }
     for (const w of [P, E]) {
@@ -3255,6 +3433,8 @@ const sfx = {
   crumble: (p, b) => noise({ dur: .6 + b * .5, vol: .18 + b * .15, f0: 500, f1: 120, pos: p, attack: .05 }),
   crash: (p, b) => { noise({ dur: .5 + b * .6, vol: .3 + b * .25, f0: 900, f1: 100, pos: p }); tone({ f0: 80, f1: 30, dur: .5 + b * .3, vol: .2 + b * .2, pos: p }); },
   tick: () => tone({ type: 'square', f0: 2200, f1: 1500, dur: .045, vol: .045 }),
+  splash: (p, k = 1) => { noise({ dur: .22 + k * .12, vol: Math.min(.4, .1 + k * .09), f0: 2200, f1: 500, type: 'bandpass', q: .6, pos: p }); noise({ dur: .5 + k * .2, vol: Math.min(.2, .04 + k * .04), f0: 3500, f1: 1200, type: 'highpass', pos: p, attack: .08, when: .05 }); },
+  hiss: (p, k = 1) => noise({ dur: .9 + k * .3, vol: Math.min(.3, .08 + k * .05), f0: 5500, f1: 2800, type: 'highpass', pos: p, attack: .05 }),
   jump: (p, k = 1) => tone({ f0: 300 * k, f1: 520 * k, dur: .1, vol: .035, pos: p }),
   dash: p => noise({ dur: .2, vol: .12, f0: 700, f1: 2600, type: 'bandpass', q: 1.2, pos: p }),
   vine: p => { noise({ dur: .3, vol: .12, f0: 900, f1: 300, type: 'bandpass', q: 3, pos: p, attack: .02 }); tone({ type: 'triangle', f0: 330, f1: 520, dur: .18, vol: .06, pos: p }); },
@@ -3312,6 +3492,7 @@ muted = !mute0; toggleMute();
 
 /* ============================================================ 镜头、震动、浮字 */
 const camS = { pos: new V3(0, 6, 22), look: new V3(), shake: 0, orbit: 0 };
+const DBG = { cam: null }; // 调试用：__duel.dbg.cam = { p: [x,y,z], l: [x,y,z] } 把镜头钉在一处
 function shake(a, pos) { camS.shake = Math.min(1, camS.shake + a * (pos ? clamp(1.3 - camera.position.distanceTo(pos) / 30, .2, 1) : 1)); }
 let timeScale = 1, hitstopT = 0;
 function hitstop(t) { hitstopT = Math.max(hitstopT, t); }
@@ -3362,6 +3543,7 @@ function updateCamera(dt) {
   camera.position.copy(camS.pos);
   if (camS.shake > 0) { const s = camS.shake * camS.shake * .45; camera.position.x += rnd(-s, s); camera.position.y += rnd(-s, s); camera.position.z += rnd(-s, s); camS.shake = Math.max(0, camS.shake - dt * 2.2); }
   camera.lookAt(camS.look);
+  if (DBG.cam) { camera.position.fromArray(DBG.cam.p); camera.lookAt(_a.fromArray(DBG.cam.l)); }
   world.sky.position.copy(camera.position);
 }
 
@@ -3934,7 +4116,8 @@ function frame(now) {
   flash.intensity *= Math.exp(-rdt * 9);
   grade.uniforms.uFlash.value *= Math.exp(-rdt * 7);
   updateChantFx(P, sdt, t); updateChantFx(E, sdt, t); updatePillars(sdt); updateDomes(sdt); updateFades(sdt); updateWarns(sdt); updateWeather(rdt); updateBolts(rdt); updateCloud(rdt); updateTensei(rdt);
-  if (village.built) { updateChunks(); updateFires(rdt); updateTreeFx(rdt); } updateDebris(sdt);
+  if (village.built) { updateChunks(); updateFires(rdt); updateTreeFx(rdt); updateIce(sdt); } updateDebris(sdt); updateRipples(sdt);
+  WATER_U.fog.value.set(scene.fog.near, scene.fog.far);
   fx.update(sdt); dust.update(sdt);
   if (frostGain) frostGain.gain.setTargetAtTime((P.frosting || E.frosting) && !muted ? .06 : 0, AC.currentTime, .05);
   updateCamera(Math.max(rdt, 1e-4));
@@ -3966,6 +4149,7 @@ function warmUp() {
   for (const mat in MATS) { const m = new THREE.InstancedMesh(GEO.cube, blockMaterial(mat), 1); m.setColorAt(0, new THREE.Color(0xffffff)); m.setMatrixAt(0, new THREE.Matrix4()); add(m); }
   const d = new THREE.InstancedMesh(debris.mesh.geometry, debris.mesh.material, 1); d.setColorAt(0, new THREE.Color(0xffffff)); d.setMatrixAt(0, new THREE.Matrix4()); add(d);
   // 火球、乌云、雷电
+  add(new THREE.Mesh(ICE_GEOS[0], ICE_MAT)); add(new THREE.Mesh(RIPPLE_GEO, new THREE.MeshBasicMaterial({ transparent: true, opacity: .3, depthWrite: false, side: THREE.DoubleSide })));
   add(makeFireball(.5)); add(makeMeteor(.5, 1)); add(new THREE.Mesh(BLAST_GEO, blastMat(true))); add(makeCloudMesh()); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_CORE)); add(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), BOLT_MAT_GLOW));
   // 巫师身上平时藏着的东西（护盾、冰壳、藤缚、光球）也各画一遍
   if (P) P.m.root.traverse(o => { if (!o.material || o.isSprite) return; add(new THREE.Mesh(o.geometry, o.material)); });
@@ -4013,7 +4197,7 @@ if (CLEAN) { document.body.classList.remove('hud'); document.getElementById('mut
 else if (Q.has('show')) startShow(); // ?show 直接进演武
 else showTitle();
 requestAnimationFrame(frame);
-window.__duel = { fx, dust, debrisEmit, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
+window.__duel = { fx, dust, debrisEmit, dbg: DBG, LAKE, SEA, hgt, waterAt, waterDepth, ices, freezeWater, splash, meteorSplash, get state() { return state; }, get P() { return P; }, get E() { return E; }, SPELL, renderer, scene, camera, step, projs, walls, composer, world, storm, weather, hurt, village, free, blocks, blockAt, hitBlock, destroyBlock, startFree, buildVillage, get quality() { return qLevel; }, setQuality, sun, bloom, perf: PERF, lightning, cloudAt, meteor, cloudFlash, get stormCloud() { return stormCloud; }, tensei, castTensei, show, startShow };
 </script>
 </body>
 </html>
