@@ -1,7 +1,7 @@
 <!doctype html>
 <!--
   改造说明：枫原斗法 · Maple Duel
-  单文件。three.js 0.160 通过 importmap 从 jsDelivr 加载；场景、人物、特效全是代码现搭的几何体和着色器，
+  单文件。three.js 0.160 从 CDN 加载（开头的启动脚本同时问 npmmirror 和 jsDelivr，谁快用谁，再写 importmap），主程序在 id="duelMain" 里；场景、人物、特效全是代码现搭的几何体和着色器，
   声音用 Web Audio 现合成，没有图片、模型和音频文件。双击打不开时，在文件夹里跑 python3 -m http.server 再访问。
 
   玩法：秋天黄昏的高原上一对一斗法。镜头始终锁定对手：W/S 前后、A/D 绕着对手转，鼠标瞄准（准星靠近对手会吸附并预判）。
@@ -301,15 +301,63 @@
   <div id="tbtns"></div>
 </div>
 
-<script type="importmap">
-{"imports":{
-  "three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
-  "three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
-}}
+<script>
+/* 启动：three.js 和模型同时下载。
+   three.js 同时问 npmmirror（国内快）和 jsDelivr，谁先回来用谁，4 秒都没回再试 unpkg；选定后写 importmap，再把下面的主程序当模块跑起来。
+   模型数据（巫师、剑客、刺客、蛮族、枫树）用普通脚本载入（试玩窗口和本地双击打开都能用），由 tools/pack-assets.py 从 assets/*.glb 生成。
+   任何一样拿不到，就在画面上写明原因（bootFail），不留一块空画面。 */
+(() => {
+  const THREE_CDNS = [
+    'https://registry.npmmirror.com/three/0.160.0/files/',
+    'https://cdn.jsdelivr.net/npm/three@0.160.0/',
+    'https://unpkg.com/three@0.160.0/',
+  ];
+  // 加载画面：黄昏色底 + 现在在等什么，场景真正画出第一帧（着色器预热完）后淡出，免得标题卡盖在一块黑画布上
+  const boot = document.createElement('div'); boot.id = 'boot';
+  boot.style.cssText = 'position:fixed;inset:0;z-index:98;display:grid;place-items:center;background:linear-gradient(#4a3550,#8a5a62 55%,#3a2a24);color:#f3e6d6;font:14px/1.8 "PingFang SC","Microsoft YaHei",sans-serif;letter-spacing:.15em;transition:opacity .6s';
+  boot.innerHTML = '<div style="text-align:center"><div style="font-size:26px;letter-spacing:.5em;margin-bottom:10px">枫原斗法</div><div id="bootMsg" style="opacity:.75">正在下载 three.js 和模型</div></div>';
+  document.body.appendChild(boot);
+  window.bootStep = t => { const m = document.getElementById('bootMsg'); if (m) m.textContent = t; };
+  setTimeout(() => { if (boot.isConnected) bootStep('网络有点慢，还在下载……'); }, 12000);
+  setTimeout(() => { if (boot.isConnected && !document.getElementById('bootFail')) bootFail('等了 40 秒还没加载完。<br>多半是网络卡在了某个下载上，刷新一下通常就好。'); }, 40000);
+  window.bootDone = () => { if (!boot.isConnected) return; boot.style.opacity = '0'; boot.style.pointerEvents = 'none'; setTimeout(() => boot.remove(), 700); };
+  window.bootFail = msg => {
+    if (document.getElementById('bootFail')) return;
+    const d = document.createElement('div'); d.id = 'bootFail';
+    d.style.cssText = 'position:fixed;inset:0;z-index:99;display:grid;place-items:center;background:#1d1414;color:#f3e6d6;font:15px/1.9 "PingFang SC","Microsoft YaHei",sans-serif;text-align:center;padding:24px';
+    d.innerHTML = '<div style="max-width:30em"><div style="font-size:22px;letter-spacing:.3em;margin-bottom:12px">枫原斗法没能启动</div>' + msg + '</div>';
+    document.body.appendChild(d);
+  };
+  window.modelsReady = new Promise(ok => {
+    const s = document.createElement('script'); s.src = 'assets/models.js';
+    s.onload = () => ok(!!window.MODELS);
+    s.onerror = () => ok(false);
+    document.head.appendChild(s);
+  });
+  const probe = base => {
+    const ac = new AbortController();
+    const p = fetch(base + 'build/three.module.js', { mode: 'cors', signal: ac.signal }).then(r => { if (!r.ok) throw new Error(r.status); return base; });
+    p.abort = () => ac.abort(); return p;
+  };
+  const any = ps => new Promise((ok, no) => { let left = ps.length; ps.forEach(p => p.then(ok, () => { if (!--left) no(); })); });
+  const first = [probe(THREE_CDNS[0]), probe(THREE_CDNS[1])];
+  const late = new Promise((ok, no) => {
+    let go = false; const run = () => { if (!go) { go = true; probe(THREE_CDNS[2]).then(ok, no); } };
+    setTimeout(run, 4000); Promise.allSettled(first).then(r => { if (r.every(x => x.status === 'rejected')) run(); });
+  });
+  any([...first, late]).then(base => {
+    first.forEach((p, i) => { p.catch(() => {}); if (THREE_CDNS[i] !== base) p.abort(); });
+    const map = document.createElement('script'); map.type = 'importmap';
+    map.textContent = JSON.stringify({ imports: { three: base + 'build/three.module.js', 'three/addons/': base + 'examples/jsm/' } });
+    document.head.appendChild(map);
+    const main = document.createElement('script'); main.type = 'module';
+    main.textContent = document.getElementById('duelMain').textContent;
+    document.body.appendChild(main);
+    window.modelsReady.then(() => bootStep('正在搭场景、编译着色器'));
+  }, () => bootFail('three.js 从 npmmirror、jsDelivr、unpkg 都下载不到。<br>请检查网络，或换个网络再刷新。'));
+})();
 </script>
-<!-- 模型数据（巫师、剑客、刺客、蛮族、枫树）：用普通脚本载入，试玩窗口和本地双击打开都能用；由 tools/pack-assets.py 从 assets/*.glb 生成 -->
-<script src="assets/models.js"></script>
-<script type="module">
+<script type="text/plain" id="duelMain">
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -2944,7 +2992,7 @@ const debris = (() => {
 })();
 function debrisEmit(x, y, z, vx, vy, vz, col, s, life) {
   if (debris.n >= debris.N) return;
-  const d = debris.a[debris.n++]; d.p.set(x, y, z); d.v.set(vx, vy, vz); d.e.set(rnd(6.28), rnd(6.28), rnd(6.28)); d.av.set(rnd(-8, 8), rnd(-8, 8), rnd(-8, 8)); d.s = s; d.life = life; d.col.copy(col); d.sc.set(rnd(.75, 1.3), rnd(.5, .95), rnd(.75, 1.3));
+  const d = debris.a[debris.n++]; d.p.set(x, y, z); d.v.set(vx, vy, vz); d.e.set(rnd(6.28), rnd(6.28), rnd(6.28)); d.av.set(rnd(-8, 8), rnd(-8, 8), rnd(-8, 8)); d.s = s; d.life = life; if (typeof col === 'number') d.col.set(col); else d.col.copy(col); // 颜色可以传 0x 数字或 THREE.Color；数字当 Color 拷贝会变 NaN，泛光把它扩成整屏黑白 d.sc.set(rnd(.75, 1.3), rnd(.5, .95), rnd(.75, 1.3));
 }
 function updateDebris(dt) {
   const D = debris, m = D.mesh;
@@ -3098,7 +3146,7 @@ function stepVillage(dt) {
 }
 // 线段和格子相交（Amanatides–Woo），返回打中的方块、位置、法线
 const vr = { b: null, pos: new V3(), n: new V3(), t: 0 };
-function voxelRay(a, b) {
+function voxelRay(a, b, skip) { // skip(block) 为真的方块穿过去（镜头用它跳过细长的灯柱、栅栏）
   if (!village.built) return null;
   let x = Math.floor(a.x), y = Math.floor(a.y), z = Math.floor(a.z);
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
@@ -3111,7 +3159,7 @@ function voxelRay(a, b) {
   let t = 0, nx = 0, ny = 0, nz = 0;
   for (let i = 0; i < 260; i++) {
     const bl = blockAt(x, y, z);
-    if (bl && !bl.chunk) { vr.b = bl; vr.t = t; vr.pos.set(a.x + dx * t, a.y + dy * t, a.z + dz * t); vr.n.set(nx, ny, nz); return vr; }
+    if (bl && !bl.chunk && !(skip && skip(bl))) { vr.b = bl; vr.t = t; vr.pos.set(a.x + dx * t, a.y + dy * t, a.z + dz * t); vr.n.set(nx, ny, nz); return vr; }
     if (tmx < tmy && tmx < tmz) { if (tmx > 1) return null; x += sx; t = tmx; tmx += tdx; nx = -sx; ny = nz = 0; }
     else if (tmy < tmz) { if (tmy > 1) return null; y += sy; t = tmy; tmy += tdy; ny = -sy; nx = nz = 0; }
     else { if (tmz > 1) return null; z += sz; t = tmz; tmz += tdz; nz = -sz; nx = ny = 0; }
@@ -3147,15 +3195,24 @@ function playerIntentFree() {
   aimScr.set(innerWidth / 2, innerHeight / 2, 1); aimLocked = false; foeScr.z = 0;
 }
 let freeSky = 0; // 地爆天星在天上时，自由视角自动抬一点头
+const CAM_SEE_THROUGH = b => b.geo === 'post' || b.geo === 'lamp' || b.geo === 'fence' || b.geo === 'window';
 function freeCamera() {
   freeSky = damp(freeSky, tensei.on && tensei.phase !== 'fall' ? 1 : 0, 2.5, 1 / 60);
   const cy = free.yaw, cp = free.pitch, cpc = Math.cos(cp);
   const f = _a.set(Math.sin(cy) * cpc, -Math.sin(cp), Math.cos(cy) * cpc), rt = _b.set(Math.cos(cy), 0, -Math.sin(cy));
-  const tall = camera.aspect < 1, back = ((tall ? 6.4 : 5.2) + (storm.on ? 1.2 : 0) + (P.chant ? .8 : 0) + freeSky * 1.2) * camUser.free;
-  const target = _c.copy(P.pos).addScaledVector(rt, tall ? .35 : .7); target.y += 1.35;
-  const want = target.clone().addScaledVector(f, -back);
-  const hv = voxelRay(target, want);
-  if (hv) want.copy(target).addScaledVector(f, -Math.max(1.1, back * hv.t - .45));
+  // 镜头离人 6.6 米、再往上抬 1.7 米（随滚轮一起缩放）往下看，和对战镜头差不多高；看点仍在准星方向 12 米处，抬高不改瞄准
+  const tall = camera.aspect < 1, back = ((tall ? 7.6 : 6.6) + (storm.on ? 1.2 : 0) + (P.chant ? .8 : 0) + freeSky * 1.2) * camUser.free;
+  const lift = (tall ? 2 : 1.7) * Math.pow(camUser.free, 1.2);
+  const target = _c.copy(P.pos).addScaledVector(rt, tall ? .35 : .6); target.y += 1.45;
+  // 身后有房子挡着：依次试抬高、抬一半、不抬三条退路，取退得最远的一条，免得一被房檐挡就贴到人背后
+  let want = null, best = -1;
+  for (const k of [1, .5, 0]) {
+    const w = target.clone().addScaledVector(f, -back); w.y += lift * k;
+    const L = w.distanceTo(target), hv = voxelRay(target, w, CAM_SEE_THROUGH);
+    if (!hv) { want = w; break; }
+    const d = Math.max(1.1, L * hv.t - .45);
+    if (d > best) { best = d; want = w.sub(target).multiplyScalar(d / L).add(target); }
+  }
   want.y = Math.max(want.y, hgt(want.x, want.z) + .35, waterAt(want.x, want.z) + .45); // 不钻到地下、水下
   camS.pos.copy(want); camS.look.copy(target).addScaledVector(f, 12); camS.look.y += freeSky * 8; // 天星在天上时看点抬高，镜头位置不动
 }
@@ -5429,11 +5486,16 @@ function warmUp() {
 function warmTick() {
   if (!warmGroup || --warmFrames > 0) return;
   scene.remove(warmGroup); warmGroup = null;
+  bootDone();
 }
 
 /* ============================================================ 开场 */
 const ASSETS = {};
 async function loadAssets() {
+  if (!await window.modelsReady) {
+    bootFail('模型文件 assets/models.js 没读到。<br>如果是下载的源码包：先把整个压缩包解开，再双击解开后文件夹里的 index.html；<br>index.html 要和 assets 文件夹放在一起，不能单独拷出来。');
+    throw new Error('assets/models.js 没读到');
+  }
   const L = new GLTFLoader();
   const glb = name => new Promise((ok, fail) => {
     const bin = atob(window.MODELS[name]), u = new Uint8Array(bin.length);
