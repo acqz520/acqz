@@ -27,6 +27,17 @@ cd -- "$work"
 # 保留作品自己的相对路径，跳过隐藏文件、系统杂项和符号链接。
 find . -mindepth 1 \( -name '.*' -o -name '__MACOSX' -o -name 'Thumbs.db' \
   -o -name 'desktop.ini' -o -name '*~' -o -name 'work.json' \) -prune -o -type f -print0 | sort -z > "$tmp/files"
+# 作品自己 .gitignore 掉的文件（比如炸弹擂台的 results/）也不打进包。
+if git -C "$work" rev-parse --git-dir >/dev/null 2>&1; then
+  git -C "$work" check-ignore -z --stdin < "$tmp/files" > "$tmp/ignored" || true
+  python3 - "$tmp/files" "$tmp/ignored" <<'PY'
+import sys
+files = [f for f in open(sys.argv[1], 'rb').read().split(b'\0') if f]
+ignored = set(open(sys.argv[2], 'rb').read().split(b'\0'))
+keep = [f for f in files if f not in ignored]
+open(sys.argv[1], 'wb').write(b''.join(f + b'\0' for f in keep))
+PY
+fi
 files=()
 while IFS= read -r -d '' file; do files+=("$file"); done < "$tmp/files"
 zip -q -X "$tmp/$slug.zip" "${files[@]}"

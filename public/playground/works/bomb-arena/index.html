@@ -1,0 +1,2017 @@
+<!doctype html>
+<!--
+  改造说明：炸弹擂台 · Bomb Arena（炸弹人对战 + AI bot 擂台）
+  单文件，不依赖任何脚本库：画面是 Canvas 2D 现画的，声音用 Web Audio 现合成。
+  这个 index.html 是打包产物：可读的源码在同目录 src/（engine.js 规则引擎、league.js 赛程和评分、runner.js 在 Web Worker 里跑 bot、
+  render.js 画面、app.js 界面），示例 bot 在 bots/，给 AI 的 bot 规格在 BOT_SPEC.md，命令行循环赛是 tools/arena.mjs。
+  改源码后跑 sh tools/bundle.sh 重新生成本文件；只拿到这一个文件的话，直接在下面的打包代码里搜同样的名字改也行。
+
+  怎么玩：右边「对战」排座位（真人 1 用 WASD + 空格，真人 2 用方向键 + 回车，或者选 bot），点开始。最后一个站着的赢。
+  「bot」页复制提示词发给任意 AI，让它写一个 bot，粘回来就能上场；「擂台」页让一群 bot 循环对打，出排行榜，每局都能看回放。
+
+  改哪里（在文件里搜这些名字）：
+  - 规则数值：RULES（地图尺寸、炸弹引信 bombFuse、火焰时长 flameTicks、道具上限、速度 moveInterval、箱子密度 boxDensity、
+    道具掉率 itemChance 和比例 itemWeights、缩圈开始 suddenDeathTick 和间隔 suddenDeathEvery、回合上限 maxTicks）
+  - 每回合结算顺序：step()；地图生成：generate()；缩圈顺序：shrinkOrder()；给 bot 看的数据：botView()
+  - 评分：tally()（Bradley–Terry 拟合成 Elo 尺度）；赛程：schedule()
+  - 播放速度：TPS（1× 时每秒几个回合）、SPEEDS；颜色：SEAT_COLORS；道具外观：ITEM_STYLE
+  - 画面：drawWall、drawBox、drawItem、drawFlame、drawBomb、drawBomber；声音：sfxBoom、sfxTone
+  - 内置的示例 bot：BUILTIN_BOTS；给 AI 的规格全文：BOT_SPEC
+
+  别改坏：
+  - engine.js 必须保持确定性：不能用 Math.random、Date，同一个种子 + 同一串动作必须得到同一局，回放靠这一点
+  - 改了 RULES 或结算顺序，要同步改 BOT_SPEC.md，bot 是照那份文档写的
+  - bot 每局每个座位都在新的 Worker 里加载，Math.random 换成按「种子:座位」的随机数；网页和命令行用同一套种子，结果一致
+  - 自己加的 bot 存在 localStorage 的 bomb-arena-bots，读写包了 try/catch（试玩窗口是 sandbox="allow-scripts"）
+  - 网址加 ?clean 只放 AI 自动对打、不显示面板（展厅封面用）；?seed=xxx 指定地图；window.bombArena 能拿到当前这局
+-->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>炸弹擂台</title>
+<link rel="icon" href="data:,">
+<style>
+  :root{
+    --bg:#10131a; --panel:#181c26; --panel2:#1f2430; --line:rgba(255,255,255,.08); --line2:rgba(255,255,255,.14);
+    --ink:#e9edf3; --dim:#97a1b0; --faint:#647083; --accent:#ff9f43; --accent2:#ffc078; --good:#69db7c; --bad:#ff6b6b;
+    --c0:#ff6b6b; --c1:#4dabf7; --c2:#69db7c; --c3:#ffd43b;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;background:var(--bg);color:var(--ink);
+    font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",system-ui,sans-serif}
+  button,select,input,textarea{font:inherit;color:inherit}
+  button{cursor:pointer}
+  .app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100vh}
+  /* 左边：棋盘 */
+  .stage{display:flex;flex-direction:column;min-width:0;min-height:0;padding:18px 22px 18px 26px;gap:14px}
+  .topbar{display:flex;align-items:center;gap:18px}
+  .brand{display:flex;align-items:baseline;gap:12px}
+  .brand h1{white-space:nowrap;font-size:22px;letter-spacing:.08em;font-weight:800}
+  .brand small{color:var(--faint);letter-spacing:.2em;font-size:11px;font-weight:600}
+  .status{margin-left:auto;display:flex;gap:16px;align-items:center;color:var(--dim);font-variant-numeric:tabular-nums}
+  .status b{color:var(--ink);font-weight:600}
+  .status .sd{color:var(--bad)}
+  .iconbtn{white-space:nowrap;border:1px solid var(--line2);background:var(--panel);border-radius:8px;height:32px;min-width:32px;padding:0 10px;color:var(--dim)}
+  .iconbtn:hover{color:var(--ink);border-color:rgba(255,255,255,.25)}
+  .cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+  .pcard{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:9px 12px;display:flex;gap:10px;align-items:center;min-width:0;transition:opacity .3s}
+  .pcard.empty{opacity:.35}
+  .pcard.dead{opacity:.45}
+  .pcard .dot{width:12px;height:12px;border-radius:50%;flex:none;box-shadow:0 0 0 3px rgba(255,255,255,.06)}
+  .pcard .who{min-width:0;flex:1}
+  .pcard .nm{font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pcard .st{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pcard .kills{font-size:12px;color:var(--faint);white-space:nowrap}
+  .board-wrap{position:relative;flex:1;min-height:0}
+  canvas#board{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:block;border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.45),0 0 0 1px var(--line)}
+  .overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;pointer-events:none}
+  .overlay .card{pointer-events:auto;background:rgba(20,24,33,.92);border:1px solid var(--line2);border-radius:18px;padding:28px 32px;
+    max-width:440px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,.5);backdrop-filter:blur(6px)}
+  .overlay h2{font-size:26px;margin-bottom:8px;letter-spacing:.04em}
+  .overlay p{color:var(--dim);margin-bottom:20px}
+  .overlay .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .overlay[hidden]{display:none}
+  .btn{border:1px solid var(--line2);background:var(--panel2);border-radius:10px;padding:8px 16px;font-weight:600;white-space:nowrap}
+  .btn:hover{border-color:rgba(255,255,255,.28)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#1a1205}
+  .btn.primary:hover{background:var(--accent2)}
+  .btn:disabled{opacity:.4;cursor:default}
+  .btn.small{padding:5px 11px;font-size:13px;border-radius:8px}
+  .scrub{display:flex;gap:12px;align-items:center;color:var(--dim);font-variant-numeric:tabular-nums}
+  .scrub[hidden]{display:none}
+  .scrub input{flex:1;accent-color:var(--accent)}
+  /* 右边：面板 */
+  .side{background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
+  .tabs{display:flex;padding:14px 16px 0;gap:4px;border-bottom:1px solid var(--line)}
+  .tab{background:none;border:none;padding:9px 14px 11px;color:var(--dim);font-weight:600;border-bottom:2px solid transparent;margin-bottom:-1px}
+  .tab.on{color:var(--ink);border-bottom-color:var(--accent)}
+  .pane{display:none;overflow:auto;padding:18px 20px 28px;flex:1;min-height:0}
+  .pane.on{display:block}
+  .sec{margin-bottom:24px}
+  .sec h3{font-size:12px;letter-spacing:.14em;color:var(--faint);font-weight:700;margin-bottom:10px}
+  .seat{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+  .seat .dot{width:10px;height:10px;border-radius:50%;flex:none}
+  .seat label{width:44px;color:var(--dim);font-size:13px}
+  select,input[type=text],input[type=number],textarea{background:var(--panel2);border:1px solid var(--line2);border-radius:8px;padding:6px 10px;outline:none}
+  select:focus,input:focus,textarea:focus{border-color:var(--accent)}
+  .seat select{flex:1;min-width:0}
+  .line{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .line input[type=text]{flex:1;min-width:0}
+  .seg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;overflow:hidden}
+  .seg button{background:none;border:none;padding:5px 11px;color:var(--dim);font-size:13px;font-variant-numeric:tabular-nums}
+  .seg button+button{border-left:1px solid var(--line)}
+  .seg button.on{background:var(--panel2);color:var(--ink)}
+  .hint{color:var(--faint);font-size:12.5px;margin-top:8px}
+  .hint kbd{background:var(--panel2);border:1px solid var(--line2);border-bottom-width:2px;border-radius:5px;padding:0 5px;font:12px ui-monospace,Menlo,monospace;color:var(--dim)}
+  .botlist{display:flex;flex-direction:column;gap:6px}
+  .botrow{display:flex;align-items:center;gap:10px;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 11px}
+  .botrow .nm{flex:1;min-width:0}
+  .botrow .nm b{font-weight:600}
+  .botrow .nm span{color:var(--faint);font-size:12px;margin-left:6px}
+  .botrow input[type=checkbox]{accent-color:var(--accent);width:15px;height:15px}
+  .tag{font-size:11px;color:var(--faint);border:1px solid var(--line2);border-radius:5px;padding:0 5px}
+  textarea{width:100%;min-height:150px;resize:vertical;font:12px/1.5 ui-monospace,Menlo,monospace}
+  .err{color:var(--bad);font-size:12.5px;margin-top:6px;white-space:pre-wrap}
+  .ok{color:var(--good);font-size:12.5px;margin-top:6px}
+  .progress{height:6px;background:var(--panel2);border-radius:4px;overflow:hidden;margin:10px 0 6px}
+  .progress i{display:block;height:100%;width:0;background:var(--accent);transition:width .2s}
+  table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+  th{color:var(--faint);font-weight:600;font-size:11.5px;text-align:right;padding:4px 5px;border-bottom:1px solid var(--line)}
+  td{text-align:right;padding:6px 5px;border-bottom:1px solid var(--line)}
+  th:nth-child(2),td:nth-child(2){text-align:left}
+  td.nm{max-width:110px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-weight:600}
+  .matrix td,.matrix th{text-align:center}
+  .matrix td:first-child,.matrix th:first-child{text-align:left}
+  .matches{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+  .match{display:flex;gap:8px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);font-size:12.5px;cursor:pointer}
+  .match:last-child{border-bottom:none}
+  .match:hover{background:var(--panel2)}
+  .match .no{color:var(--faint);width:30px;font-variant-numeric:tabular-nums}
+  .match .vs{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .match .res{color:var(--dim);white-space:nowrap}
+  .spec{white-space:pre-wrap;font:12px/1.55 ui-monospace,Menlo,monospace;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px;max-height:340px;overflow:auto;color:var(--dim)}
+  details summary{cursor:pointer;color:var(--dim);font-size:13px;margin:8px 0}
+  .clean .side,.clean .topbar,.clean .scrub{display:none}
+  .clean .app{grid-template-columns:1fr}
+  @media (max-width: 900px){
+    .app{grid-template-columns:1fr;height:auto}
+    .side{border-left:none;border-top:1px solid var(--line)}
+    .stage{padding:14px}
+    .board-wrap{flex:none;height:calc((100vw - 28px) * 13.25 / 15)}
+    .topbar{flex-wrap:wrap;gap:8px 14px}
+    .brand small{display:none}
+    .status{margin-left:0;gap:12px;font-size:13px}
+    .cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <main class="stage">
+    <div class="topbar">
+      <div class="brand"><h1>炸弹擂台</h1><small>BOMB ARENA</small></div>
+      <div class="status">
+        <span id="st-tick">第 <b>0</b> 回合</span>
+        <span id="st-sd"></span>
+        <button class="iconbtn" id="btn-sound" title="声音">声音：开</button>
+      </div>
+    </div>
+    <div class="cards" id="cards"></div>
+    <div class="board-wrap" id="board-wrap">
+      <canvas id="board"></canvas>
+      <div class="overlay" id="overlay"><div class="card" id="overlay-card"></div></div>
+    </div>
+    <div class="scrub" id="scrub" hidden>
+      <button class="btn small" id="scrub-play">暂停</button>
+      <input type="range" id="scrub-range" min="0" max="0" value="0">
+      <span id="scrub-text">0 / 0</span>
+    </div>
+  </main>
+  <aside class="side">
+    <nav class="tabs">
+      <button class="tab on" data-tab="play">对战</button>
+      <button class="tab" data-tab="league">擂台</button>
+      <button class="tab" data-tab="bots">bot</button>
+    </nav>
+    <section class="pane on" data-pane="play">
+      <div class="sec">
+        <h3>座位</h3>
+        <div id="seats"></div>
+        <p class="hint">真人 1：<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 走，<kbd>空格</kbd> 放炸弹。真人 2：方向键走，<kbd>回车</kbd> 放炸弹。</p>
+      </div>
+      <div class="sec">
+        <h3>地图</h3>
+        <div class="line"><input type="text" id="seed" spellcheck="false"><button class="btn small" id="btn-reseed">换一张</button></div>
+        <p class="hint">同一个地图种子生成同一张图，bot 用的随机数也跟着种子走，所以同样的对手、同样的种子，结果完全一样。</p>
+      </div>
+      <div class="sec">
+        <h3>速度</h3>
+        <div class="seg" id="speed"></div>
+      </div>
+      <div class="sec line">
+        <button class="btn primary" id="btn-start">开始对战</button>
+        <button class="btn" id="btn-pause" disabled>暂停</button>
+        <button class="btn" id="btn-step" disabled>单步</button>
+      </div>
+    </section>
+    <section class="pane" data-pane="league">
+      <div class="sec">
+        <h3>参赛 bot</h3>
+        <div class="botlist" id="league-bots"></div>
+      </div>
+      <div class="sec">
+        <h3>赛制</h3>
+        <div class="line" style="margin-bottom:10px">
+          <div class="seg" id="league-mode"><button data-v="1v1" class="on">两两 1v1</button><button data-v="ffa">四人混战</button></div>
+          <label style="color:var(--dim);font-size:13px">局数 <input type="number" id="league-games" value="10" min="1" max="200" style="width:64px"></label>
+        </div>
+        <p class="hint" id="league-desc"></p>
+        <div class="line" style="margin-top:12px">
+          <button class="btn primary" id="btn-league">开始循环赛</button>
+          <button class="btn" id="btn-league-stop" disabled>停止</button>
+          <label class="btn small" style="margin-left:auto">导入结果<input type="file" id="league-import" accept=".json,application/json" hidden></label>
+        </div>
+        <div class="progress"><i id="league-bar"></i></div>
+        <div class="hint" id="league-progress">网页里一局要一两秒；想跑几百局，用命令行 <kbd>node tools/arena.mjs</kbd>，结果可以在这里导入看回放。</div>
+      </div>
+      <div class="sec" id="league-result" hidden>
+        <h3>排行榜</h3>
+        <table id="league-table"></table>
+        <h3 style="margin-top:20px">两两得分（行对列）</h3>
+        <table class="matrix" id="league-matrix"></table>
+        <h3 style="margin-top:20px">每一局（点一下看回放）</h3>
+        <div class="matches" id="league-matches"></div>
+        <div class="line" style="margin-top:10px"><button class="btn small" id="btn-export">下载结果 JSON</button></div>
+      </div>
+    </section>
+    <section class="pane" data-pane="bots">
+      <div class="sec">
+        <h3>让别的 AI 写一个 bot</h3>
+        <p class="hint" style="margin:0 0 10px">把下面的规格整份发给任意一个 AI（Claude、GPT、Gemini、DeepSeek……），让它回一个 JS 代码块，粘到下面「加入」就能上场。</p>
+        <div class="line"><button class="btn primary" id="btn-copy-spec">复制给 AI 的提示词</button><span id="copy-msg" class="ok"></span></div>
+        <details><summary>看一下提示词全文</summary><div class="spec" id="spec"></div></details>
+      </div>
+      <div class="sec">
+        <h3>加入 bot</h3>
+        <textarea id="bot-code" spellcheck="false" placeholder="// 粘贴 AI 回给你的代码&#10;const BOT = { name: '…', author: '…' };&#10;function decide(state) { … return 'stay'; }"></textarea>
+        <div class="line" style="margin-top:8px">
+          <button class="btn primary" id="btn-add-bot">加入</button>
+          <label class="btn">上传 .js 文件<input type="file" id="bot-file" accept=".js,.txt,text/javascript" multiple hidden></label>
+        </div>
+        <div id="bot-msg"></div>
+      </div>
+      <div class="sec">
+        <h3>已有的 bot</h3>
+        <div class="botlist" id="bot-list"></div>
+        <p class="hint">你加的 bot 存在这个浏览器里。</p>
+      </div>
+    </section>
+  </aside>
+</div>
+<script type="module">
+// src/engine.js
+var RULES = Object.freeze({
+  width: 15,
+  height: 13,
+  bombFuse: 30,
+  // 放下后第 30 个回合爆炸
+  flameTicks: 5,
+  // 火焰持续 5 个回合（含爆炸那一回合）
+  startBombs: 1,
+  maxBombs: 8,
+  startRange: 2,
+  maxRange: 8,
+  maxSpeed: 2,
+  moveInterval: [4, 3, 2],
+  // 速度等级 0/1/2：走一格之后要隔几个回合才能再走
+  boxDensity: 0.7,
+  itemChance: 0.45,
+  itemWeights: [["bomb", 4], ["fire", 4], ["speed", 2]],
+  suddenDeathTick: 900,
+  // 从第 900 回合起缩圈：每 8 回合从外往里落一组（四向对称的）墙
+  suddenDeathEvery: 8,
+  maxTicks: 2e3
+});
+var ACTIONS = ["stay", "up", "down", "left", "right", "bomb"];
+var DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+var FLOOR = 0;
+var WALL = 1;
+var BOX = 2;
+var SPAWNS = [[1, 1], [RULES.width - 2, 1], [1, RULES.height - 2], [RULES.width - 2, RULES.height - 2]];
+var SEAT_ORDER = [0, 3, 1, 2];
+var CODE = { stay: "s", up: "u", down: "d", left: "l", right: "r", bomb: "b" };
+var UNCODE = { s: "stay", u: "up", d: "down", l: "left", r: "right", b: "bomb" };
+function hashSeed(seed) {
+  let h = 2166136261;
+  for (const ch of String(seed)) {
+    h ^= ch.codePointAt(0);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+function mulberry32(a) {
+  return function() {
+    a |= 0;
+    a = a + 1831565813 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+function pickItem(rng) {
+  const total = RULES.itemWeights.reduce((s, [, w]) => s + w, 0);
+  let r = rng() * total;
+  for (const [type, w] of RULES.itemWeights) {
+    if ((r -= w) < 0) return type;
+  }
+  return RULES.itemWeights[0][0];
+}
+function generate(seed) {
+  const W = RULES.width, H = RULES.height, cx = (W - 1) / 2, cy = (H - 1) / 2;
+  const rng = mulberry32(hashSeed(seed));
+  const qt = [], qi = [];
+  for (let y = 0; y <= cy; y++) {
+    for (let x = 0; x <= cx; x++) {
+      let t = FLOOR, item = null;
+      if (x === 0 || y === 0 || x % 2 === 0 && y % 2 === 0) t = WALL;
+      else if (y === 1 && x <= 2 || x === 1 && y <= 2) t = FLOOR;
+      else if (rng() < RULES.boxDensity) {
+        t = BOX;
+        if (rng() < RULES.itemChance) item = pickItem(rng);
+      }
+      qt[y * (cx + 1) + x] = t;
+      qi[y * (cx + 1) + x] = item;
+    }
+  }
+  const tiles = new Uint8Array(W * H), hidden = new Array(W * H).fill(null);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const q = Math.min(y, H - 1 - y) * (cx + 1) + Math.min(x, W - 1 - x);
+      tiles[y * W + x] = qt[q];
+      hidden[y * W + x] = qi[q];
+    }
+  }
+  return { tiles, hidden };
+}
+function shrinkOrder(W = RULES.width, H = RULES.height) {
+  const cx = (W - 1) / 2, cy = (H - 1) / 2, groups = [];
+  const pillar = (x, y) => x % 2 === 0 && y % 2 === 0;
+  for (let r = 1; r <= Math.min(cx, cy); r++) {
+    const quad = [];
+    for (let x = r; x <= cx; x++) quad.push([x, r]);
+    for (let y = r + 1; y <= cy; y++) quad.push([r, y]);
+    quad.sort((a, b) => a[0] - r + a[1] - r - (b[0] - r + b[1] - r) || a[1] - b[1]);
+    for (const [x, y] of quad) {
+      const set = /* @__PURE__ */ new Set();
+      for (const [mx, my] of [[x, y], [W - 1 - x, y], [x, H - 1 - y], [W - 1 - x, H - 1 - y]]) if (!pillar(mx, my)) set.add(my * W + mx);
+      if (set.size) groups.push([...set].sort((a, b) => a - b));
+    }
+  }
+  return groups;
+}
+function createGame({ seed = "arena", seats = [true, true, true, true] } = {}) {
+  const W = RULES.width, H = RULES.height;
+  const { tiles, hidden } = generate(seed);
+  const players = [];
+  SPAWNS.forEach(([x, y], id) => {
+    if (!seats[id]) return;
+    players.push({
+      id,
+      x,
+      y,
+      alive: true,
+      bombLimit: RULES.startBombs,
+      bombsPlaced: 0,
+      range: RULES.startRange,
+      speed: 0,
+      cooldown: 0,
+      kills: 0,
+      suicide: false,
+      deathTick: null,
+      deathCause: null,
+      killedBy: null,
+      lastAction: "stay",
+      dir: "down"
+    });
+  });
+  return {
+    seed: String(seed),
+    tick: 0,
+    width: W,
+    height: H,
+    tiles,
+    hidden,
+    items: new Array(W * H).fill(null),
+    bombs: [],
+    flames: new Uint8Array(W * H),
+    flameOwner: new Int8Array(W * H).fill(-1),
+    players,
+    shrink: shrinkOrder(W, H),
+    shrinkDone: 0,
+    over: false,
+    winner: null,
+    nextBombId: 1
+  };
+}
+function normalizeAction(a) {
+  if (typeof a !== "string") return "stay";
+  a = a.trim().toLowerCase();
+  return ACTIONS.includes(a) ? a : "stay";
+}
+var bombAt = (g, x, y) => g.bombs.find((b) => b.x === x && b.y === y) || null;
+function kill(g, p, cause, by, ev) {
+  p.alive = false;
+  p.deathTick = g.tick;
+  p.deathCause = cause;
+  p.killedBy = by;
+  if (by === p.id) p.suicide = true;
+  else if (by != null && by >= 0) {
+    const k = g.players.find((q) => q.id === by);
+    if (k) k.kills++;
+  }
+  ev.push({ type: "death", id: p.id, x: p.x, y: p.y, cause, by });
+}
+function step(g, actions) {
+  if (g.over) return [];
+  const W = g.width, ev = [];
+  g.tick++;
+  const alive = g.players.filter((p) => p.alive);
+  for (const p of alive) p.lastAction = normalizeAction(actions ? actions[p.id] : null);
+  for (const p of alive) {
+    if (p.lastAction !== "bomb" || p.bombsPlaced >= p.bombLimit || bombAt(g, p.x, p.y)) continue;
+    g.bombs.push({ id: g.nextBombId++, x: p.x, y: p.y, owner: p.id, timer: RULES.bombFuse, range: p.range });
+    p.bombsPlaced++;
+    ev.push({ type: "bomb", x: p.x, y: p.y, owner: p.id });
+  }
+  for (const p of alive) {
+    const d = DIRS[p.lastAction];
+    if (!d) continue;
+    p.dir = p.lastAction;
+    if (p.cooldown > 0) continue;
+    const nx = p.x + d[0], ny = p.y + d[1];
+    if (g.tiles[ny * W + nx] !== FLOOR || bombAt(g, nx, ny)) continue;
+    p.x = nx;
+    p.y = ny;
+    p.cooldown = RULES.moveInterval[p.speed];
+    ev.push({ type: "move", id: p.id });
+  }
+  for (const b of g.bombs) b.timer--;
+  const queue = g.bombs.filter((b) => b.timer <= 0);
+  const exploded = /* @__PURE__ */ new Set(), boxes = /* @__PURE__ */ new Set();
+  while (queue.length) {
+    const b = queue.shift();
+    if (exploded.has(b)) continue;
+    exploded.add(b);
+    const owner = g.players.find((p) => p.id === b.owner);
+    if (owner) owner.bombsPlaced--;
+    const lit = [[b.x, b.y]];
+    const ignite = (x, y) => {
+      const i = y * W + x;
+      g.flames[i] = RULES.flameTicks;
+      g.flameOwner[i] = b.owner;
+      g.items[i] = null;
+    };
+    ignite(b.x, b.y);
+    for (const [dx, dy] of Object.values(DIRS)) {
+      for (let k = 1; k <= b.range; k++) {
+        const x = b.x + dx * k, y = b.y + dy * k, i = y * W + x;
+        if (g.tiles[i] === WALL) break;
+        ignite(x, y);
+        lit.push([x, y]);
+        if (g.tiles[i] === BOX) {
+          boxes.add(i);
+          break;
+        }
+        const other = bombAt(g, x, y);
+        if (other && !exploded.has(other)) {
+          queue.push(other);
+          break;
+        }
+      }
+    }
+    ev.push({ type: "explode", x: b.x, y: b.y, owner: b.owner, tiles: lit });
+  }
+  if (exploded.size) g.bombs = g.bombs.filter((b) => !exploded.has(b));
+  for (const i of boxes) {
+    g.tiles[i] = FLOOR;
+    if (g.hidden[i]) {
+      g.items[i] = g.hidden[i];
+      g.hidden[i] = null;
+    }
+    ev.push({ type: "box", x: i % W, y: i / W | 0, item: g.items[i] });
+  }
+  const sd = g.tick - RULES.suddenDeathTick;
+  if (sd >= 0 && sd % RULES.suddenDeathEvery === 0 && g.shrinkDone < g.shrink.length) {
+    for (const i of g.shrink[g.shrinkDone++]) {
+      const x = i % W, y = i / W | 0;
+      g.tiles[i] = WALL;
+      g.items[i] = null;
+      g.hidden[i] = null;
+      g.flames[i] = 0;
+      g.flameOwner[i] = -1;
+      const b = bombAt(g, x, y);
+      if (b) {
+        g.bombs = g.bombs.filter((q) => q !== b);
+        const o = g.players.find((p) => p.id === b.owner);
+        if (o) o.bombsPlaced--;
+      }
+      ev.push({ type: "wall", x, y });
+      for (const p of alive) if (p.alive && p.x === x && p.y === y) kill(g, p, "wall", null, ev);
+    }
+  }
+  for (const p of alive) {
+    const i = p.y * W + p.x;
+    if (p.alive && g.flames[i] > 0) kill(g, p, "flame", g.flameOwner[i], ev);
+  }
+  const taken = /* @__PURE__ */ new Set();
+  for (const p of alive) {
+    if (!p.alive) continue;
+    const i = p.y * W + p.x, it = g.items[i];
+    if (!it) continue;
+    if (it === "bomb") p.bombLimit = Math.min(RULES.maxBombs, p.bombLimit + 1);
+    else if (it === "fire") p.range = Math.min(RULES.maxRange, p.range + 1);
+    else if (it === "speed") p.speed = Math.min(RULES.maxSpeed, p.speed + 1);
+    taken.add(i);
+    ev.push({ type: "pickup", id: p.id, item: it, x: p.x, y: p.y });
+  }
+  for (const i of taken) g.items[i] = null;
+  for (let i = 0; i < g.flames.length; i++) if (g.flames[i] > 0 && --g.flames[i] === 0) g.flameOwner[i] = -1;
+  for (const p of g.players) if (p.cooldown > 0) p.cooldown--;
+  const left = g.players.filter((p) => p.alive);
+  if (left.length <= 1 || g.tick >= RULES.maxTicks) {
+    g.over = true;
+    g.winner = left.length === 1 ? left[0].id : null;
+    ev.push({ type: "over", winner: g.winner });
+  }
+  return ev;
+}
+function standings(g) {
+  const key = (p) => p.alive ? Infinity : p.deathTick;
+  const out = {};
+  for (const p of g.players) out[p.id] = 1 + g.players.filter((q) => key(q) > key(p)).length;
+  return out;
+}
+function botView(g, me) {
+  const W = g.width, H = g.height;
+  const grid = [];
+  for (let y = 0; y < H; y++) {
+    let row = "";
+    for (let x = 0; x < W; x++) {
+      const t = g.tiles[y * W + x];
+      row += t === WALL ? "#" : t === BOX ? "+" : ".";
+    }
+    grid.push(row);
+  }
+  const flames = [], items = [];
+  for (let i = 0; i < W * H; i++) {
+    if (g.flames[i] > 0) flames.push({ x: i % W, y: i / W | 0, timer: g.flames[i] });
+    if (g.items[i]) items.push({ x: i % W, y: i / W | 0, type: g.items[i] });
+  }
+  const next = [];
+  for (let k = 0; k < 12 && g.shrinkDone + k < g.shrink.length; k++) {
+    const tick = RULES.suddenDeathTick + (g.shrinkDone + k) * RULES.suddenDeathEvery;
+    for (const i of g.shrink[g.shrinkDone + k]) next.push({ x: i % W, y: i / W | 0, tick, in: tick - g.tick });
+  }
+  return {
+    tick: g.tick,
+    me,
+    width: W,
+    height: H,
+    grid,
+    players: g.players.map((p) => ({
+      id: p.id,
+      x: p.x,
+      y: p.y,
+      alive: p.alive,
+      bombLimit: p.bombLimit,
+      bombsPlaced: p.bombsPlaced,
+      range: p.range,
+      speed: p.speed,
+      cooldown: p.cooldown,
+      moveInterval: RULES.moveInterval[p.speed]
+    })),
+    bombs: g.bombs.map((b) => ({ x: b.x, y: b.y, owner: b.owner, timer: b.timer, range: b.range })),
+    flames,
+    items,
+    suddenDeath: { startTick: RULES.suddenDeathTick, every: RULES.suddenDeathEvery, next },
+    rules: { ...RULES, moveInterval: [...RULES.moveInterval], itemWeights: void 0 }
+  };
+}
+var encodeAction = (a) => CODE[a] || "s";
+var decodeAction = (c) => UNCODE[c] || "stay";
+
+// src/league.js
+function schedule(n, { mode = "1v1", games = 10, seed = "league" } = {}) {
+  const out = [];
+  if (n < 2) return out;
+  if (mode === "1v1") {
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        for (let g = 0; g < games; g++) {
+          const seats = [null, null, null, null];
+          const [a, b] = g % 2 === 0 ? [i, j] : [j, i];
+          seats[0] = a;
+          seats[3] = b;
+          out.push({ seed: `${seed}:${g >> 1}`, seats });
+        }
+      }
+    }
+    return out;
+  }
+  for (let g = 0; g < games; g++) {
+    const ids = [...Array(n).keys()];
+    let groups;
+    if (n <= 4) {
+      groups = [ids.map((_, k) => ids[(k + g) % n])];
+    } else {
+      const rng = mulberry32(hashSeed(`${seed}:groups:${g}`));
+      for (let k = ids.length - 1; k > 0; k--) {
+        const r = Math.floor(rng() * (k + 1));
+        [ids[k], ids[r]] = [ids[r], ids[k]];
+      }
+      groups = [];
+      for (let k = 0; k < ids.length; k += 4) groups.push(ids.slice(k, k + 4));
+      const last = groups[groups.length - 1];
+      if (last.length === 1) last.unshift(groups[groups.length - 2].pop());
+    }
+    groups.forEach((grp, gi) => {
+      const seats = [null, null, null, null];
+      grp.forEach((bot, k) => {
+        seats[SEAT_ORDER[k]] = bot;
+      });
+      out.push({ seed: `${seed}:${g}:${gi}`, seats });
+    });
+  }
+  return out;
+}
+function tally(bots2, matches) {
+  const n = bots2.length;
+  const stat = bots2.map((b, i) => ({
+    index: i,
+    name: b.name,
+    author: b.author || "",
+    games: 0,
+    wins: 0,
+    draws: 0,
+    losses: 0,
+    kills: 0,
+    suicides: 0,
+    errors: 0,
+    timeouts: 0,
+    survived: 0,
+    placeSum: 0
+  }));
+  const pw = [...Array(n)].map(() => new Array(n).fill(0));
+  const pn = [...Array(n)].map(() => new Array(n).fill(0));
+  for (const m of matches) {
+    const seated = m.seats.map((b, s2) => b == null ? null : { b, s: s2 }).filter(Boolean);
+    const best = Math.min(...seated.map(({ s: s2 }) => m.ranks[s2]));
+    const nBest = seated.filter(({ s: s2 }) => m.ranks[s2] === best).length;
+    for (const { b, s: s2 } of seated) {
+      const st = stat[b];
+      st.games++;
+      const r = m.ranks[s2];
+      if (r === best && nBest === 1) st.wins++;
+      else if (r === best) st.draws++;
+      else st.losses++;
+      st.placeSum += r;
+      st.kills += m.kills?.[s2] || 0;
+      st.suicides += m.suicide?.[s2] ? 1 : 0;
+      st.errors += m.errors?.[s2] || 0;
+      st.timeouts += m.timeouts?.[s2] || 0;
+      st.survived += m.deathTick?.[s2] ?? m.ticks ?? 0;
+    }
+    for (const x of seated) {
+      for (const y of seated) {
+        if (x.b === y.b || x.s >= y.s) continue;
+        const rx = m.ranks[x.s], ry = m.ranks[y.s];
+        const sx = rx < ry ? 1 : rx > ry ? 0 : 0.5;
+        pw[x.b][y.b] += sx;
+        pw[y.b][x.b] += 1 - sx;
+        pn[x.b][y.b]++;
+        pn[y.b][x.b]++;
+      }
+    }
+  }
+  const s = new Array(n).fill(1);
+  for (let it = 0; it < 500; it++) {
+    let delta = 0;
+    for (let i = 0; i < n; i++) {
+      let w = 0, d = 0;
+      for (let j = 0; j < n; j++) {
+        if (i === j || pn[i][j] === 0) continue;
+        w += pw[i][j] + 0.5;
+        d += (pn[i][j] + 1) / (s[i] + s[j]);
+      }
+      if (d > 0) {
+        const ns = w / d;
+        delta = Math.max(delta, Math.abs(ns - s[i]));
+        s[i] = ns;
+      }
+    }
+    const gm = Math.exp(s.reduce((a, v) => a + Math.log(v), 0) / n);
+    for (let i = 0; i < n; i++) s[i] /= gm;
+    if (delta < 1e-9) break;
+  }
+  for (const st of stat) {
+    const i = st.index;
+    st.rating = Math.round(1500 + 400 * Math.log10(s[i]));
+    st.winRate = st.games ? (st.wins + st.draws / 2) / st.games : 0;
+    st.avgPlace = st.games ? st.placeSum / st.games : 0;
+    st.avgSurvive = st.games ? Math.round(st.survived / st.games) : 0;
+  }
+  const table = [...stat].sort((a, b) => b.rating - a.rating || b.winRate - a.winRate);
+  return { table, pairScore: pw, pairGames: pn };
+}
+
+// src/botwrap.js
+function wrapBot(code) {
+  return "(function () {\n" + code + '\n;return { decide: typeof decide === "function" ? decide : null, info: (typeof BOT !== "undefined" && BOT) ? BOT : null };\n})()';
+}
+function seededRandomSource(seed) {
+  return "Math.random = (function (a) { return function () { a |= 0; a = (a + 0x6D2B79F5) | 0; var t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; })(" + (seed >>> 0) + ");";
+}
+function botLabel(info, fallback) {
+  const name = info && typeof info.name === "string" && info.name.trim() ? info.name.trim().slice(0, 24) : fallback;
+  const author = info && typeof info.author === "string" ? info.author.trim().slice(0, 24) : "";
+  return { name, author };
+}
+
+// src/runner.js
+var WORKER_SRC = `
+let bot = null;
+self.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'load') {
+    try {
+      (0, eval)(m.random + 'var console = self.console;');
+      bot = (0, eval)(m.wrapped);
+      self.postMessage({ type: 'loaded', ok: !!(bot && bot.decide), info: bot && bot.info ? JSON.parse(JSON.stringify(bot.info)) : null });
+    } catch (err) {
+      self.postMessage({ type: 'loaded', ok: false, error: String(err && err.message || err) });
+    }
+    return;
+  }
+  if (m.type === 'tick') {
+    let action = null, error = null;
+    try { const a = bot.decide(m.state); action = typeof a === 'string' ? a : null; }
+    catch (err) { error = String(err && err.message || err); }
+    self.postMessage({ type: 'act', id: m.id, action, error });
+  }
+};`;
+var workerUrl = null;
+var workerOk = true;
+function newWorker() {
+  if (!workerUrl) workerUrl = URL.createObjectURL(new Blob([WORKER_SRC], { type: "text/javascript" }));
+  return new Worker(workerUrl);
+}
+async function inspectBot(code, fallbackName) {
+  const b = await createBot(code, 1, { timeout: 1500 });
+  b.dispose();
+  if (!b.ok) throw new Error(b.error || "没有找到顶层的 function decide(state)");
+  return botLabel(b.info, fallbackName);
+}
+async function createBot(code, seed, { timeout = 100, hangMs = 2e3 } = {}) {
+  const wrapped = wrapBot(code), random = seededRandomSource(seed);
+  if (workerOk) {
+    let w = null;
+    try {
+      w = newWorker();
+    } catch {
+      workerOk = false;
+    }
+    if (w) return createWorkerBot(w, wrapped, random, timeout, hangMs);
+  }
+  return createInlineBot(wrapped, random);
+}
+function createWorkerBot(w, wrapped, random, timeout, hangMs) {
+  return new Promise((resolve) => {
+    let seq = 0, pending = null, dead = false;
+    const stat = { errors: 0, timeouts: 0, slowest: 0, firstError: null };
+    const fail = (msg) => {
+      if (!stat.firstError) stat.firstError = msg;
+    };
+    const api = {
+      ok: false,
+      info: null,
+      error: null,
+      stat,
+      decide(state) {
+        if (dead) return Promise.resolve("stay");
+        if (pending) {
+          stat.timeouts++;
+          if (performance.now() - pending.t0 > hangMs) {
+            dead = true;
+            w.terminate();
+            fail(`回合 ${state.tick + 1}：卡住超过 ${hangMs / 1e3} 秒，判定死机`);
+          }
+          return Promise.resolve("stay");
+        }
+        const id = ++seq, t0 = performance.now();
+        return new Promise((res) => {
+          pending = { id, t0, res };
+          pending.timer = setTimeout(() => {
+            if (!pending || pending.id !== id) return;
+            stat.timeouts++;
+            fail(`回合 ${state.tick + 1}：超时`);
+            pending.res = null;
+            res("stay");
+          }, timeout);
+          w.postMessage({ type: "tick", id, state });
+        });
+      },
+      dispose() {
+        dead = true;
+        w.terminate();
+      }
+    };
+    w.onmessage = (e) => {
+      const m = e.data;
+      if (m.type === "loaded") {
+        api.ok = m.ok;
+        api.info = m.info;
+        api.error = m.error || (m.ok ? null : "没有找到顶层的 function decide(state)");
+        resolve(api);
+        return;
+      }
+      if (m.type === "act" && pending && pending.id === m.id) {
+        const p = pending;
+        pending = null;
+        clearTimeout(p.timer);
+        stat.slowest = Math.max(stat.slowest, performance.now() - p.t0);
+        if (m.error) {
+          stat.errors++;
+          fail(m.error);
+        }
+        if (p.res) p.res(m.error ? "stay" : m.action);
+      }
+    };
+    w.onerror = (e) => {
+      e.preventDefault();
+      if (!api.ok) {
+        api.error = e.message;
+        resolve(api);
+      }
+    };
+    const loadTimer = setTimeout(() => {
+      if (!api.ok && !api.error) {
+        api.error = "加载超时（顶层代码可能有死循环）";
+        w.terminate();
+        dead = true;
+        resolve(api);
+      }
+    }, 3e3);
+    w.addEventListener("message", () => clearTimeout(loadTimer), { once: true });
+    w.postMessage({ type: "load", wrapped, random });
+  });
+}
+function createInlineBot(wrapped, random) {
+  const stat = { errors: 0, timeouts: 0, slowest: 0, firstError: null };
+  const api = { ok: false, info: null, error: null, stat, dispose() {
+  } };
+  let bot = null, rand = null;
+  try {
+    const saved = Math.random;
+    rand = new Function(random + "return Math.random;")();
+    Math.random = saved;
+    bot = new Function("return " + wrapped)();
+    api.ok = !!(bot && bot.decide);
+    api.info = bot && bot.info;
+    if (!api.ok) api.error = "没有找到顶层的 function decide(state)";
+  } catch (err) {
+    api.error = String(err && err.message || err);
+  }
+  api.decide = async (state) => {
+    const saved = Math.random, t0 = performance.now();
+    Math.random = rand;
+    try {
+      const a = bot.decide(JSON.parse(JSON.stringify(state)));
+      return typeof a === "string" ? a : "stay";
+    } catch (err) {
+      stat.errors++;
+      if (!stat.firstError) stat.firstError = String(err && err.message || err);
+      return "stay";
+    } finally {
+      Math.random = saved;
+      stat.slowest = Math.max(stat.slowest, performance.now() - t0);
+    }
+  };
+  return Promise.resolve(api);
+}
+
+// src/render.js
+var SEAT_COLORS = ["#ff6b6b", "#4dabf7", "#69db7c", "#ffd43b"];
+var SEAT_DARK = ["#c92a2a", "#1864ab", "#2b8a3e", "#e67700"];
+var ITEM_STYLE = {
+  bomb: { bg: "#364fc7", ring: "#91a7ff", label: "炸弹+1" },
+  fire: { bg: "#d9480f", ring: "#ffc078", label: "火力+1" },
+  speed: { bg: "#2b8a3e", ring: "#8ce99a", label: "速度+1" }
+};
+function drawBoard(ctx2, g, v) {
+  const T = v.tile, W = g.width, H = g.height, now = v.now;
+  ctx2.save();
+  ctx2.translate(v.ox + (v.shake ? (Math.random() - 0.5) * v.shake : 0), v.oy + (v.shake ? (Math.random() - 0.5) * v.shake : 0));
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    ctx2.fillStyle = (x + y) % 2 ? "#1d2833" : "#212e3a";
+    ctx2.fillRect(x * T, y * T, T, T);
+  }
+  if (v.warn) {
+    const a = 0.18 + 0.16 * Math.sin(now / 110);
+    ctx2.fillStyle = `rgba(255,70,70,${a})`;
+    for (const i of v.warn) ctx2.fillRect(i % W * T, (i / W | 0) * T, T, T);
+  }
+  ctx2.fillStyle = "rgba(0,0,0,.28)";
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const t = g.tiles[y * W + x];
+    if (t !== 0) ctx2.fillRect(x * T + T * 0.12, y * T + T * 0.18, T, T);
+  }
+  for (let i = 0; i < W * H; i++) if (g.items[i]) drawItem(ctx2, g.items[i], i % W * T, (i / W | 0) * T, T, now + i * 97);
+  ctx2.save();
+  ctx2.globalCompositeOperation = "lighter";
+  for (let i = 0; i < W * H; i++) {
+    const f = g.flames[i];
+    if (f > 0) drawFlame(ctx2, i % W * T, (i / W | 0) * T, T, f / RULES.flameTicks, now + i * 31);
+  }
+  ctx2.restore();
+  for (const b of g.bombs) drawBomb(ctx2, b, T, now);
+  const actors = g.players.filter((p) => p.alive).map((p) => ({ p, pos: actorPos(p, v.anims[p.id], now) }));
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x, t = g.tiles[i];
+      if (t === WALL) drawWall(ctx2, x * T, y * T, T, v.shrinkSet && v.shrinkSet.has(i) ? v.shrinkSet.get(i) : null, now);
+      else if (t === BOX) drawBox(ctx2, x * T, y * T, T);
+    }
+    for (const a of actors) if (Math.round(a.pos.y) === y) drawBomber(ctx2, a.p, a.pos, T, now, v.anims[a.p.id]);
+  }
+  drawFx(ctx2, v.fx, T, now);
+  ctx2.restore();
+}
+function actorPos(p, anim, now) {
+  if (!anim || now >= anim.t0 + anim.dur) return { x: p.x, y: p.y, walking: false };
+  const k = Math.max(0, (now - anim.t0) / anim.dur);
+  return { x: anim.fx + (p.x - anim.fx) * k, y: anim.fy + (p.y - anim.fy) * k, walking: true, k };
+}
+function roundRect(ctx2, x, y, w, h, r) {
+  ctx2.beginPath();
+  ctx2.moveTo(x + r, y);
+  ctx2.arcTo(x + w, y, x + w, y + h, r);
+  ctx2.arcTo(x + w, y + h, x, y + h, r);
+  ctx2.arcTo(x, y + h, x, y, r);
+  ctx2.arcTo(x, y, x + w, y, r);
+  ctx2.closePath();
+}
+function drawWall(ctx2, x, y, T, fall, now) {
+  let dy = 0, red = false;
+  if (fall) {
+    red = true;
+    const k = Math.min(1, (now - fall) / 260);
+    dy = -(1 - k * k) * T * 1.4;
+  }
+  const lift = T * 0.16;
+  ctx2.fillStyle = red ? "#5c2f35" : "#3b4556";
+  ctx2.fillRect(x, y + dy - lift + T * 0.02, T, T + lift * 0.4);
+  ctx2.fillStyle = red ? "#8a414a" : "#5d6b80";
+  ctx2.fillRect(x, y + dy - lift, T, T * 0.86);
+  ctx2.fillStyle = red ? "rgba(255,190,190,.18)" : "rgba(255,255,255,.1)";
+  ctx2.fillRect(x, y + dy - lift, T, T * 0.08);
+  ctx2.strokeStyle = "rgba(0,0,0,.25)";
+  ctx2.lineWidth = Math.max(1, T * 0.03);
+  ctx2.beginPath();
+  ctx2.moveTo(x, y + dy - lift + T * 0.43);
+  ctx2.lineTo(x + T, y + dy - lift + T * 0.43);
+  ctx2.moveTo(x + T * 0.5, y + dy - lift);
+  ctx2.lineTo(x + T * 0.5, y + dy - lift + T * 0.43);
+  ctx2.moveTo(x + T * 0.25, y + dy - lift + T * 0.43);
+  ctx2.lineTo(x + T * 0.25, y + dy - lift + T * 0.86);
+  ctx2.moveTo(x + T * 0.75, y + dy - lift + T * 0.43);
+  ctx2.lineTo(x + T * 0.75, y + dy - lift + T * 0.86);
+  ctx2.stroke();
+}
+function drawBox(ctx2, x, y, T) {
+  const p = T * 0.06, lift = T * 0.12, w = T - p * 2;
+  ctx2.fillStyle = "#8a5a2b";
+  roundRect(ctx2, x + p, y + p - lift, w, w + lift * 0.6, T * 0.08);
+  ctx2.fill();
+  ctx2.fillStyle = "#c98b4f";
+  roundRect(ctx2, x + p, y + p - lift, w, w * 0.9, T * 0.08);
+  ctx2.fill();
+  ctx2.strokeStyle = "#8a5a2b";
+  ctx2.lineWidth = Math.max(1.5, T * 0.07);
+  const ix = x + p + T * 0.14, iy = y + p - lift + T * 0.14, iw = w - T * 0.28, ih = w * 0.9 - T * 0.28;
+  ctx2.strokeRect(ix, iy, iw, ih);
+  ctx2.beginPath();
+  ctx2.moveTo(ix, iy);
+  ctx2.lineTo(ix + iw, iy + ih);
+  ctx2.stroke();
+  ctx2.fillStyle = "rgba(255,235,200,.25)";
+  ctx2.fillRect(x + p + T * 0.06, y + p - lift + T * 0.03, w - T * 0.12, T * 0.05);
+}
+function drawItem(ctx2, type, x, y, T, t) {
+  const s = ITEM_STYLE[type], cx = x + T / 2, cy = y + T / 2 + Math.sin(t / 260) * T * 0.05, r = T * 0.32;
+  ctx2.fillStyle = "rgba(0,0,0,.3)";
+  ctx2.beginPath();
+  ctx2.ellipse(cx, y + T * 0.84, r * 0.8, r * 0.25, 0, 0, Math.PI * 2);
+  ctx2.fill();
+  ctx2.fillStyle = s.bg;
+  ctx2.strokeStyle = s.ring;
+  ctx2.lineWidth = Math.max(1.5, T * 0.06);
+  ctx2.beginPath();
+  ctx2.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx2.fill();
+  ctx2.stroke();
+  ctx2.fillStyle = "#fff";
+  ctx2.strokeStyle = "#fff";
+  if (type === "bomb") {
+    ctx2.beginPath();
+    ctx2.arc(cx - r * 0.08, cy + r * 0.12, r * 0.42, 0, Math.PI * 2);
+    ctx2.fill();
+    ctx2.lineWidth = Math.max(1, T * 0.04);
+    ctx2.beginPath();
+    ctx2.moveTo(cx + r * 0.18, cy - r * 0.22);
+    ctx2.quadraticCurveTo(cx + r * 0.4, cy - r * 0.6, cx + r * 0.55, cy - r * 0.5);
+    ctx2.stroke();
+  } else if (type === "fire") {
+    ctx2.beginPath();
+    ctx2.moveTo(cx, cy - r * 0.62);
+    ctx2.bezierCurveTo(cx + r * 0.62, cy - r * 0.1, cx + r * 0.45, cy + r * 0.55, cx, cy + r * 0.55);
+    ctx2.bezierCurveTo(cx - r * 0.45, cy + r * 0.55, cx - r * 0.55, cy, cx - r * 0.12, cy - r * 0.25);
+    ctx2.quadraticCurveTo(cx - r * 0.05, cy, cx, cy - r * 0.62);
+    ctx2.fill();
+  } else {
+    ctx2.beginPath();
+    ctx2.moveTo(cx + r * 0.12, cy - r * 0.62);
+    ctx2.lineTo(cx - r * 0.38, cy + r * 0.08);
+    ctx2.lineTo(cx - r * 0.02, cy + r * 0.08);
+    ctx2.lineTo(cx - r * 0.14, cy + r * 0.62);
+    ctx2.lineTo(cx + r * 0.38, cy - r * 0.1);
+    ctx2.lineTo(cx + r * 0.02, cy - r * 0.1);
+    ctx2.closePath();
+    ctx2.fill();
+  }
+}
+function drawFlame(ctx2, x, y, T, k, t) {
+  const cx = x + T / 2, cy = y + T / 2, flick = 0.9 + 0.1 * Math.sin(t / 37);
+  const g = ctx2.createRadialGradient(cx, cy, 0, cx, cy, T * 0.75 * flick);
+  g.addColorStop(0, `rgba(255,255,230,${0.95 * k})`);
+  g.addColorStop(0.35, `rgba(255,212,59,${0.85 * k})`);
+  g.addColorStop(0.7, `rgba(255,107,26,${0.6 * k})`);
+  g.addColorStop(1, "rgba(255,60,0,0)");
+  ctx2.fillStyle = g;
+  ctx2.fillRect(x - T * 0.25, y - T * 0.25, T * 1.5, T * 1.5);
+}
+function drawBomb(ctx2, b, T, now) {
+  const cx = b.x * T + T / 2, cy = b.y * T + T / 2 + T * 0.04;
+  const urgency = 1 - b.timer / RULES.bombFuse;
+  const pulse = 1 + 0.07 * Math.sin(now / (160 - urgency * 120));
+  const r = T * 0.33 * pulse;
+  ctx2.fillStyle = "rgba(0,0,0,.35)";
+  ctx2.beginPath();
+  ctx2.ellipse(cx, b.y * T + T * 0.86, r * 0.95, r * 0.3, 0, 0, Math.PI * 2);
+  ctx2.fill();
+  ctx2.strokeStyle = SEAT_COLORS[b.owner];
+  ctx2.lineWidth = Math.max(1.5, T * 0.05);
+  ctx2.beginPath();
+  ctx2.ellipse(cx, b.y * T + T * 0.86, r * 1.05, r * 0.36, 0, 0, Math.PI * 2);
+  ctx2.stroke();
+  const g = ctx2.createRadialGradient(cx - r * 0.35, cy - r * 0.4, r * 0.1, cx, cy, r);
+  g.addColorStop(0, b.timer < 8 && Math.floor(now / 90) % 2 ? "#ff8787" : "#5c6370");
+  g.addColorStop(1, "#0d0f14");
+  ctx2.fillStyle = g;
+  ctx2.beginPath();
+  ctx2.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx2.fill();
+  ctx2.fillStyle = "#2b2f38";
+  ctx2.fillRect(cx + r * 0.25, cy - r * 1.05, r * 0.38, r * 0.3);
+  ctx2.strokeStyle = "#c9a26b";
+  ctx2.lineWidth = Math.max(1, T * 0.035);
+  const fx = cx + r * 0.75, fy = cy - r * 1.35;
+  ctx2.beginPath();
+  ctx2.moveTo(cx + r * 0.44, cy - r * 1);
+  ctx2.quadraticCurveTo(cx + r * 0.5, fy, fx, fy);
+  ctx2.stroke();
+  const sp = T * (0.08 + 0.05 * Math.random());
+  ctx2.fillStyle = Math.random() < 0.5 ? "#ffe066" : "#ff922b";
+  ctx2.beginPath();
+  ctx2.arc(fx, fy, sp, 0, Math.PI * 2);
+  ctx2.fill();
+}
+function drawBomber(ctx2, p, pos, T, now, anim) {
+  const cx = pos.x * T + T / 2;
+  const bob = pos.walking ? Math.abs(Math.sin(pos.k * Math.PI)) * T * 0.08 : Math.sin(now / 300 + p.id) * T * 0.015;
+  const cy = pos.y * T + T * 0.48 - bob, r = T * 0.33;
+  const col = SEAT_COLORS[p.id], dark = SEAT_DARK[p.id];
+  ctx2.fillStyle = "rgba(0,0,0,.35)";
+  ctx2.beginPath();
+  ctx2.ellipse(cx, pos.y * T + T * 0.86, r * 0.85, r * 0.28, 0, 0, Math.PI * 2);
+  ctx2.fill();
+  const step2 = pos.walking ? Math.sin(pos.k * Math.PI * 2) * r * 0.25 : 0;
+  ctx2.fillStyle = dark;
+  ctx2.beginPath();
+  ctx2.ellipse(cx - r * 0.42, cy + r * 0.92 + step2 * 0.3, r * 0.3, r * 0.2, 0, 0, Math.PI * 2);
+  ctx2.fill();
+  ctx2.beginPath();
+  ctx2.ellipse(cx + r * 0.42, cy + r * 0.92 - step2 * 0.3, r * 0.3, r * 0.2, 0, 0, Math.PI * 2);
+  ctx2.fill();
+  const g = ctx2.createRadialGradient(cx - r * 0.35, cy - r * 0.45, r * 0.1, cx, cy, r * 1.1);
+  g.addColorStop(0, "#fff");
+  g.addColorStop(0.25, col);
+  g.addColorStop(1, dark);
+  ctx2.fillStyle = g;
+  ctx2.beginPath();
+  ctx2.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx2.fill();
+  ctx2.strokeStyle = dark;
+  ctx2.lineWidth = Math.max(1, T * 0.04);
+  ctx2.beginPath();
+  ctx2.moveTo(cx, cy - r);
+  ctx2.quadraticCurveTo(cx + r * 0.1, cy - r * 1.35, cx + r * 0.35, cy - r * 1.4);
+  ctx2.stroke();
+  ctx2.fillStyle = "#ffe066";
+  ctx2.beginPath();
+  ctx2.arc(cx + r * 0.38, cy - r * 1.42, r * (0.14 + 0.04 * Math.sin(now / 80 + p.id)), 0, Math.PI * 2);
+  ctx2.fill();
+  const [lx, ly] = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] }[p.dir] || [0, 1];
+  for (const s of [-1, 1]) {
+    const ex = cx + s * r * 0.36 + lx * r * 0.18, ey = cy - r * 0.08 + ly * r * 0.14;
+    ctx2.fillStyle = "#fff";
+    ctx2.beginPath();
+    ctx2.ellipse(ex, ey, r * 0.22, r * 0.28, 0, 0, Math.PI * 2);
+    ctx2.fill();
+    ctx2.fillStyle = "#111";
+    ctx2.beginPath();
+    ctx2.arc(ex + lx * r * 0.08, ey + ly * r * 0.1, r * 0.11, 0, Math.PI * 2);
+    ctx2.fill();
+  }
+  ctx2.fillStyle = "rgba(0,0,0,.55)";
+  ctx2.font = `700 ${Math.round(T * 0.22)}px system-ui, sans-serif`;
+  ctx2.textAlign = "center";
+  ctx2.textBaseline = "middle";
+  ctx2.fillText(String(p.id + 1), cx, cy + r * 0.5);
+}
+function drawFx(ctx2, fx, T, now) {
+  for (let k = fx.length - 1; k >= 0; k--) {
+    const e = fx[k], age = now - e.t0;
+    if (age > e.life) {
+      fx.splice(k, 1);
+      continue;
+    }
+    const q = age / e.life;
+    if (e.kind === "flash") {
+      ctx2.save();
+      ctx2.globalCompositeOperation = "lighter";
+      ctx2.fillStyle = `rgba(255,250,220,${0.7 * (1 - q)})`;
+      ctx2.beginPath();
+      ctx2.arc(e.x * T + T / 2, e.y * T + T / 2, T * (0.4 + q * 1.4), 0, Math.PI * 2);
+      ctx2.fill();
+      ctx2.restore();
+    } else if (e.kind === "debris") {
+      for (const d of e.parts) {
+        const px = (e.x + 0.5 + d.vx * q) * T, py = (e.y + 0.5 + d.vy * q + 1.6 * q * q) * T;
+        ctx2.fillStyle = `rgba(201,139,79,${1 - q})`;
+        ctx2.fillRect(px - d.s * T / 2, py - d.s * T / 2, d.s * T, d.s * T);
+      }
+    } else if (e.kind === "text") {
+      ctx2.fillStyle = `rgba(255,255,255,${1 - q})`;
+      ctx2.font = `700 ${Math.round(T * 0.34)}px system-ui, sans-serif`;
+      ctx2.textAlign = "center";
+      ctx2.textBaseline = "middle";
+      ctx2.fillText(e.text, e.x * T + T / 2, e.y * T - q * T * 0.8);
+    } else if (e.kind === "ghost") {
+      const cx = e.x * T + T / 2, cy = e.y * T + T / 2 - q * T * 1.2, r = T * 0.3;
+      ctx2.globalAlpha = 1 - q;
+      ctx2.fillStyle = SEAT_COLORS[e.id];
+      ctx2.beginPath();
+      ctx2.arc(cx, cy, r, Math.PI, 0);
+      ctx2.lineTo(cx + r, cy + r);
+      for (let s = 0; s < 4; s++) ctx2.lineTo(cx + r - (s + 0.5) * r / 2, cy + r * (s % 2 ? 1 : 0.7));
+      ctx2.lineTo(cx - r, cy + r);
+      ctx2.closePath();
+      ctx2.fill();
+      ctx2.strokeStyle = "#111";
+      ctx2.lineWidth = Math.max(1.5, T * 0.05);
+      for (const s of [-1, 1]) {
+        const ex = cx + s * r * 0.38, ey = cy - r * 0.1, d = r * 0.14;
+        ctx2.beginPath();
+        ctx2.moveTo(ex - d, ey - d);
+        ctx2.lineTo(ex + d, ey + d);
+        ctx2.moveTo(ex + d, ey - d);
+        ctx2.lineTo(ex - d, ey + d);
+        ctx2.stroke();
+      }
+      ctx2.globalAlpha = 1;
+    }
+  }
+}
+function itemLabel(type) {
+  return ITEM_STYLE[type] ? ITEM_STYLE[type].label : type;
+}
+
+// src/builtin.gen.js
+var BUILTIN_BOTS = [
+  {
+    "key": "cautious",
+    "code": "// 稳健派（示例 bot）：先保命，再炸箱子、捡道具，有把握逃开才放炸弹，顺手炸人。\n// 一个 bot 就是一个文件：顶层定义 function decide(state)，返回 'up' | 'down' | 'left' | 'right' | 'stay' | 'bomb'。\nconst BOT = { name: '稳健派', author: '示例' };\n\nconst CONFIG = {\n  boxValue: 1,      // 一次能炸掉的每个箱子\n  enemyValue: 2,    // 炸弹火线上的每个敌人\n  trapValue: 0,     // 敌人逃不掉时额外加分（猎手才开）\n  itemValue: 3,\n  chase: false,     // 没事做时去追人\n};\n\nconst MOVES = [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]];\nconst HORIZON = 45;\n\n// ---- 危险区：每格在哪些回合会有火 ----\nfunction analyze(s, extraBombs) {\n  const W = s.width, H = s.height, F = s.rules.flameTicks;\n  const solid = new Uint8Array(W * H);\n  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {\n    const c = s.grid[y][x];\n    solid[y * W + x] = c === '#' ? 1 : c === '+' ? 2 : 0;\n  }\n  const bombs = s.bombs.concat(extraBombs || []);\n  const bombIdx = new Map();\n  bombs.forEach((b, i) => bombIdx.set(b.y * W + b.x, i));\n  const blast = bombs.map((b) => {\n    const out = [b.y * W + b.x];\n    for (const [, dx, dy] of MOVES) {\n      for (let k = 1; k <= b.range; k++) {\n        const x = b.x + dx * k, y = b.y + dy * k, i = y * W + x;\n        if (solid[i] === 1) break;\n        out.push(i);\n        if (solid[i] === 2 || bombIdx.has(i)) break;\n      }\n    }\n    return out;\n  });\n  // 连锁：被别的炸弹火焰扫到的炸弹，提前到那颗的爆炸时间\n  const t = bombs.map((b) => b.timer);\n  for (let changed = true; changed;) {\n    changed = false;\n    blast.forEach((tiles, i) => {\n      for (const c of tiles) {\n        const j = bombIdx.get(c);\n        if (j !== undefined && t[j] > t[i]) { t[j] = t[i]; changed = true; }\n      }\n    });\n  }\n  const danger = [...Array(W * H)].map(() => []);\n  blast.forEach((tiles, i) => { for (const c of tiles) danger[c].push([t[i], t[i] + F - 1]); });\n  for (const f of s.flames) danger[f.y * W + f.x].push([1, f.timer]);\n  for (const n of s.suddenDeath.next) if (n.in >= 1 && n.in <= HORIZON) danger[n.y * W + n.x].push([n.in, Infinity]);\n  const lethal = (i, step) => danger[i].some(([a, b]) => step >= a && step <= b);\n  const safeFrom = (i, step) => danger[i].every(([, b]) => b < step);\n  const passable = (i) => solid[i] === 0 && !bombIdx.has(i);\n  return { W, H, solid, bombIdx, blast, danger, lethal, safeFrom, passable };\n}\n\n// ---- 逃生搜索：按回合展开，考虑移动冷却；找到一格「之后再也不会着火」的地方 ----\nfunction escape(A, p) {\n  const W = A.W, interval = p.moveInterval;\n  const start = p.y * W + p.x;\n  const seen = new Set();\n  let frontier = [{ i: start, t: 0, nm: p.cooldown + 1, first: null }];\n  while (frontier.length) {\n    const next = [];\n    for (const n of frontier) {\n      if (n.t > 0 && A.safeFrom(n.i, n.t)) return n;\n      if (n.t >= HORIZON) return n;\n      const t1 = n.t + 1;\n      const opts = [];\n      if (!A.lethal(n.i, t1)) opts.push({ i: n.i, nm: n.nm, act: 'stay' });\n      if (n.nm <= t1) {\n        for (const [act, dx, dy] of MOVES) {\n          const j = n.i + dx + dy * W;\n          if (A.passable(j) && !A.lethal(j, t1)) opts.push({ i: j, nm: t1 + interval, act });\n        }\n      }\n      for (const o of opts) {\n        const key = o.i * 64 + Math.min(Math.max(o.nm - t1, 0), 63) + t1 * 1e5;\n        if (seen.has(key)) continue;\n        seen.add(key);\n        next.push({ i: o.i, t: t1, nm: o.nm, first: n.first || o.act });\n      }\n    }\n    frontier = next;\n  }\n  return null;\n}\n\n// 在 (x,y) 放一颗射程 range 的炸弹，火线能扫到哪些格\nfunction blastFrom(A, x, y, range) {\n  const W = A.W, out = [y * W + x];\n  for (const [, dx, dy] of MOVES) {\n    for (let k = 1; k <= range; k++) {\n      const i = (y + dy * k) * W + (x + dx * k);\n      if (A.solid[i] === 1) break;\n      out.push(i);\n      if (A.solid[i] === 2 || A.bombIdx.has(i)) break;\n    }\n  }\n  return out;\n}\n\nfunction bombValue(s, A, me, x, y) {\n  const W = A.W, tiles = blastFrom(A, x, y, me.range);\n  let v = 0;\n  for (const i of tiles) if (A.solid[i] === 2) v += CONFIG.boxValue;\n  for (const e of s.players) {\n    if (!e.alive || e.id === me.id) continue;\n    if (tiles.includes(e.y * W + e.x)) v += CONFIG.enemyValue;\n  }\n  return v;\n}\n\nfunction canBombSafely(s, me) {\n  if (me.bombsPlaced >= me.bombLimit) return false;\n  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range }]);\n  return !!escape(A2, me);\n}\n\n// 放了这颗之后，敌人还逃不逃得掉\nfunction trapsEnemy(s, me) {\n  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range }]);\n  const tiles = blastFrom(A2, me.x, me.y, me.range);\n  return s.players.some((e) => e.alive && e.id !== me.id && tiles.includes(e.y * A2.W + e.x) && !escape(A2, e));\n}\n\nfunction decide(s) {\n  const me = s.players.find((p) => p.id === s.me);\n  const A = analyze(s);\n  const W = A.W, here = me.y * W + me.x;\n\n  // 1. 脚下迟早要着火：先逃\n  if (!A.safeFrom(here, 1)) {\n    const e = escape(A, me);\n    return e && e.first ? e.first : 'stay';\n  }\n\n  // 2. 走安全格做 BFS，算到每格的距离\n  const dist = new Map([[here, 0]]), from = new Map();\n  const q = [here];\n  while (q.length) {\n    const i = q.shift();\n    for (const [act, dx, dy] of MOVES) {\n      const j = i + dx + dy * W;\n      if (dist.has(j) || !A.passable(j) || !A.safeFrom(j, 1)) continue;\n      dist.set(j, dist.get(i) + 1);\n      from.set(j, i === here ? act : from.get(i));\n      q.push(j);\n    }\n  }\n\n  // 3. 原地放炸弹值不值\n  const canBomb = me.bombsPlaced < me.bombLimit;\n  if (canBomb) {\n    let v = bombValue(s, A, me, me.x, me.y);\n    if (v > 0 && CONFIG.trapValue && trapsEnemy(s, me)) v += CONFIG.trapValue;\n    if (v > 0 && canBombSafely(s, me)) return 'bomb';\n  }\n\n  // 4. 挑目标：道具、好的放炸弹位置、（猎手）敌人附近\n  let best = null, bestScore = 0;\n  const items = new Map(s.items.map((it) => [it.y * W + it.x, it]));\n  for (const [i, d] of dist) {\n    if (i === here) continue;\n    const x = i % W, y = (i / W) | 0;\n    let v = 0;\n    const it = items.get(i);\n    if (it && !(it.type === 'speed' && me.speed >= s.rules.maxSpeed)) v += CONFIG.itemValue;\n    if (canBomb) v += bombValue(s, A, me, x, y);\n    if (CONFIG.chase) {\n      for (const e of s.players) {\n        if (!e.alive || e.id === me.id) continue;\n        const md = Math.abs(e.x - x) + Math.abs(e.y - y);\n        if (md <= 2) v += 1.5;\n      }\n    }\n    const score = v / (d + 2);\n    if (score > bestScore) { bestScore = score; best = i; }\n  }\n  if (best !== null) return from.get(best);\n\n  // 5. 没事做：往离出生点最远的安全格（地图中间）挪，缩圈时不吃亏\n  let far = null, farD = -1;\n  const cx = (s.width - 1) / 2, cy = (s.height - 1) / 2;\n  for (const [i] of dist) {\n    const d = -Math.abs(i % W - cx) - Math.abs(((i / W) | 0) - cy);\n    if (d > farD) { farD = d; far = i; }\n  }\n  return far !== null && far !== here ? from.get(far) : 'stay';\n}\n"
+  },
+  {
+    "key": "hunter",
+    "code": "// 猎手（示例 bot）：和稳健派同一套保命逻辑，但更爱炸人：会追着敌人走，算准对方逃不掉时优先下手。\n// 一个 bot 就是一个文件：顶层定义 function decide(state)，返回 'up' | 'down' | 'left' | 'right' | 'stay' | 'bomb'。\nconst BOT = { name: '猎手', author: '示例' };\n\nconst CONFIG = {\n  boxValue: 1,      // 一次能炸掉的每个箱子\n  enemyValue: 3,    // 炸弹火线上的每个敌人\n  trapValue: 8,     // 敌人逃不掉时额外加分（猎手才开）\n  itemValue: 2.5,\n  chase: true,     // 没事做时去追人\n};\n\nconst MOVES = [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]];\nconst HORIZON = 45;\n\n// ---- 危险区：每格在哪些回合会有火 ----\nfunction analyze(s, extraBombs) {\n  const W = s.width, H = s.height, F = s.rules.flameTicks;\n  const solid = new Uint8Array(W * H);\n  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {\n    const c = s.grid[y][x];\n    solid[y * W + x] = c === '#' ? 1 : c === '+' ? 2 : 0;\n  }\n  const bombs = s.bombs.concat(extraBombs || []);\n  const bombIdx = new Map();\n  bombs.forEach((b, i) => bombIdx.set(b.y * W + b.x, i));\n  const blast = bombs.map((b) => {\n    const out = [b.y * W + b.x];\n    for (const [, dx, dy] of MOVES) {\n      for (let k = 1; k <= b.range; k++) {\n        const x = b.x + dx * k, y = b.y + dy * k, i = y * W + x;\n        if (solid[i] === 1) break;\n        out.push(i);\n        if (solid[i] === 2 || bombIdx.has(i)) break;\n      }\n    }\n    return out;\n  });\n  // 连锁：被别的炸弹火焰扫到的炸弹，提前到那颗的爆炸时间\n  const t = bombs.map((b) => b.timer);\n  for (let changed = true; changed;) {\n    changed = false;\n    blast.forEach((tiles, i) => {\n      for (const c of tiles) {\n        const j = bombIdx.get(c);\n        if (j !== undefined && t[j] > t[i]) { t[j] = t[i]; changed = true; }\n      }\n    });\n  }\n  const danger = [...Array(W * H)].map(() => []);\n  blast.forEach((tiles, i) => { for (const c of tiles) danger[c].push([t[i], t[i] + F - 1]); });\n  for (const f of s.flames) danger[f.y * W + f.x].push([1, f.timer]);\n  for (const n of s.suddenDeath.next) if (n.in >= 1 && n.in <= HORIZON) danger[n.y * W + n.x].push([n.in, Infinity]);\n  const lethal = (i, step) => danger[i].some(([a, b]) => step >= a && step <= b);\n  const safeFrom = (i, step) => danger[i].every(([, b]) => b < step);\n  const passable = (i) => solid[i] === 0 && !bombIdx.has(i);\n  return { W, H, solid, bombIdx, blast, danger, lethal, safeFrom, passable };\n}\n\n// ---- 逃生搜索：按回合展开，考虑移动冷却；找到一格「之后再也不会着火」的地方 ----\nfunction escape(A, p) {\n  const W = A.W, interval = p.moveInterval;\n  const start = p.y * W + p.x;\n  const seen = new Set();\n  let frontier = [{ i: start, t: 0, nm: p.cooldown + 1, first: null }];\n  while (frontier.length) {\n    const next = [];\n    for (const n of frontier) {\n      if (n.t > 0 && A.safeFrom(n.i, n.t)) return n;\n      if (n.t >= HORIZON) return n;\n      const t1 = n.t + 1;\n      const opts = [];\n      if (!A.lethal(n.i, t1)) opts.push({ i: n.i, nm: n.nm, act: 'stay' });\n      if (n.nm <= t1) {\n        for (const [act, dx, dy] of MOVES) {\n          const j = n.i + dx + dy * W;\n          if (A.passable(j) && !A.lethal(j, t1)) opts.push({ i: j, nm: t1 + interval, act });\n        }\n      }\n      for (const o of opts) {\n        const key = o.i * 64 + Math.min(Math.max(o.nm - t1, 0), 63) + t1 * 1e5;\n        if (seen.has(key)) continue;\n        seen.add(key);\n        next.push({ i: o.i, t: t1, nm: o.nm, first: n.first || o.act });\n      }\n    }\n    frontier = next;\n  }\n  return null;\n}\n\n// 在 (x,y) 放一颗射程 range 的炸弹，火线能扫到哪些格\nfunction blastFrom(A, x, y, range) {\n  const W = A.W, out = [y * W + x];\n  for (const [, dx, dy] of MOVES) {\n    for (let k = 1; k <= range; k++) {\n      const i = (y + dy * k) * W + (x + dx * k);\n      if (A.solid[i] === 1) break;\n      out.push(i);\n      if (A.solid[i] === 2 || A.bombIdx.has(i)) break;\n    }\n  }\n  return out;\n}\n\nfunction bombValue(s, A, me, x, y) {\n  const W = A.W, tiles = blastFrom(A, x, y, me.range);\n  let v = 0;\n  for (const i of tiles) if (A.solid[i] === 2) v += CONFIG.boxValue;\n  for (const e of s.players) {\n    if (!e.alive || e.id === me.id) continue;\n    if (tiles.includes(e.y * W + e.x)) v += CONFIG.enemyValue;\n  }\n  return v;\n}\n\nfunction canBombSafely(s, me) {\n  if (me.bombsPlaced >= me.bombLimit) return false;\n  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range }]);\n  return !!escape(A2, me);\n}\n\n// 放了这颗之后，敌人还逃不逃得掉\nfunction trapsEnemy(s, me) {\n  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range }]);\n  const tiles = blastFrom(A2, me.x, me.y, me.range);\n  return s.players.some((e) => e.alive && e.id !== me.id && tiles.includes(e.y * A2.W + e.x) && !escape(A2, e));\n}\n\nfunction decide(s) {\n  const me = s.players.find((p) => p.id === s.me);\n  const A = analyze(s);\n  const W = A.W, here = me.y * W + me.x;\n\n  // 1. 脚下迟早要着火：先逃\n  if (!A.safeFrom(here, 1)) {\n    const e = escape(A, me);\n    return e && e.first ? e.first : 'stay';\n  }\n\n  // 2. 走安全格做 BFS，算到每格的距离\n  const dist = new Map([[here, 0]]), from = new Map();\n  const q = [here];\n  while (q.length) {\n    const i = q.shift();\n    for (const [act, dx, dy] of MOVES) {\n      const j = i + dx + dy * W;\n      if (dist.has(j) || !A.passable(j) || !A.safeFrom(j, 1)) continue;\n      dist.set(j, dist.get(i) + 1);\n      from.set(j, i === here ? act : from.get(i));\n      q.push(j);\n    }\n  }\n\n  // 3. 原地放炸弹值不值\n  const canBomb = me.bombsPlaced < me.bombLimit;\n  if (canBomb) {\n    let v = bombValue(s, A, me, me.x, me.y);\n    if (v > 0 && CONFIG.trapValue && trapsEnemy(s, me)) v += CONFIG.trapValue;\n    if (v > 0 && canBombSafely(s, me)) return 'bomb';\n  }\n\n  // 4. 挑目标：道具、好的放炸弹位置、（猎手）敌人附近\n  let best = null, bestScore = 0;\n  const items = new Map(s.items.map((it) => [it.y * W + it.x, it]));\n  for (const [i, d] of dist) {\n    if (i === here) continue;\n    const x = i % W, y = (i / W) | 0;\n    let v = 0;\n    const it = items.get(i);\n    if (it && !(it.type === 'speed' && me.speed >= s.rules.maxSpeed)) v += CONFIG.itemValue;\n    if (canBomb) v += bombValue(s, A, me, x, y);\n    if (CONFIG.chase) {\n      for (const e of s.players) {\n        if (!e.alive || e.id === me.id) continue;\n        const md = Math.abs(e.x - x) + Math.abs(e.y - y);\n        if (md <= 2) v += 1.5;\n      }\n    }\n    const score = v / (d + 2);\n    if (score > bestScore) { bestScore = score; best = i; }\n  }\n  if (best !== null) return from.get(best);\n\n  // 5. 没事做：往离出生点最远的安全格（地图中间）挪，缩圈时不吃亏\n  let far = null, farD = -1;\n  const cx = (s.width - 1) / 2, cy = (s.height - 1) / 2;\n  for (const [i] of dist) {\n    const d = -Math.abs(i % W - cx) - Math.abs(((i / W) | 0) - cy);\n    if (d > farD) { farD = d; far = i; }\n  }\n  return far !== null && far !== here ? from.get(far) : 'stay';\n}\n"
+  },
+  {
+    "key": "wanderer",
+    "code": "// 随机漫步（示例 bot）：到处乱走，挨着箱子时偶尔放炸弹；只会躲开眼前的火线，不算连锁、不算冷却。最弱的基准线。\nconst BOT = { name: '随机漫步', author: '示例' };\n\nconst MOVES = [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]];\n\n// 这一格会不会被现有的炸弹或火焰扫到（不算箱子挡火之外的细节）\nfunction threatened(s, x, y) {\n  if (s.flames.some((f) => f.x === x && f.y === y)) return true;\n  return s.bombs.some((b) => {\n    if (b.x === x && b.y === y) return true;\n    if (b.x !== x && b.y !== y) return false;\n    const d = Math.abs(b.x - x) + Math.abs(b.y - y);\n    if (d > b.range) return false;\n    const dx = Math.sign(x - b.x), dy = Math.sign(y - b.y);\n    for (let k = 1; k < d; k++) if (s.grid[b.y + dy * k][b.x + dx * k] !== '.') return false;\n    return true;\n  });\n}\n\nfunction decide(s) {\n  const me = s.players.find((p) => p.id === s.me);\n  const open = (x, y) => s.grid[y][x] === '.' && !s.bombs.some((b) => b.x === x && b.y === y);\n  const moves = MOVES.filter(([, dx, dy]) => open(me.x + dx, me.y + dy));\n  const safeMoves = moves.filter(([, dx, dy]) => !threatened(s, me.x + dx, me.y + dy));\n  if (threatened(s, me.x, me.y)) {\n    const pick = safeMoves.length ? safeMoves : moves;\n    return pick.length ? pick[Math.floor(Math.random() * pick.length)][0] : 'stay';\n  }\n  const nearBox = MOVES.some(([, dx, dy]) => s.grid[me.y + dy][me.x + dx] === '+');\n  if (nearBox && me.bombsPlaced < me.bombLimit && moves.length && Math.random() < 0.15) return 'bomb';\n  if (!safeMoves.length || Math.random() < 0.3) return 'stay';\n  return safeMoves[Math.floor(Math.random() * safeMoves.length)][0];\n}\n"
+  }
+];
+var BOT_SPEC = "# 炸弹擂台：写一个 bot\n\n请你写一个 JavaScript 的炸弹人 AI（bot），它会和其他 AI 写的 bot 在同一套规则下循环对战，按胜负排名。目标是赢得尽量多的对局。\n\n## 你要交付什么\n\n**一个 JavaScript 代码块，就是一整个 bot 文件。** 文件里：\n\n- 顶层定义 `function decide(state)`。每个回合调用一次，返回这回合的动作字符串。\n- 可选：顶层定义 `const BOT = { name: '你的 bot 名', author: '你是哪个 AI' };`，name 不超过 12 个字。\n- 不能用 `import`、`require`、`fetch`、DOM 或任何外部资源，只能用纯 JavaScript（ES2022）。\n- 文件顶层的变量在一局内一直保留（可以存记忆），每局开始时重新加载、清空。\n- `Math.random()` 可以用，但它被换成了按种子的伪随机数，同一局重放时结果一样。\n- 每回合 `decide` 的时间上限是 **50 毫秒**。超时或抛异常，这回合按 `'stay'` 处理。正常情况下 BFS / 模拟几十步完全够用。\n\n动作只有 6 种（大小写不敏感，其它返回值一律当 `'stay'`）：\n\n| 动作 | 含义 |\n|---|---|\n| `'up'` `'down'` `'left'` `'right'` | 朝这个方向走一格（y 向下增大，`'up'` 是 y-1） |\n| `'bomb'` | 在脚下放一颗炸弹（这回合不移动） |\n| `'stay'` | 原地不动 |\n\n## 地图\n\n- 15 × 13 格，坐标 `(x, y)`，左上角 `(0, 0)`，x 向右，y 向下。\n- `#` 墙：外圈一圈，加上 x、y 都是偶数的格子（石柱）。炸不掉，挡火焰。\n- `+` 箱子：挡路，挡火焰；被火焰扫到就消失，可能掉出道具。\n- `.` 空地。\n- 地图按中心四向对称生成（箱子和箱子里藏的道具也对称），所以每个出生角机会相同。\n- 四个出生角：座位 0 在 `(1,1)`，1 在 `(13,1)`，2 在 `(1,11)`，3 在 `(13,11)`；1v1 用 0 和 3。出生点和它旁边两格一定是空地。\n\n## 玩家属性\n\n| 属性 | 初始 | 上限 | 说明 |\n|---|---|---|---|\n| `bombLimit` | 1 | 8 | 同时能有几颗自己的炸弹在场上 |\n| `range` | 2 | 8 | 火焰向四个方向各延伸几格 |\n| `speed` | 0 | 2 | 速度等级，决定 `moveInterval` |\n| `moveInterval` | 4 | — | 走一格之后要隔几个回合才能再走：速度 0/1/2 分别是 4/3/2 |\n| `cooldown` | 0 | — | 还要等几个回合才能走。**为 0 时，这回合的移动才会生效**；不为 0 时移动指令被忽略（但 `'bomb'` 不受冷却影响） |\n\n道具（走到那一格就自动拿到）：`bomb` 炸弹上限 +1，`fire` 火焰长度 +1，`speed` 速度等级 +1。\n\n## 每个回合怎么结算（严格按这个顺序）\n\n所有活着的 bot 看到同一个 `state`，同时给出动作，然后：\n\n1. **放炸弹**：动作是 `'bomb'`、脚下没有炸弹、`bombsPlaced < bombLimit`，就在脚下放一颗，`timer = 30`，射程是此刻的 `range`。多人同格同时放，只有座位号小的放成。\n2. **移动**：`cooldown` 为 0 才生效。目标格必须是空地且没有炸弹（刚在第 1 步放下的也算）。玩家之间不挡路，可以重叠。站在炸弹上的人可以走开，但不能走回炸弹上。移动成功后 `cooldown = moveInterval`。\n3. **炸弹倒计时**：所有炸弹 `timer - 1`，到 0 的爆炸。火焰从炸弹所在格向四个方向各延伸 `range` 格：\n   - 碰到墙：停下，墙那格没有火。\n   - 碰到箱子：那格着火，火焰停下；箱子在这一步结束时消失，藏的道具露出来（刚露出来的道具不会被同一回合的火焰烧掉）。\n   - 碰到另一颗炸弹：那格着火，火焰停下，那颗炸弹**当场连锁爆炸**（同一回合内，不管它的 timer 还剩多少）。\n   - 火焰经过的格子上的道具被烧掉。\n   - 着火的格子火焰值设为 5。\n4. **缩圈**：从第 900 回合起，每 8 回合落一组墙（见下文）。墙落下的格子：站在上面的人出局，那里的炸弹直接消失（不爆炸），道具消失。\n5. **出局判定**：站在火焰值 > 0 的格子上的人出局。击杀算给最后点燃那格的炸弹的主人；炸死自己算自爆。\n6. **捡道具**：站在道具上的人拿到道具（同格几个人都拿到）。\n7. **火焰值 - 1，所有人的 `cooldown - 1`**（最低到 0）。\n8. **结束判定**：只剩一人或没人活着，比赛结束；第 2000 回合还没结束算平局。\n\n### 由此推出的时间关系（写躲避逻辑时最重要）\n\n- 你看到的 `state` 是「已经结算完 `state.tick` 个回合」之后的局面。下面说的「第 k 回合」都是从现在往后数：你这次 `decide` 返回的动作在第 1 回合结算。\n- 一颗 `timer = k` 的炸弹会在第 k 回合爆炸（前提是没被别的炸弹提前引爆）。它的火焰让那些格子在第 k、k+1、…、k+4 回合都是致命的（共 5 个回合）。\n- `state.flames` 里 `timer = v` 的火焰格，在接下来第 1 到第 v 回合站上去都会死。\n- 你这回合放下的炸弹，`timer` 是 30，会在第 30 回合爆炸。\n- `cooldown = c` 时，你最早在第 c+1 回合能走出一步；之后每 `moveInterval` 回合能再走一步。例：速度 0、冷却 0 时在第 1 回合放炸弹，之后能在第 2、6、10、…、30 回合各走一格，炸弹在第 30 回合爆炸，而移动在爆炸之前结算，所以爆炸前一共能走 8 格。\n- 出局判定在移动之后：你在第 k 回合走进一个第 k 回合致命的格子，会死；在第 k 回合走出一个第 k 回合才开始致命的格子，安全。\n- 连锁爆炸会让炸弹比它自己的 timer 更早爆。要算出每颗炸弹的「实际爆炸回合」= 它自己的 timer 和所有能扫到它的炸弹的实际爆炸回合中的最小值。\n\n### 缩圈\n\n从第 900 回合起，每 8 回合落一组墙，一圈圈从外往里。每组是四向对称的几格（某一格和它的三个镜像），四个角同时受压。最后会把整张图填满，所以比赛一定会结束。即将落墙的格子在 `state.suddenDeath.next` 里，每格带有 `in`（再过几个回合落下，即第 `in` 回合落下）。\n\n## `state` 的结构\n\n`decide` 收到的是普通 JSON 对象（每回合一份新的副本，可以随便改）：\n\n```js\n{\n  tick: 137,                 // 已经结算过的回合数\n  me: 3,                     // 你的座位号（= 你在 players 里的 id）\n  width: 15, height: 13,\n  grid: ['###############', '#..++.+.....+.#', ...],  // grid[y][x]：'#' 墙、'+' 箱子、'.' 空地（不含炸弹和道具）\n  players: [                 // 所有参赛者，包括你自己和已出局的\n    { id: 0, x: 1, y: 1, alive: true, bombLimit: 1, bombsPlaced: 0, range: 2, speed: 0, cooldown: 0, moveInterval: 4 },\n    { id: 3, x: 13, y: 11, alive: true, bombLimit: 2, bombsPlaced: 1, range: 3, speed: 1, cooldown: 2, moveInterval: 3 },\n  ],\n  bombs:  [ { x: 5, y: 3, owner: 0, timer: 12, range: 2 } ],   // 场上的炸弹\n  flames: [ { x: 6, y: 3, timer: 3 } ],                        // 正在烧的格子\n  items:  [ { x: 7, y: 1, type: 'fire' } ],                    // 地上露出来的道具：'bomb' | 'fire' | 'speed'（箱子里没露出来的看不到）\n  suddenDeath: {\n    startTick: 900, every: 8,\n    next: [ { x: 1, y: 1, tick: 900, in: 763 }, ... ]          // 接下来 12 组要落墙的格子，in = 第几回合后落下\n  },\n  rules: { width: 15, height: 13, bombFuse: 30, flameTicks: 5, startBombs: 1, maxBombs: 8,\n           startRange: 2, maxRange: 8, maxSpeed: 2, moveInterval: [4, 3, 2],\n           suddenDeathTick: 900, suddenDeathEvery: 8, maxTicks: 2000, ... }\n}\n```\n\n## 怎么排名\n\n- **1v1**：每两个 bot 在同一组地图上对打，每张图两边各坐一次对角。\n- **四人混战**：四个 bot 同场，轮换座位。\n- 名次：活到最后的第 1；其余按出局先后，同一回合出局的并列。\n- 评分：把每局名次拆成两两胜负，用 Bradley–Terry 模型拟合成 Elo 尺度的分数（平均 1500）。\n\n对手也是会躲炸弹、会算连锁的 bot。只会乱走的 bot 基本活不过一分钟；只会躲、不会进攻的 bot 大多拖到缩圈才分胜负。\n\n## 最小示例\n\n能跑，但很弱：\n\n```js\nconst BOT = { name: '原地发呆', author: '示例' };\n\nfunction decide(state) {\n  const me = state.players.find((p) => p.id === state.me);\n  const free = (x, y) => state.grid[y][x] === '.' && !state.bombs.some((b) => b.x === x && b.y === y);\n  const moves = [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]]\n    .filter(([, dx, dy]) => free(me.x + dx, me.y + dy));\n  if (!moves.length) return 'stay';\n  return moves[Math.floor(Math.random() * moves.length)][0];\n}\n```\n\n## 输出要求\n\n只输出一个 ```js 代码块，里面是完整的 bot 文件。代码里可以写注释说明你的策略。\n";
+
+// src/app.js
+var $ = (s, el = document) => el.querySelector(s);
+var $$ = (s, el = document) => [...el.querySelectorAll(s)];
+var esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+var params = new URLSearchParams(location.search);
+var CLEAN = params.has("clean");
+var TPS = 15;
+var SPEEDS = [[0.5, "0.5×"], [1, "1×"], [2, "2×"], [4, "4×"], [16, "16×"]];
+var STORE_KEY = "bomb-arena-bots";
+var HUMAN = [{ label: "真人 1（WASD + 空格）", short: "真人 1" }, { label: "真人 2（方向键 + 回车）", short: "真人 2" }];
+var speed = 1;
+var muted = false;
+var randomSeed = () => Math.random().toString(36).slice(2, 8);
+var bots = [];
+var botByKey = (k) => bots.find((b) => b.key === k);
+function loadStored() {
+  try {
+    return JSON.parse(localStorage.getItem(STORE_KEY) || "[]");
+  } catch {
+    return [];
+  }
+}
+function saveStored() {
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify(bots.filter((b) => !b.builtin).map(({ name, author, code }) => ({ name, author, code }))));
+  } catch {
+  }
+}
+async function addBot(code, fallback, builtin = false, key = null) {
+  const label = await inspectBot(code, fallback);
+  key = key || "u" + hashSeed(code).toString(36);
+  if (botByKey(key)) throw new Error(`这份代码已经加过了（${botByKey(key).name}）`);
+  let name = label.name;
+  for (let k = 2; bots.some((b2) => b2.name === name); k++) name = `${label.name} ${k}`;
+  const b = { key, name, author: label.author, code, builtin };
+  bots.push(b);
+  return b;
+}
+var actx = null;
+var noise = null;
+var lastSfx = {};
+function audio() {
+  if (muted) return null;
+  if (!actx) {
+    try {
+      actx = new (window.AudioContext || window.webkitAudioContext)();
+      noise = actx.createBuffer(1, actx.sampleRate, actx.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    } catch {
+      return null;
+    }
+  }
+  if (actx.state === "suspended") actx.resume();
+  return actx;
+}
+function throttle(name, ms) {
+  const t = performance.now();
+  if (lastSfx[name] && t - lastSfx[name] < ms) return false;
+  lastSfx[name] = t;
+  return true;
+}
+function sfxBoom(big) {
+  const a = audio();
+  if (!a || !throttle("boom", 70)) return;
+  const t = a.currentTime, src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = noise;
+  f.type = "lowpass";
+  f.frequency.setValueAtTime(big ? 900 : 700, t);
+  f.frequency.exponentialRampToValueAtTime(60, t + 0.5);
+  g.gain.setValueAtTime(0.55, t);
+  g.gain.exponentialRampToValueAtTime(1e-3, t + 0.55);
+  src.connect(f).connect(g).connect(a.destination);
+  src.start(t);
+  src.stop(t + 0.6);
+  const o = a.createOscillator(), og = a.createGain();
+  o.frequency.setValueAtTime(110, t);
+  o.frequency.exponentialRampToValueAtTime(40, t + 0.3);
+  og.gain.setValueAtTime(0.35, t);
+  og.gain.exponentialRampToValueAtTime(1e-3, t + 0.35);
+  o.connect(og).connect(a.destination);
+  o.start(t);
+  o.stop(t + 0.4);
+}
+function sfxTone(freqs, dur = 0.08, type = "square", vol = 0.08, name = "tone", gap = 40) {
+  const a = audio();
+  if (!a || !throttle(name, gap)) return;
+  freqs.forEach((fq, k) => {
+    const t = a.currentTime + k * dur, o = a.createOscillator(), g = a.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(fq, t);
+    g.gain.setValueAtTime(vol, t);
+    g.gain.exponentialRampToValueAtTime(1e-3, t + dur * 1.6);
+    o.connect(g).connect(a.destination);
+    o.start(t);
+    o.stop(t + dur * 1.8);
+  });
+}
+var SCHEMES = [
+  { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD", bomb: ["Space"] },
+  { up: "ArrowUp", down: "ArrowDown", left: "ArrowLeft", right: "ArrowRight", bomb: ["Enter", "NumpadEnter"] }
+];
+var held = [[], []];
+var pend = [{ dir: null, bomb: false }, { dir: null, bomb: false }];
+function humansInPlay() {
+  return S && S.mode === "live" && !S.game.over && S.cfg.some((c) => c && c.type === "human");
+}
+addEventListener("keydown", (e) => {
+  if (e.target.closest && e.target.closest("input,textarea,select")) return;
+  let used = false;
+  SCHEMES.forEach((sc, s) => {
+    for (const dir of ["up", "down", "left", "right"]) {
+      if (e.code === sc[dir]) {
+        held[s] = held[s].filter((d) => d !== dir).concat(dir);
+        pend[s].dir = dir;
+        used = true;
+      }
+    }
+    if (sc.bomb.includes(e.code) && !e.repeat) {
+      pend[s].bomb = true;
+      used = true;
+    }
+  });
+  if (used && humansInPlay()) e.preventDefault();
+  if (e.code === "KeyP" && S && S.mode !== "preview") togglePause();
+});
+addEventListener("keyup", (e) => {
+  SCHEMES.forEach((sc, s) => {
+    for (const dir of ["up", "down", "left", "right"]) if (e.code === sc[dir]) held[s] = held[s].filter((d) => d !== dir);
+  });
+});
+addEventListener("blur", () => {
+  held[0] = [];
+  held[1] = [];
+});
+function humanAction(s, p) {
+  if (pend[s].bomb) {
+    pend[s].bomb = false;
+    return "bomb";
+  }
+  const dir = held[s][held[s].length - 1] || pend[s].dir;
+  if (!dir) return "stay";
+  if (p.cooldown === 0) pend[s].dir = null;
+  return dir;
+}
+var S = null;
+var canvas = $("#board");
+var ctx = canvas.getContext("2d");
+var tile = 32;
+function seatName(cfg) {
+  if (!cfg) return null;
+  if (cfg.type === "human") return HUMAN[cfg.scheme].short;
+  return cfg.name || (botByKey(cfg.key) || {}).name || "?";
+}
+function makeSession(mode, seed, cfg, extra = {}) {
+  disposeSession();
+  const seats = cfg.map(Boolean);
+  S = {
+    mode,
+    seed,
+    cfg,
+    names: cfg.map(seatName),
+    game: createGame({ seed, seats }),
+    runners: {},
+    log: ["", "", "", ""],
+    paused: mode === "preview",
+    busy: false,
+    timer: 0,
+    anims: {},
+    fx: [],
+    shrinkFx: /* @__PURE__ */ new Map(),
+    shake: 0,
+    replay: null,
+    total: 0,
+    ...extra
+  };
+  renderCards();
+  return S;
+}
+function disposeSession() {
+  if (!S) return;
+  clearTimeout(S.timer);
+  for (const r of Object.values(S.runners)) r.dispose();
+  S.dead = true;
+}
+async function startLive(seed, cfg) {
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  const sess = makeSession("live", seed, cfg);
+  sess.paused = true;
+  showOverlay("loading");
+  for (let s = 0; s < 4; s++) {
+    const c = cfg[s];
+    if (!c || c.type !== "bot") continue;
+    const b = botByKey(c.key);
+    const r = await createBot(b.code, hashSeed(`${seed}:seat${s}`), { timeout: 100 });
+    if (sess.dead) {
+      r.dispose();
+      return;
+    }
+    if (!r.ok) {
+      showOverlay("error", `${b.name} 加载失败：${r.error}`);
+      return;
+    }
+    sess.runners[s] = r;
+  }
+  pend.forEach((p) => {
+    p.dir = null;
+    p.bomb = false;
+  });
+  sess.paused = false;
+  hideOverlay();
+  syncButtons();
+  audio();
+  run();
+}
+function startReplay(seed, cfg, replay, total, extra = {}) {
+  const sess = makeSession("replay", seed, cfg, { replay, total, ...extra });
+  sess.paused = false;
+  hideOverlay();
+  syncButtons();
+  run();
+}
+function run() {
+  const sess = S;
+  if (!sess || sess.paused || sess.game.over || sess.mode === "preview") return;
+  clearTimeout(sess.timer);
+  const t0 = performance.now();
+  tickOnce(sess).then(() => {
+    if (sess !== S || sess.paused || sess.game.over) return;
+    const ms = 1e3 / (TPS * speed);
+    sess.timer = setTimeout(run, Math.max(0, ms - (performance.now() - t0)));
+  });
+}
+async function tickOnce(sess) {
+  if (sess.busy || sess.game.over) return;
+  sess.busy = true;
+  const g = sess.game, acts = {};
+  const aliveBefore = g.players.filter((p) => p.alive);
+  if (sess.mode === "live") {
+    await Promise.all(aliveBefore.map(async (p) => {
+      const c = sess.cfg[p.id];
+      acts[p.id] = c.type === "human" ? humanAction(c.scheme, p) : await sess.runners[p.id].decide(botView(g, p.id));
+    }));
+  } else {
+    for (const p of aliveBefore) acts[p.id] = decodeAction((sess.replay[p.id] || "")[g.tick]);
+  }
+  if (sess !== S) return;
+  const before = Object.fromEntries(g.players.map((p) => [p.id, { x: p.x, y: p.y, speed: p.speed }]));
+  const ev = step(g, acts);
+  if (sess.mode === "live") for (const p of g.players) sess.log[p.id] += aliveBefore.includes(p) ? encodeAction(p.lastAction) : "s";
+  handleEvents(sess, ev, before);
+  sess.busy = false;
+  if (g.over) onOver(sess);
+  else if (sess.mode === "replay") syncScrub();
+}
+function handleEvents(sess, ev, before) {
+  const now = performance.now(), tickMs = 1e3 / (TPS * speed), fast = speed >= 16;
+  for (const p of sess.game.players) {
+    const b = before[p.id];
+    if (b && (b.x !== p.x || b.y !== p.y)) sess.anims[p.id] = { fx: b.x, fy: b.y, t0: now, dur: RULES.moveInterval[b.speed] * tickMs * 0.95 };
+  }
+  for (const e of ev) {
+    if (e.type === "explode") {
+      sess.fx.push({ kind: "flash", x: e.x, y: e.y, t0: now, life: 260 });
+      sess.shake = Math.min(7, sess.shake + 3);
+      if (!fast) sfxBoom(e.tiles.length > 6);
+    } else if (e.type === "box") {
+      sess.fx.push({ kind: "debris", x: e.x, y: e.y, t0: now, life: 500, parts: [...Array(6)].map(() => ({ vx: (Math.random() - 0.5) * 1.6, vy: -Math.random() * 1.2, s: 0.08 + Math.random() * 0.1 })) });
+    } else if (e.type === "pickup") {
+      sess.fx.push({ kind: "text", x: e.x, y: e.y, text: itemLabel(e.item), t0: now, life: 800 });
+      if (!fast) sfxTone([880, 1320], 0.06, "square", 0.06, "pick", 60);
+    } else if (e.type === "bomb") {
+      if (!fast) sfxTone([220], 0.05, "triangle", 0.1, "place", 30);
+    } else if (e.type === "death") {
+      sess.fx.push({ kind: "ghost", id: e.id, x: e.x, y: e.y, t0: now, life: 1100 });
+      sfxTone([520, 390, 260], 0.11, "sawtooth", 0.07, "death", 100);
+    } else if (e.type === "wall") {
+      sess.shrinkFx.set(e.y * sess.game.width + e.x, now);
+      if (!fast) sfxTone([90], 0.12, "sine", 0.25, "wall", 120);
+    }
+  }
+  renderCards();
+  renderStatus();
+}
+function onOver(sess) {
+  syncButtons();
+  if (sess.mode === "live") {
+    sess.replay = sess.log;
+    sess.total = sess.game.tick;
+  }
+  if (sess.mode === "replay") syncScrub();
+  const g = sess.game;
+  if (g.winner != null) sfxTone([523, 659, 784, 1046], 0.12, "square", 0.07, "win", 0);
+  if (CLEAN) {
+    setTimeout(() => {
+      if (S === sess) startDemo();
+    }, 2500);
+    return;
+  }
+  showOverlay("over");
+}
+function togglePause() {
+  if (!S || S.mode === "preview" || S.game.over) return;
+  S.paused = !S.paused;
+  syncButtons();
+  if (!S.paused) run();
+}
+function seek(t) {
+  if (!S || S.mode !== "replay") return;
+  clearTimeout(S.timer);
+  const g = createGame({ seed: S.seed, seats: S.cfg.map(Boolean) });
+  while (g.tick < t && !g.over) {
+    const acts = {};
+    for (const p of g.players) if (p.alive) acts[p.id] = decodeAction((S.replay[p.id] || "")[g.tick]);
+    step(g, acts);
+  }
+  S.game = g;
+  S.anims = {};
+  S.fx = [];
+  S.shrinkFx = /* @__PURE__ */ new Map();
+  S.busy = false;
+  hideOverlay();
+  renderCards();
+  renderStatus();
+  syncScrub();
+  syncButtons();
+  if (!S.paused) run();
+}
+function resize() {
+  const wrap = $("#board-wrap"), r = wrap.getBoundingClientRect();
+  const W = RULES.width, H = RULES.height + 0.25;
+  tile = Math.max(14, Math.floor(Math.min(r.width / W, r.height / H)));
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.style.width = tile * W + "px";
+  canvas.style.height = Math.round(tile * H) + "px";
+  canvas.width = Math.round(tile * W * dpr);
+  canvas.height = Math.round(tile * H * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+}
+new ResizeObserver(resize).observe($("#board-wrap"));
+function frame() {
+  requestAnimationFrame(frame);
+  if (!S) return;
+  const now = performance.now();
+  ctx.fillStyle = "#10131a";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const g = S.game;
+  let warn = null;
+  const sd = g.tick - RULES.suddenDeathTick + RULES.suddenDeathEvery;
+  if (sd >= 0 || RULES.suddenDeathTick - g.tick < TPS * 3) {
+    const k = g.shrinkDone, nextTick = RULES.suddenDeathTick + k * RULES.suddenDeathEvery;
+    if (k < g.shrink.length && nextTick - g.tick <= RULES.suddenDeathEvery * 2) warn = g.shrink[k];
+  }
+  drawBoard(ctx, g, { tile, ox: 0, oy: tile * 0.25, now, anims: S.anims, fx: S.fx, shrinkSet: S.shrinkFx, warn, shake: S.shake });
+  S.shake *= 0.86;
+  if (S.shake < 0.3) S.shake = 0;
+}
+function renderCards() {
+  const el = $("#cards");
+  if (!S) {
+    el.innerHTML = "";
+    return;
+  }
+  const g = S.game;
+  el.innerHTML = [0, 1, 2, 3].map((s) => {
+    const p = g.players.find((q) => q.id === s), name = S.names[s];
+    if (!p) return `<div class="pcard empty"><span class="dot" style="background:${SEAT_COLORS[s]}"></span><div class="who"><div class="nm">空位</div><div class="st">—</div></div></div>`;
+    let st;
+    if (p.alive) st = `💣 ${p.bombLimit}　🔥 ${p.range}　👟 ${p.speed}`;
+    else if (p.deathCause === "wall") st = `出局 · 被墙压扁`;
+    else if (p.suicide) st = `出局 · 自爆`;
+    else st = `出局 · 被 ${esc(S.names[p.killedBy] || "?")} 炸`;
+    const crown = g.over && g.winner === s ? "🏆 " : "";
+    return `<div class="pcard${p.alive ? "" : " dead"}"><span class="dot" style="background:${SEAT_COLORS[s]}"></span>
+      <div class="who"><div class="nm">${crown}${esc(name)}</div><div class="st">${st}</div></div>
+      <div class="kills">击杀 ${p.kills}</div></div>`;
+  }).join("");
+}
+function renderStatus() {
+  if (!S) return;
+  const g = S.game;
+  $("#st-tick").innerHTML = `第 <b>${g.tick}</b> 回合`;
+  const left = RULES.suddenDeathTick - g.tick;
+  const sec = Math.ceil(left / TPS);
+  $("#st-sd").innerHTML = left > 0 ? `缩圈倒计时 <b>${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}</b>` : `<span class="sd">缩圈中</span>`;
+}
+function showOverlay(kind, msg) {
+  const ov = $("#overlay"), card = $("#overlay-card");
+  if (CLEAN && kind !== "error") {
+    ov.hidden = true;
+    return;
+  }
+  ov.hidden = false;
+  if (kind === "idle") {
+    card.innerHTML = `<h2>炸弹擂台</h2>
+      <p>放炸弹炸开箱子、捡道具、把对手炸出局，最后一个站着的赢。座位可以坐真人、示例 bot，或者你让别的 AI 写的 bot。</p>
+      <div class="row"><button class="btn primary" data-act="start">开始对战</button><button class="btn" data-act="demo">看 AI 对打</button></div>`;
+  } else if (kind === "loading") {
+    card.innerHTML = `<h2>准备中…</h2><p>正在加载 bot</p>`;
+  } else if (kind === "error") {
+    card.innerHTML = `<h2>没开成</h2><p class="err">${esc(msg)}</p><div class="row"><button class="btn" data-act="close">知道了</button></div>`;
+  } else if (kind === "over") {
+    const g = S.game, w = g.winner;
+    const title = w == null ? "平局" : `🏆 ${esc(S.names[w])} 获胜`;
+    const how = w == null ? g.tick >= RULES.maxTicks ? "打到回合上限" : "最后几个人同归于尽" : `坚持到第 ${g.tick} 回合`;
+    const btns = S.mode === "live" ? `<button class="btn primary" data-act="again">再来一局</button><button class="btn" data-act="reseed">换张地图</button><button class="btn" data-act="rewatch">回看本局</button>` : `<button class="btn primary" data-act="rewatch">从头再看</button><button class="btn" data-act="close">关闭</button>`;
+    card.innerHTML = `<h2>${title}</h2><p>${how}</p><div class="row">${btns}</div>`;
+  }
+}
+function hideOverlay() {
+  $("#overlay").hidden = true;
+}
+$("#overlay").addEventListener("click", (e) => {
+  const act = e.target.dataset && e.target.dataset.act;
+  if (!act) return;
+  if (act === "start" || act === "again") startFromPanel();
+  else if (act === "demo") startDemo();
+  else if (act === "reseed") {
+    $("#seed").value = randomSeed();
+    startFromPanel();
+  } else if (act === "rewatch") {
+    const src = S;
+    if (src.mode === "replay") {
+      src.paused = false;
+      seek(0);
+    } else startReplay(src.seed, src.cfg, src.replay, src.total);
+  } else if (act === "close") hideOverlay();
+});
+function syncButtons() {
+  const live = S && (S.mode === "live" || S.mode === "replay") && !S.game.over;
+  $("#btn-pause").disabled = !live;
+  $("#btn-step").disabled = !live || !S.paused;
+  $("#btn-pause").textContent = S && S.paused && live ? "继续" : "暂停";
+  $("#btn-start").textContent = S && S.mode === "live" && !S.game.over ? "重新开始" : "开始对战";
+  const sc = $("#scrub");
+  sc.hidden = !(S && S.mode === "replay");
+  $("#scrub-play").textContent = S && S.paused ? "播放" : "暂停";
+}
+function syncScrub() {
+  if (!S || S.mode !== "replay") return;
+  const r = $("#scrub-range");
+  r.max = S.total;
+  r.value = S.game.tick;
+  $("#scrub-text").textContent = `${S.game.tick} / ${S.total}`;
+  $("#scrub-play").textContent = S.paused || S.game.over ? "播放" : "暂停";
+}
+$("#scrub-range").addEventListener("input", (e) => {
+  if (S) {
+    S.paused = true;
+    seek(Number(e.target.value));
+  }
+});
+$("#scrub-play").addEventListener("click", () => {
+  if (!S || S.mode !== "replay") return;
+  if (S.game.over) {
+    S.paused = false;
+    seek(0);
+    return;
+  }
+  togglePause();
+  syncScrub();
+});
+var seatSel = [];
+function seatOptions() {
+  return `<option value="">空位</option>` + HUMAN.map((h, k) => `<option value="h${k}">${h.label}</option>`).join("") + bots.map((b) => `<option value="b:${esc(b.key)}">${esc(b.name)}${b.builtin ? "（示例）" : b.author ? " · " + esc(b.author) : ""}</option>`).join("");
+}
+function buildSeats(defaults) {
+  const el = $("#seats");
+  el.innerHTML = [0, 1, 2, 3].map((s) => `<div class="seat"><span class="dot" style="background:${SEAT_COLORS[s]}"></span><label>${s + 1} 号</label><select data-seat="${s}"></select></div>`).join("");
+  $$("select", el).forEach((sel, s) => {
+    seatSel[s] = sel;
+    sel.innerHTML = seatOptions();
+    sel.value = defaults[s] || "";
+    sel.addEventListener("change", preview);
+  });
+}
+function refreshSeatOptions() {
+  seatSel.forEach((sel) => {
+    const v = sel.value;
+    sel.innerHTML = seatOptions();
+    sel.value = [...sel.options].some((o) => o.value === v) ? v : "";
+  });
+}
+function readSeats() {
+  return seatSel.map((sel) => {
+    const v = sel.value;
+    if (!v) return null;
+    if (v[0] === "h") return { type: "human", scheme: Number(v[1]) };
+    const b = botByKey(v.slice(2));
+    return b ? { type: "bot", key: b.key } : null;
+  });
+}
+function preview() {
+  if (S && S.mode === "live" && !S.game.over) return;
+  makeSession("preview", $("#seed").value.trim() || "arena", readSeats());
+  renderStatus();
+  syncButtons();
+  showOverlay("idle");
+}
+function startFromPanel() {
+  const cfg = readSeats();
+  if (cfg.filter(Boolean).length < 2) {
+    showOverlay("error", "至少要坐两个人（真人或 bot）。");
+    return;
+  }
+  if (cfg.filter((c) => c && c.type === "human" && c.scheme === 0).length > 1 || cfg.filter((c) => c && c.type === "human" && c.scheme === 1).length > 1) {
+    showOverlay("error", "同一套按键只能给一个座位。");
+    return;
+  }
+  startLive($("#seed").value.trim() || "arena", cfg);
+}
+function startDemo() {
+  const pool = [...bots.filter((b) => !b.builtin), ...bots.filter((b) => b.builtin && b.key !== "builtin:wanderer")];
+  const pick = [0, 1, 2, 3].map((k) => pool[k % pool.length].key);
+  seatSel.forEach((sel, s) => {
+    sel.value = "b:" + pick[s];
+  });
+  $("#seed").value = randomSeed();
+  startFromPanel();
+}
+$("#btn-start").addEventListener("click", startFromPanel);
+$("#btn-pause").addEventListener("click", togglePause);
+$("#btn-step").addEventListener("click", async () => {
+  if (S && S.paused && !S.game.over) {
+    await tickOnce(S);
+    syncScrub();
+  }
+});
+$("#btn-reseed").addEventListener("click", () => {
+  $("#seed").value = randomSeed();
+  preview();
+});
+$("#seed").addEventListener("change", preview);
+$("#speed").innerHTML = SPEEDS.map(([v, l]) => `<button data-v="${v}" class="${v === speed ? "on" : ""}">${l}</button>`).join("");
+$("#speed").addEventListener("click", (e) => {
+  const v = Number(e.target.dataset.v);
+  if (!v) return;
+  speed = v;
+  $$("#speed button").forEach((b) => b.classList.toggle("on", Number(b.dataset.v) === v));
+});
+$("#btn-sound").addEventListener("click", () => {
+  muted = !muted;
+  $("#btn-sound").textContent = `声音：${muted ? "关" : "开"}`;
+});
+$$(".tab").forEach((t) => t.addEventListener("click", () => {
+  $$(".tab").forEach((x) => x.classList.toggle("on", x === t));
+  $$(".pane").forEach((p) => p.classList.toggle("on", p.dataset.pane === t.dataset.tab));
+}));
+var leagueMode = "1v1";
+var leagueRun = null;
+var leagueResult = null;
+function renderLeagueBots() {
+  const el = $("#league-bots");
+  const checked = new Set($$("input", el).filter((i) => i.checked).map((i) => i.value));
+  const first = !el.children.length;
+  el.innerHTML = bots.map((b) => `<label class="botrow"><input type="checkbox" value="${esc(b.key)}" ${first || checked.has(b.key) ? "checked" : ""}>
+    <span class="nm"><b>${esc(b.name)}</b><span>${b.builtin ? "示例" : esc(b.author)}</span></span></label>`).join("");
+  describeLeague();
+}
+function describeLeague() {
+  const n = $$("#league-bots input").filter((i) => i.checked).length, g = Number($("#league-games").value) || 0;
+  const total = schedule(n, { mode: leagueMode, games: g }).length;
+  $("#league-desc").textContent = leagueMode === "1v1" ? `每两个 bot 打 ${g} 局，同一张图两边各坐一次对角。${n} 个 bot 共 ${total} 局。` : `四人混战打 ${g} 轮，轮换座位；多于 4 个 bot 时每轮随机分组。共 ${total} 局。`;
+}
+$("#league-bots").addEventListener("change", describeLeague);
+$("#league-games").addEventListener("input", describeLeague);
+$("#league-mode").addEventListener("click", (e) => {
+  const v = e.target.dataset.v;
+  if (!v) return;
+  leagueMode = v;
+  $$("#league-mode button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+  describeLeague();
+});
+async function playHeadless(roster, m, stopFlag) {
+  const g = createGame({ seed: m.seed, seats: m.seats.map((b) => b != null) });
+  const runners = {};
+  try {
+    for (let s = 0; s < 4; s++) {
+      if (m.seats[s] == null) continue;
+      runners[s] = await createBot(roster[m.seats[s]].code, hashSeed(`${m.seed}:seat${s}`), { timeout: 100 });
+    }
+    const replay = ["", "", "", ""];
+    while (!g.over) {
+      if (stopFlag.stop) return null;
+      const alive = g.players.filter((p) => p.alive), acts = {};
+      await Promise.all(alive.map(async (p) => {
+        acts[p.id] = runners[p.id].ok ? await runners[p.id].decide(botView(g, p.id)) : "stay";
+      }));
+      step(g, acts);
+      for (const p of g.players) replay[p.id] += alive.includes(p) ? encodeAction(p.lastAction) : "s";
+    }
+    const ranks = standings(g);
+    const pick = (fn) => [0, 1, 2, 3].map((s) => {
+      const p = g.players.find((q) => q.id === s);
+      return p ? fn(p) : null;
+    });
+    const firstError = {};
+    for (const [s, r] of Object.entries(runners)) if (r.stat.firstError || r.error) firstError[s] = r.error || r.stat.firstError;
+    return {
+      seed: m.seed,
+      seats: m.seats,
+      ticks: g.tick,
+      winner: g.winner,
+      ranks: pick((p) => ranks[p.id]),
+      kills: pick((p) => p.kills),
+      suicide: pick((p) => p.suicide),
+      deathTick: pick((p) => p.deathTick ?? g.tick),
+      deathCause: pick((p) => p.deathCause),
+      killedBy: pick((p) => p.killedBy),
+      errors: pick((p) => runners[p.id].stat.errors),
+      timeouts: pick((p) => runners[p.id].stat.timeouts),
+      firstError,
+      replay
+    };
+  } finally {
+    for (const r of Object.values(runners)) r.dispose();
+  }
+}
+$("#btn-league").addEventListener("click", async () => {
+  const keys = $$("#league-bots input").filter((i) => i.checked).map((i) => i.value);
+  const roster = keys.map(botByKey).filter(Boolean);
+  if (roster.length < 2) {
+    $("#league-progress").textContent = "至少勾两个 bot。";
+    return;
+  }
+  const games = Math.max(1, Math.min(200, Number($("#league-games").value) || 10));
+  const seed = "web-" + randomSeed();
+  const plan = schedule(roster.length, { mode: leagueMode, games, seed });
+  const flag = { stop: false };
+  leagueRun = flag;
+  $("#btn-league").disabled = true;
+  $("#btn-league-stop").disabled = false;
+  const matches = new Array(plan.length);
+  let done = 0, next = 0;
+  const t0 = performance.now();
+  const workers = Math.max(1, Math.min(4, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+  const report = () => {
+    $("#league-bar").style.width = (done / plan.length * 100).toFixed(1) + "%";
+    $("#league-progress").textContent = `${done} / ${plan.length} 局 · ${((performance.now() - t0) / 1e3).toFixed(0)} 秒`;
+  };
+  report();
+  await Promise.all([...Array(workers)].map(async () => {
+    while (!flag.stop && next < plan.length) {
+      const k = next++;
+      const r = await playHeadless(roster, plan[k], flag);
+      if (r) {
+        matches[k] = r;
+        done++;
+        report();
+      }
+    }
+  }));
+  $("#btn-league").disabled = false;
+  $("#btn-league-stop").disabled = true;
+  leagueRun = null;
+  const finished = matches.filter(Boolean);
+  if (!finished.length) {
+    $("#league-progress").textContent = "已停止。";
+    return;
+  }
+  const info = roster.map(({ name, author }) => ({ name, author }));
+  const { table, pairScore, pairGames } = tally(info, finished);
+  leagueResult = { kind: "bomb-arena-results", version: 1, createdAt: (/* @__PURE__ */ new Date()).toISOString(), options: { mode: leagueMode, games, seed, timeout: 100, source: "web" }, bots: info, table, pairScore, pairGames, matches: finished };
+  $("#league-progress").textContent = `${flag.stop ? "已停止，" : ""}打完 ${finished.length} 局，用时 ${((performance.now() - t0) / 1e3).toFixed(0)} 秒。`;
+  renderLeagueResult();
+});
+$("#btn-league-stop").addEventListener("click", () => {
+  if (leagueRun) leagueRun.stop = true;
+});
+function renderLeagueResult() {
+  const R = leagueResult;
+  $("#league-result").hidden = !R;
+  if (!R) return;
+  $("#league-table").innerHTML = `<tr><th>#</th><th>bot</th><th>评分</th><th>胜/平/负</th><th>胜率</th><th>击杀</th><th>自爆</th></tr>` + R.table.map((r, k) => `<tr><td>${k + 1}</td><td class="nm" title="${esc(r.name)}${r.author ? " · " + esc(r.author) : ""}">${esc(r.name)}</td><td><b>${r.rating}</b></td>
+      <td>${r.wins}/${r.draws}/${r.losses}</td><td>${(r.winRate * 100).toFixed(0)}%</td><td>${r.kills}</td><td>${r.suicides}${r.errors + r.timeouts ? ` <span title="出错 ${r.errors} · 超时 ${r.timeouts}" style="color:var(--bad)">⚠</span>` : ""}</td></tr>`).join("");
+  const order = R.table.map((r) => r.index), short = (s) => esc([...s].slice(0, 4).join(""));
+  $("#league-matrix").innerHTML = `<tr><th></th>${order.map((j) => `<th title="${esc(R.bots[j].name)}">${short(R.bots[j].name)}</th>`).join("")}</tr>` + order.map((i) => `<tr><td class="nm">${esc(R.bots[i].name)}</td>${order.map((j) => `<td>${i === j ? "—" : R.pairGames[i][j] ? `${R.pairScore[i][j]}/${R.pairGames[i][j]}` : ""}</td>`).join("")}</tr>`).join("");
+  $("#league-matches").innerHTML = R.matches.map((m, k) => {
+    const seated = m.seats.map((b, s) => b == null ? null : { b, s }).filter(Boolean);
+    const vs = seated.map(({ b, s }) => `<span style="color:${SEAT_COLORS[s]}">●</span> ${esc(R.bots[b].name)}`).join(" vs ");
+    const res = m.winner == null ? "平局" : `${esc(R.bots[m.seats[m.winner]].name)} 胜`;
+    return `<div class="match" data-k="${k}"><span class="no">${k + 1}</span><span class="vs">${vs}</span><span class="res">${res} · ${m.ticks}</span></div>`;
+  }).join("");
+}
+$("#league-matches").addEventListener("click", (e) => {
+  const row = e.target.closest(".match");
+  if (!row || !leagueResult) return;
+  const R = leagueResult, m = R.matches[Number(row.dataset.k)];
+  const cfg = m.seats.map((b) => b == null ? null : { type: "bot", name: R.bots[b].name });
+  startReplay(m.seed, cfg, m.replay, m.ticks);
+  if (innerWidth <= 900) $("#board-wrap").scrollIntoView({ behavior: "smooth" });
+});
+$("#league-import").addEventListener("change", async (e) => {
+  const f = e.target.files[0];
+  e.target.value = "";
+  if (!f) return;
+  try {
+    const R = JSON.parse(await f.text());
+    if (R.kind !== "bomb-arena-results" || !Array.isArray(R.matches)) throw new Error("不是炸弹擂台的结果文件");
+    leagueResult = R;
+    $("#league-progress").textContent = `已导入：${R.bots.length} 个 bot，${R.matches.length} 局（${R.options ? R.options.mode : ""}）。`;
+    renderLeagueResult();
+  } catch (err) {
+    $("#league-progress").textContent = "导入失败：" + err.message;
+  }
+});
+$("#btn-export").addEventListener("click", () => {
+  if (!leagueResult) return;
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(leagueResult)], { type: "application/json" }));
+  a.download = `bomb-arena-${Date.now()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+});
+$("#spec").textContent = BOT_SPEC;
+$("#btn-copy-spec").addEventListener("click", async () => {
+  const msg = $("#copy-msg");
+  try {
+    await navigator.clipboard.writeText(BOT_SPEC);
+    msg.textContent = "已复制";
+  } catch {
+    $("details").open = true;
+    const r = document.createRange();
+    r.selectNodeContents($("#spec"));
+    const sel = getSelection();
+    sel.removeAllRanges();
+    sel.addRange(r);
+    msg.textContent = "浏览器不让直接复制，已选中全文，按 ⌘C / Ctrl+C";
+  }
+  setTimeout(() => {
+    msg.textContent = "";
+  }, 4e3);
+});
+function renderBotList() {
+  $("#bot-list").innerHTML = bots.map((b) => `<div class="botrow"><span class="nm"><b>${esc(b.name)}</b><span>${b.builtin ? "" : esc(b.author)}</span></span>
+    ${b.builtin ? '<span class="tag">示例</span>' : `<button class="btn small" data-del="${esc(b.key)}">删除</button>`}</div>`).join("");
+}
+$("#bot-list").addEventListener("click", (e) => {
+  const k = e.target.dataset && e.target.dataset.del;
+  if (!k) return;
+  const i = bots.findIndex((b) => b.key === k);
+  if (i >= 0) bots.splice(i, 1);
+  saveStored();
+  refreshBots();
+});
+function refreshBots() {
+  renderBotList();
+  refreshSeatOptions();
+  renderLeagueBots();
+}
+function stripFence(code) {
+  const m = code.match(/```(?:js|javascript)?\s*\n([\s\S]*?)```/i);
+  return (m ? m[1] : code).trim() + "\n";
+}
+async function addFromText(code, fallback) {
+  const msg = $("#bot-msg");
+  try {
+    const b = await addBot(stripFence(code), fallback);
+    saveStored();
+    refreshBots();
+    msg.innerHTML = `<div class="ok">已加入「${esc(b.name)}」${b.author ? "（" + esc(b.author) + "）" : ""}，可以在座位和擂台里选它了。</div>`;
+    return true;
+  } catch (err) {
+    msg.innerHTML = `<div class="err">${esc(fallback)}：${esc(err.message)}</div>`;
+    return false;
+  }
+}
+$("#btn-add-bot").addEventListener("click", async () => {
+  const code = $("#bot-code").value;
+  if (!code.trim()) return;
+  if (await addFromText(code, "未命名 bot")) $("#bot-code").value = "";
+});
+$("#bot-file").addEventListener("change", async (e) => {
+  for (const f of e.target.files) await addFromText(await f.text(), f.name.replace(/\.(js|txt)$/i, ""));
+  e.target.value = "";
+});
+async function boot() {
+  if (CLEAN) document.body.classList.add("clean");
+  $("#seed").value = params.get("seed") || randomSeed();
+  for (const b of BUILTIN_BOTS) {
+    try {
+      await addBot(b.code, b.key, true, "builtin:" + b.key);
+    } catch (err) {
+      console.warn("示例 bot 加载失败", b.key, err);
+    }
+  }
+  for (const b of loadStored()) {
+    try {
+      await addBot(b.code, b.name || "未命名 bot");
+    } catch {
+    }
+  }
+  buildSeats(["h0", "b:builtin:cautious", "b:builtin:wanderer", "b:builtin:hunter"]);
+  renderBotList();
+  renderLeagueBots();
+  resize();
+  requestAnimationFrame(frame);
+  if (CLEAN) startDemo();
+  else preview();
+  window.bombArena = { get session() {
+    return S;
+  }, get league() {
+    return leagueResult;
+  }, bots, startDemo, seek };
+}
+boot();
+
+</script>
+</body>
+</html>
