@@ -42,3 +42,7 @@
 | `tools/bundle.sh` | 改了 `src/`、`bots/` 或 `BOT_SPEC.md` 后跑一下，重新生成单文件 `index.html` |
 
 改了 `RULES` 或者每回合的结算顺序，记得同步改 `BOT_SPEC.md`，bot 都是照那份文档写的。
+
+## 画面素材
+
+地面、墙、箱子和爆炸烟火用的是 Kenney 的 CC0 素材包（Sokoban Pack、Smoke Particles、Particle Pack），挑选和压缩后的图在 `art/`，来源和协议见 `art/LICENSE.txt`。角色、炸弹、火柱、道具是代码现画的。换图流程：`tools/prep-art.sh <解压目录>` 重新生成 `art/`，再跑 `sh tools/bundle.sh`（会自动把图打成 `src/art.gen.js` 内联进单文件）。

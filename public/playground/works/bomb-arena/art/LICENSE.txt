@@ -1,0 +1,10 @@
+这里的图都来自 Kenney（www.kenney.nl）的素材包，协议 CC0 1.0（公有领域，可商用，署名非必须）：
+  - Sokoban Pack：wall / rim / doom / crate / crate2 / grass / stone
+  - Smoke Particles：boom* / flash* / smoke* / puff*
+  - Particle Pack：p_*
+下载地址（OpenGameArt 镜像）：
+  https://opengameart.org/content/sokoban-100-tiles
+  https://opengameart.org/content/smoke-particle-assets
+  https://opengameart.org/content/particle-pack-80-sprites
+由 tools/prep-art.sh 缩小、转成 webp。角色和炸弹是代码现画的，不用素材。
+https://creativecommons.org/publicdomain/zero/1.0/

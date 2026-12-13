@@ -2,7 +2,9 @@
 import { RULES, createGame, step, botView, standings, encodeAction, decodeAction, hashSeed } from './engine.js';
 import { schedule, tally } from './league.js';
 import { createBot, inspectBot } from './runner.js';
-import { drawBoard, SEAT_COLORS, itemLabel } from './render.js';
+import { drawBoard, dangerMap, SEAT_COLORS, itemLabel, itemColor } from './render.js';
+import { createFx, updateFx, explode, boxBreak, pickup, death, wallLand, footDust, firework, confetti, floatText } from './fx.js';
+import { loadArt } from './art.js';
 import { BUILTIN_BOTS, BOT_SPEC } from './builtin.gen.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -17,6 +19,9 @@ const HUMAN = [{ label: '真人 1（WASD + 空格）', short: '真人 1' }, { la
 
 let speed = 1;
 let muted = false;
+let showDanger = true;          // 危险预警：把炸弹将要炸到的格子标出来
+// 画面时钟：慢动作时走得慢，动画、粒子、回合节奏都跟着它
+let clock = 0, timeScale = 1, lastFrame = 0;
 const randomSeed = () => Math.random().toString(36).slice(2, 8);
 
 // ---------------- bot 名册 ----------------
@@ -61,16 +66,31 @@ function throttle(name, ms) {
   if (lastSfx[name] && t - lastSfx[name] < ms) return false;
   lastSfx[name] = t; return true;
 }
-function sfxBoom(big) {
+function sfxBoom(big, chain = 1) {
   const a = audio(); if (!a || !throttle('boom', 70)) return;
-  const t = a.currentTime, src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
-  src.buffer = noise; f.type = 'lowpass'; f.frequency.setValueAtTime(big ? 900 : 700, t); f.frequency.exponentialRampToValueAtTime(60, t + 0.5);
-  g.gain.setValueAtTime(0.55, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.55);
-  src.connect(f).connect(g).connect(a.destination); src.start(t); src.stop(t + 0.6);
+  const t = a.currentTime, vol = Math.min(1, 0.5 + 0.12 * chain + (big ? 0.1 : 0));
+  // 低沉的轰
+  const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = noise; f.type = 'lowpass'; f.frequency.setValueAtTime(big ? 1100 : 800, t); f.frequency.exponentialRampToValueAtTime(50, t + 0.7);
+  g.gain.setValueAtTime(vol * 0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.75);
+  src.connect(f).connect(g).connect(a.destination); src.start(t, Math.random() * 0.4); src.stop(t + 0.8);
+  // 脆响
+  const c = a.createBufferSource(), cf = a.createBiquadFilter(), cg = a.createGain();
+  c.buffer = noise; cf.type = 'highpass'; cf.frequency.value = 2200;
+  cg.gain.setValueAtTime(vol * 0.35, t); cg.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+  c.connect(cf).connect(cg).connect(a.destination); c.start(t, Math.random() * 0.5); c.stop(t + 0.15);
+  // 胸口一震的低频
   const o = a.createOscillator(), og = a.createGain();
-  o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(40, t + 0.3);
-  og.gain.setValueAtTime(0.35, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.35);
-  o.connect(og).connect(a.destination); o.start(t); o.stop(t + 0.4);
+  o.frequency.setValueAtTime(big ? 140 : 110, t); o.frequency.exponentialRampToValueAtTime(32, t + 0.4);
+  og.gain.setValueAtTime(vol * 0.6, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+  o.connect(og).connect(a.destination); o.start(t); o.stop(t + 0.5);
+}
+function sfxNoise(dur, freq, vol, name, gap = 60) {
+  const a = audio(); if (!a || !throttle(name, gap)) return;
+  const t = a.currentTime, src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
+  src.buffer = noise; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f).connect(g).connect(a.destination); src.start(t, Math.random() * 0.5); src.stop(t + dur + 0.05);
 }
 function sfxTone(freqs, dur = 0.08, type = 'square', vol = 0.08, name = 'tone', gap = 40) {
   const a = audio(); if (!a || !throttle(name, gap)) return;
@@ -131,14 +151,17 @@ function makeSession(mode, seed, cfg, extra = {}) {
   S = {
     mode, seed, cfg, names: cfg.map(seatName), game: createGame({ seed, seats }), runners: {},
     log: ['', '', '', ''], paused: mode === 'preview', busy: false, timer: 0,
-    anims: {}, fx: [], shrinkFx: new Map(), shake: 0, replay: null, total: 0, ...extra,
+    anims: {}, fx: createFx(), shrinkFx: new Map(), hover: null, focus: null, cam: null, firstBlood: false, replay: null, total: 0, ...extra,
   };
+  $('#feed').innerHTML = ''; $('#announce').innerHTML = ''; hideTip();
+  timeScale = 1; slowUntil = 0;
   renderCards();
   return S;
 }
 function disposeSession() {
   if (!S) return;
   clearTimeout(S.timer);
+  clearTimeout(S.overTimer);
   for (const r of Object.values(S.runners)) r.dispose();
   S.dead = true;
 }
@@ -158,11 +181,28 @@ async function startLive(seed, cfg) {
     sess.runners[s] = r;
   }
   pend.forEach((p) => { p.dir = null; p.bomb = false; });
-  sess.paused = false;
   hideOverlay();
-  syncButtons();
   audio();
+  await countdown(sess);
+  if (sess !== S || sess.dead) return;
+  pend.forEach((p) => { p.dir = null; p.bomb = false; });
+  sess.paused = false;
+  syncButtons();
   run();
+}
+
+// 3、2、1、开战（按真实时间走）
+async function countdown(sess) {
+  sess.counting = true;
+  const steps = CLEAN ? ['开战！'] : ['3', '2', '1', '开战！'];
+  for (const [k, t] of steps.entries()) {
+    if (sess !== S || sess.dead) return;
+    const last = k === steps.length - 1;
+    announce(t, last ? 'go' : 'count', last ? 900 : 650);
+    sfxTone(last ? [784, 1175] : [523], last ? 0.12 : 0.09, 'square', 0.07, 'count' + k, 0);
+    if (!last) await new Promise((r) => setTimeout(r, 620));
+  }
+  sess.counting = false;
 }
 
 function startReplay(seed, cfg, replay, total, extra = {}) {
@@ -175,13 +215,13 @@ function startReplay(seed, cfg, replay, total, extra = {}) {
 
 function run() {
   const sess = S;
-  if (!sess || sess.paused || sess.game.over || sess.mode === 'preview') return;
+  if (!sess || sess.paused || sess.counting || sess.game.over || sess.mode === 'preview') return;
   clearTimeout(sess.timer);
   const t0 = performance.now();
   tickOnce(sess).then(() => {
     if (sess !== S || sess.paused || sess.game.over) return;
     const ms = 1000 / (TPS * speed);
-    sess.timer = setTimeout(run, Math.max(0, ms - (performance.now() - t0)));
+    sess.timer = setTimeout(run, Math.max(0, ms / timeScale - (performance.now() - t0)));
   });
 }
 
@@ -209,43 +249,125 @@ async function tickOnce(sess) {
 }
 
 function handleEvents(sess, ev, before) {
-  const now = performance.now(), tickMs = 1000 / (TPS * speed), fast = speed >= 16;
-  for (const p of sess.game.players) {
+  const now = clock, tickMs = 1000 / (TPS * speed), fast = speed >= 16, calm = speed > 4, fx = sess.fx, g = sess.game;
+  for (const p of g.players) {
     const b = before[p.id];
-    if (b && (b.x !== p.x || b.y !== p.y)) sess.anims[p.id] = { fx: b.x, fy: b.y, t0: now, dur: RULES.moveInterval[b.speed] * tickMs * 0.95 };
-  }
-  for (const e of ev) {
-    if (e.type === 'explode') {
-      sess.fx.push({ kind: 'flash', x: e.x, y: e.y, t0: now, life: 260 });
-      sess.shake = Math.min(7, sess.shake + 3);
-      if (!fast) sfxBoom(e.tiles.length > 6);
-    } else if (e.type === 'box') {
-      sess.fx.push({ kind: 'debris', x: e.x, y: e.y, t0: now, life: 500, parts: [...Array(6)].map(() => ({ vx: (Math.random() - 0.5) * 1.6, vy: -Math.random() * 1.2, s: 0.08 + Math.random() * 0.1 })) });
-    } else if (e.type === 'pickup') {
-      sess.fx.push({ kind: 'text', x: e.x, y: e.y, text: itemLabel(e.item), t0: now, life: 800 });
-      if (!fast) sfxTone([880, 1320], 0.06, 'square', 0.06, 'pick', 60);
-    } else if (e.type === 'bomb') {
-      if (!fast) sfxTone([220], 0.05, 'triangle', 0.1, 'place', 30);
-    } else if (e.type === 'death') {
-      sess.fx.push({ kind: 'ghost', id: e.id, x: e.x, y: e.y, t0: now, life: 1100 });
-      sfxTone([520, 390, 260], 0.11, 'sawtooth', 0.07, 'death', 100);
-    } else if (e.type === 'wall') {
-      sess.shrinkFx.set(e.y * sess.game.width + e.x, now);
-      if (!fast) sfxTone([90], 0.12, 'sine', 0.25, 'wall', 120);
+    if (b && (b.x !== p.x || b.y !== p.y)) {
+      sess.anims[p.id] = { fx: b.x, fy: b.y, t0: now, dur: RULES.moveInterval[b.speed] * tickMs * 0.95 };
+      if (!fast && Math.random() < 0.6) footDust(fx, b.x, b.y, now);
     }
+  }
+  const booms = ev.filter((e) => e.type === 'explode'), deaths = [];
+  booms.forEach((e, k) => explode(fx, e, now + k * 55, e.tiles.length > 6));
+  if (booms.length && !fast) sfxBoom(booms.some((e) => e.tiles.length > 6), booms.length);
+  // 连环爆：被别的炸弹的火焰引爆的才算，按引爆关系分组
+  const root = booms.map((_, k) => k);
+  booms.forEach((e, k) => {
+    const j = booms.findIndex((o, m) => m < k && o.tiles.some(([x, y]) => x === e.x && y === e.y));
+    if (j >= 0) root[k] = root[j];
+  });
+  const groups = {};
+  root.forEach((r, k) => (groups[r] = groups[r] || []).push(booms[k]));
+  let best = 0;
+  for (const grp of Object.values(groups)) {
+    if (grp.length < 2) continue;
+    best = Math.max(best, grp.length);
+    const cx = grp.reduce((s, e) => s + e.x, 0) / grp.length + 0.5, cy = grp.reduce((s, e) => s + e.y, 0) / grp.length;
+    floatText(fx, `连环爆 ×${grp.length}`, cx, cy, '#ffd43b', now + 80, 0.6, 1400);
+    fx.flash = Math.min(0.55, fx.flash + 0.06 * grp.length);
+  }
+  if (best >= 3 && !calm) announce(`连环爆 ×${best}`, 'chain', 1100);
+  for (const e of ev) {
+    if (e.type === 'box') boxBreak(fx, e.x, e.y, now);
+    else if (e.type === 'pickup') {
+      pickup(fx, e.x, e.y, itemColor(e.item), itemLabel(e.item), now);
+      if (!fast) sfxTone([660, 880, 1320], 0.05, 'triangle', 0.08, 'pick', 60);
+    } else if (e.type === 'bomb') {
+      if (!fast) sfxTone([180, 120], 0.04, 'triangle', 0.12, 'place', 30);
+    } else if (e.type === 'death') {
+      death(fx, e.id, e.x, e.y, now);
+      deaths.push(e);
+      sfxTone([620, 460, 300, 180], 0.09, 'sawtooth', 0.07, 'death', 100);
+    } else if (e.type === 'wall') {
+      sess.shrinkFx.set(e.y * g.width + e.x, now);
+      wallLand(fx, e.x, e.y, now);
+      if (!fast) { sfxTone([70], 0.14, 'sine', 0.3, 'wall', 120); sfxNoise(0.25, 300, 0.25, 'wallN', 120); }
+    }
+  }
+  if (deaths.length) onDeaths(sess, deaths, now, fast, calm);
+  if (!calm) {
+    if (g.tick === RULES.suddenDeathTick - TPS * 5) announce('5 秒后缩圈', 'warn', 1400);
+    if (g.tick === RULES.suddenDeathTick) { announce('缩圈开始！', 'warn', 1500); fx.pulse = 1; sfxTone([440, 330, 440, 330], 0.12, 'square', 0.06, 'siren', 0); }
   }
   renderCards();
   renderStatus();
 }
 
+// 有人出局：击杀播报、首杀 / 双杀、慢动作
+function onDeaths(sess, deaths, now, fast, calm) {
+  const g = sess.game, nm = (id) => `<b style="color:${SEAT_COLORS[id]}">${esc(S.names[id] || '?')}</b>`;
+  const byKiller = {};
+  for (const d of deaths) {
+    const p = g.players.find((q) => q.id === d.id);
+    if (p.deathCause === 'wall') { feed(`🧱 ${nm(d.id)} 被墙压扁`); floatText(sess.fx, '压扁！', d.x + 0.5, d.y, '#ff8787', now, 0.5); }
+    else if (p.suicide) { feed(`💥 ${nm(d.id)} 把自己炸飞了`); floatText(sess.fx, '自爆！', d.x + 0.5, d.y, '#ffa94d', now, 0.5); }
+    else {
+      feed(`${nm(p.killedBy)} 💣 ${nm(d.id)}`);
+      floatText(sess.fx, '击杀！', d.x + 0.5, d.y, SEAT_COLORS[p.killedBy], now, 0.5);
+      (byKiller[p.killedBy] = byKiller[p.killedBy] || []).push(d.id);
+    }
+  }
+  if (!calm) {
+    const multi = Object.entries(byKiller).find(([, v]) => v.length >= 2);
+    if (multi) announce(`${S.names[multi[0]]} ${multi[1].length >= 3 ? '三杀' : '双杀'}！`, 'kill', 1500);
+    else if (!sess.firstBlood && Object.keys(byKiller).length) announce(`首杀 · ${S.names[Object.keys(byKiller)[0]]}`, 'kill', 1400);
+  }
+  if (Object.keys(byKiller).length) sess.firstBlood = true;
+  if (!fast) slowMo(g.over ? 0.22 : 0.3, g.over ? 1300 : 750);
+}
+
+let slowUntil = 0;
+function slowMo(scale, ms) { timeScale = Math.min(timeScale, scale); slowUntil = performance.now() + ms; }
+
 function onOver(sess) {
   syncButtons();
   if (sess.mode === 'live') { sess.replay = sess.log; sess.total = sess.game.tick; }
   if (sess.mode === 'replay') syncScrub();
-  const g = sess.game;
-  if (g.winner != null) sfxTone([523, 659, 784, 1046], 0.12, 'square', 0.07, 'win', 0);
-  if (CLEAN) { setTimeout(() => { if (S === sess) startDemo(); }, 2500); return; }
-  showOverlay('over');
+  const g = sess.game, fast = speed >= 16;
+  sess.overAt = clock;
+  if (g.winner != null) {
+    sfxTone([523, 659, 784, 1046, 784, 1046], 0.11, 'square', 0.07, 'win', 0);
+    const w = g.players.find((p) => p.id === g.winner);
+    if (!fast) {
+      sess.cam = { t0: clock, x: w.x, y: w.y };
+      announce(`${S.names[g.winner]} 获胜！`, 'win', 2200);
+      confetti(sess.fx, w.x + 0.5, w.y + 0.3, clock + 300, 70);
+      for (let k = 0; k < 6; k++) setTimeout(() => {
+        if (S !== sess) return;
+        firework(sess.fx, 2 + Math.random() * (g.width - 4), 1.5 + Math.random() * (g.height - 5), clock, [SEAT_COLORS[g.winner], '#ffffff', '#ffd43b']);
+        sfxNoise(0.18, 1800, 0.12, 'pop', 40);
+      }, 500 + k * 280);
+    }
+  } else if (!fast) announce('平局', 'warn', 1600);
+  if (CLEAN) { sess.overTimer = setTimeout(() => { if (S === sess) startDemo(); }, 3200); return; }
+  sess.overTimer = setTimeout(() => { if (S === sess) showOverlay('over'); }, fast ? 0 : 1800);
+}
+
+// ---------------- 播报、击杀栏 ----------------
+function announce(text, cls = '', ms = 1200) {
+  const el = $('#announce'), d = document.createElement('div');
+  d.className = 'ann ' + cls; d.textContent = text; d.style.animationDuration = ms + 'ms';
+  while (el.children.length > 1) el.firstChild.remove();
+  el.appendChild(d);
+  setTimeout(() => d.remove(), ms);
+}
+function feed(html) {
+  const el = $('#feed'), d = document.createElement('div');
+  d.className = 'kf'; d.innerHTML = html;
+  el.prepend(d);
+  while (el.children.length > 5) el.lastChild.remove();
+  setTimeout(() => d.classList.add('out'), 6000);
+  setTimeout(() => d.remove(), 6600);
 }
 
 function togglePause() {
@@ -265,40 +387,109 @@ function seek(t) {
     for (const p of g.players) if (p.alive) acts[p.id] = decodeAction((S.replay[p.id] || '')[g.tick]);
     step(g, acts);
   }
-  S.game = g; S.anims = {}; S.fx = []; S.shrinkFx = new Map(); S.busy = false;
+  S.game = g; S.anims = {}; S.fx = createFx(); S.shrinkFx = new Map(); S.busy = false; S.cam = null; S.overAt = null;
+  clearTimeout(S.overTimer);
+  for (let k = 0; k < g.shrinkDone; k++) for (const i of g.shrink[k]) S.shrinkFx.set(i, -1e9);
   hideOverlay();
   renderCards(); renderStatus(); syncScrub(); syncButtons();
   if (!S.paused) run();
 }
 
 // ---------------- 画面 ----------------
+let cssW = 0, cssH = 0;
 function resize() {
   const wrap = $('#board-wrap'), r = wrap.getBoundingClientRect();
   const W = RULES.width, H = RULES.height + 0.25;
   tile = Math.max(14, Math.floor(Math.min(r.width / W, r.height / H)));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
-  canvas.style.width = tile * W + 'px'; canvas.style.height = Math.round(tile * H) + 'px';
-  canvas.width = Math.round(tile * W * dpr); canvas.height = Math.round(tile * H * dpr);
+  cssW = tile * W; cssH = Math.round(tile * H);
+  canvas.style.width = cssW + 'px'; canvas.style.height = cssH + 'px';
+  canvas.width = Math.round(cssW * dpr); canvas.height = Math.round(cssH * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 }
 new ResizeObserver(resize).observe($('#board-wrap'));
 
+let lastTip = 0;
 function frame() {
   requestAnimationFrame(frame);
+  const rt = performance.now(), dt = lastFrame ? Math.min(100, rt - lastFrame) : 16;
+  lastFrame = rt;
+  if (rt > slowUntil && timeScale < 1) timeScale = Math.min(1, timeScale + dt / 350);
+  clock += dt * timeScale;
   if (!S) return;
-  const now = performance.now();
-  ctx.fillStyle = '#10131a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
-  const g = S.game;
+  const now = clock, g = S.game;
+  ctx.fillStyle = '#0d1016';
+  ctx.fillRect(0, 0, cssW, cssH);
+  updateFx(S.fx, now);
   let warn = null;
   const sd = g.tick - RULES.suddenDeathTick + RULES.suddenDeathEvery;
   if (sd >= 0 || RULES.suddenDeathTick - g.tick < TPS * 3) {
     const k = g.shrinkDone, nextTick = RULES.suddenDeathTick + k * RULES.suddenDeathEvery;
     if (k < g.shrink.length && nextTick - g.tick <= RULES.suddenDeathEvery * 2) warn = g.shrink[k];
   }
-  drawBoard(ctx, g, { tile, ox: 0, oy: tile * 0.25, now, anims: S.anims, fx: S.fx, shrinkSet: S.shrinkFx, warn, shake: S.shake });
-  S.shake *= 0.86; if (S.shake < 0.3) S.shake = 0;
+  let cam = null;
+  if (S.cam) { const k = Math.min(1, (now - S.cam.t0) / 900); const e = 1 - (1 - k) ** 3; cam = { x: S.cam.x, y: S.cam.y, k: e, z: 1 + 0.4 * e }; }
+  drawBoard(ctx, g, {
+    tile, ox: 0, oy: tile * 0.25, now, anims: S.anims, fx: S.fx, shrinkFx: S.shrinkFx, warn,
+    danger: showDanger && g.bombs.length && !g.over ? dangerMap(g) : null,
+    overAt: S.overAt, hover: cam ? null : S.hover, focus: S.focus, names: S.names, winner: g.over ? g.winner : null, cam, cw: cssW, ch: cssH,
+  });
+  if (S.hover && rt - lastTip > 120) { lastTip = rt; renderTip(); }
 }
+
+// ---------------- 鼠标：悬停看格子，点一下放礼花 ----------------
+function cellAt(e) {
+  const r = canvas.getBoundingClientRect();
+  const x = Math.floor((e.clientX - r.left) / tile), y = Math.floor((e.clientY - r.top - tile * 0.25) / tile);
+  return x >= 0 && y >= 0 && x < RULES.width && y < RULES.height ? { x, y, px: e.clientX - r.left, py: e.clientY - r.top } : null;
+}
+canvas.addEventListener('mousemove', (e) => {
+  if (!S) return;
+  const c = cellAt(e);
+  S.hover = c ? { x: c.x, y: c.y } : null;
+  S.tipAt = c;
+  if (!c) hideTip(); else renderTip();
+});
+canvas.addEventListener('mouseleave', () => { if (S) S.hover = null; hideTip(); });
+canvas.addEventListener('click', (e) => {
+  if (!S) return;
+  const r = canvas.getBoundingClientRect();
+  const x = (e.clientX - r.left) / tile, y = (e.clientY - r.top) / tile - 0.25;
+  firework(S.fx, x, y, clock);
+  sfxNoise(0.16, 1600 + Math.random() * 800, 0.14, 'pop', 30);
+  sfxTone([1200 + Math.random() * 400], 0.05, 'sine', 0.04, 'popT', 30);
+});
+function hideTip() { const t = $('#tip'); if (t) t.hidden = true; }
+function renderTip() {
+  const c = S && S.tipAt, el = $('#tip');
+  if (!c || !S.hover) { hideTip(); return; }
+  const g = S.game, W = g.width, i = c.y * W + c.x, lines = [];
+  const t = g.tiles[i];
+  const nm = (id) => `<b style="color:${SEAT_COLORS[id]}">${esc(S.names[id] || '?')}</b>`;
+  if (t === 1) lines.push(S.shrinkFx.has(i) ? '🧱 缩圈落下的墙' : '🧱 墙（炸不动）');
+  else if (t === 2) lines.push('📦 箱子 · 炸开可能掉道具');
+  for (const p of g.players) if (p.alive && p.x === c.x && p.y === c.y) lines.push(`${nm(p.id)}　💣${p.bombLimit - p.bombsPlaced}/${p.bombLimit} 🔥${p.range} 👟${p.speed} · 击杀 ${p.kills}`);
+  const b = g.bombs.find((q) => q.x === c.x && q.y === c.y);
+  if (b) lines.push(`💣 ${nm(b.owner)} 的炸弹 · <b>${b.timer}</b> 回合后爆 · 火力 ${b.range}`);
+  if (g.items[i] && t === 0) lines.push(`✨ 道具：${itemLabel(g.items[i])}`);
+  if (g.flames[i] > 0) lines.push('🔥 正在燃烧，站上去就出局');
+  else if (t !== 1 && g.bombs.length) {
+    const d = dangerMap(g)[i];
+    if (d !== Infinity) lines.push(`<span style="color:#ffa94d">⚠ ${d} 回合后会被炸到</span>`);
+  }
+  if (t !== 1) {
+    const k = g.shrink.findIndex((grp) => grp.includes(i));
+    if (k >= g.shrinkDone && k >= 0) lines.push(`<span style="color:var(--faint)">第 ${RULES.suddenDeathTick + k * RULES.suddenDeathEvery} 回合这里落墙</span>`);
+  }
+  if (!lines.length) lines.push('空地');
+  el.innerHTML = `<div class="tip-h">(${c.x}, ${c.y})</div>` + lines.map((l) => `<div>${l}</div>`).join('');
+  el.hidden = false;
+  const bw = cssW, tw = el.offsetWidth, th = el.offsetHeight;
+  el.style.left = Math.min(bw - tw - 6, c.px + 16) + 'px';
+  el.style.top = (c.py + 18 + th > cssH ? c.py - th - 12 : c.py + 18) + 'px';
+}
+$('#cards').addEventListener('mouseover', (e) => { const c = e.target.closest('.pcard'); if (S && c) S.focus = Number(c.dataset.seat); });
+$('#cards').addEventListener('mouseleave', () => { if (S) S.focus = null; });
 
 function renderCards() {
   const el = $('#cards');
@@ -306,14 +497,14 @@ function renderCards() {
   const g = S.game;
   el.innerHTML = [0, 1, 2, 3].map((s) => {
     const p = g.players.find((q) => q.id === s), name = S.names[s];
-    if (!p) return `<div class="pcard empty"><span class="dot" style="background:${SEAT_COLORS[s]}"></span><div class="who"><div class="nm">空位</div><div class="st">—</div></div></div>`;
+    if (!p) return `<div class="pcard empty" data-seat="${s}"><span class="dot" style="background:${SEAT_COLORS[s]}"></span><div class="who"><div class="nm">空位</div><div class="st">—</div></div></div>`;
     let st;
     if (p.alive) st = `💣 ${p.bombLimit}　🔥 ${p.range}　👟 ${p.speed}`;
     else if (p.deathCause === 'wall') st = `出局 · 被墙压扁`;
     else if (p.suicide) st = `出局 · 自爆`;
     else st = `出局 · 被 ${esc(S.names[p.killedBy] || '?')} 炸`;
     const crown = g.over && g.winner === s ? '🏆 ' : '';
-    return `<div class="pcard${p.alive ? '' : ' dead'}"><span class="dot" style="background:${SEAT_COLORS[s]}"></span>
+    return `<div class="pcard${p.alive ? '' : ' dead'}${crown ? ' win' : ''}" data-seat="${s}" style="--seat:${SEAT_COLORS[s]}"><span class="dot" style="background:${SEAT_COLORS[s]}"></span>
       <div class="who"><div class="nm">${crown}${esc(name)}</div><div class="st">${st}</div></div>
       <div class="kills">击杀 ${p.kills}</div></div>`;
   }).join('');
@@ -330,6 +521,7 @@ function renderStatus() {
 
 function showOverlay(kind, msg) {
   const ov = $('#overlay'), card = $('#overlay-card');
+  ov.classList.toggle('low', kind === 'over');
   if (CLEAN && kind !== 'error') { ov.hidden = true; return; }
   ov.hidden = false;
   if (kind === 'idle') {
@@ -444,6 +636,7 @@ $('#speed').addEventListener('click', (e) => {
   speed = v;
   $$('#speed button').forEach((b) => b.classList.toggle('on', Number(b.dataset.v) === v));
 });
+$('#btn-danger').addEventListener('click', () => { showDanger = !showDanger; $('#btn-danger').textContent = `预警：${showDanger ? '开' : '关'}`; });
 $('#btn-sound').addEventListener('click', () => { muted = !muted; $('#btn-sound').textContent = `声音：${muted ? '关' : '开'}`; });
 $$('.tab').forEach((t) => t.addEventListener('click', () => {
   $$('.tab').forEach((x) => x.classList.toggle('on', x === t));
@@ -648,9 +841,10 @@ async function boot() {
   for (const b of loadStored()) { try { await addBot(b.code, b.name || '未命名 bot'); } catch { /* 坏掉的跳过 */ } }
   buildSeats(['h0', 'b:builtin:cautious', 'b:builtin:wanderer', 'b:builtin:hunter']);
   renderBotList(); renderLeagueBots();
+  await loadArt();
   resize();
   requestAnimationFrame(frame);
   if (CLEAN) startDemo(); else preview();
-  window.bombArena = { get session() { return S; }, get league() { return leagueResult; }, bots, startDemo, seek };
+  window.bombArena = { get session() { return S; }, get league() { return leagueResult; }, bots, startDemo, seek, setTimeScale: (v) => { timeScale = v; slowUntil = v < 1 ? Infinity : 0; } };
 }
 boot();
