@@ -190,7 +190,7 @@ export class Arena3D {
     this.last = 0;
     this.crates = new Map(); this.walls = new Map(); this.items = new Map(); this.bombs = new Map(); this.actors = new Map();
     this.labels = new Map(); this.texts = []; this.decals = []; this.rings = []; this.lights = [];
-    this.rainDrop = new Map();
+    this.rainDrop = new Map(); this.dropFall = new Map();
   }
 
   // ---------------- 载入模型、搭场景 ----------------
@@ -420,7 +420,7 @@ export class Arena3D {
     this.clips = Object.fromEntries(g.animations.map((a) => [a.name, a]));
     // 道具徽章：硬币形状，两面画图标
     this.itemMats = {};
-    const icon = { bomb: '💣', fire: '🔥', speed: '👟' };
+    const icon = { bomb: '💣', fire: '🔥', speed: '👟', kick: '🦶', pierce: '⚡' };
     for (const [k, st] of Object.entries(ITEM_STYLE)) {
       const face = canvasTex(128, 128, (x, w) => {
         const gr = x.createRadialGradient(w * 0.4, w * 0.35, 4, w / 2, w / 2, w / 2);
@@ -437,6 +437,15 @@ export class Arena3D {
       ];
     }
     this.itemGeo = new THREE.CylinderGeometry(0.27, 0.27, 0.07, 36); this.itemGeo.rotateX(Math.PI / 2);
+    // 空投落点：一道光柱 + 地上的圈
+    const beamMat = new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.35, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.42, 9, 24, 1, true), beamMat); beam.position.y = 4.5;
+    const ring = new THREE.Mesh(new THREE.RingGeometry(0.34, 0.47, 40), new THREE.MeshBasicMaterial({ color: '#ffe066', transparent: true, opacity: 0.9, depthWrite: false, toneMapped: false }));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.04;
+    this.beacon = new THREE.Group(); this.beacon.add(beam, ring); this.beacon.visible = false;
+    this.beaconBeam = beam; this.beaconRing = ring;
+    this.scene.add(this.beacon);
+    this.pierceMat = new THREE.MeshStandardMaterial({ color: '#da77f2', emissive: '#be4bdb', emissiveIntensity: 0.9, roughness: 0.3 });
     // 炸弹
     this.bombGeo = new THREE.SphereGeometry(0.3, 28, 20);
     this.bandGeo = new THREE.TorusGeometry(0.29, 0.045, 10, 36); this.bandGeo.rotateX(Math.PI / 2);
@@ -510,7 +519,7 @@ export class Arena3D {
     for (const m of this.walls.values()) this.scene.remove(m);
     for (const it of this.items.values()) this.scene.remove(it.obj);
     for (const b of this.bombs.values()) this.scene.remove(b.obj, b.shadow);
-    this.crates.clear(); this.walls.clear(); this.items.clear(); this.bombs.clear(); this.rainDrop.clear();
+    this.crates.clear(); this.walls.clear(); this.items.clear(); this.bombs.clear(); this.rainDrop.clear(); this.dropFall.clear();
     this.fx.shake = this.fx.flash = this.fx.pulse = 0;
     for (let i = 0; i < W * H; i++) {
       const x = i % W, y = (i / W) | 0;
@@ -668,7 +677,7 @@ export class Arena3D {
       const a = (k / 14) * 6.28;
       this.pGlow.add({ x: px, y: 0.4, z: pz, vx: Math.cos(a) * 2.2, vz: Math.sin(a) * 2.2, vy: rnd(1.5, 3.5), drag: 3, f: pick([G.star, G.star2]), color: pick([color, '#ffffff', '#fff3bf']), s0: rnd(0.25, 0.4), s1: 0.05, a0: 1, a1: 0, life: rnd(500, 800), t0: now, rot: rnd(0, 6.28), vr: rnd(-4, 4) });
     }
-    this.floatText(text, x + 0.5, y, color, now, 0.42, 1100);
+    if (text) this.floatText(text, x + 0.5, y, color, now, 0.42, 1100);
     const it = this.items.get(y * W + x);
     if (it) { this.scene.remove(it.obj); this.items.delete(y * W + x); }
   }
@@ -733,6 +742,15 @@ export class Arena3D {
   }
 
   rain(x, y, now) { this.rainDrop.set(y * W + x, now); }
+  airdrop(x, y, item, now) {
+    this.dropFall.set(y * W + x, now);
+    this.floatText('空投落地！', x + 0.5, y, ITEM_STYLE[item] ? ITEM_STYLE[item].glow : '#ffe066', now + 520, 0.6, 1200);
+  }
+  kick(x, y, dir, now) {
+    const px = wx(x), pz = wz(y);
+    for (let k = 0; k < 8; k++) this.pSmoke.add({ x: px + rnd(-0.2, 0.2), y: 0.15, z: pz + rnd(-0.2, 0.2), vx: rnd(-1, 1), vy: rnd(0.3, 1), vz: rnd(-1, 1), drag: 2, f: SM.puff[0] + ((Math.random() * 3) | 0), color: '#e9dcc0', s0: 0.4, s1: 1, a0: 0.7, a1: 0, life: 500, t0: now });
+    this.floatText('踢！', x + 0.5, y, '#3bc9db', now, 0.45, 800);
+  }
 
   // ---------------- 每帧 ----------------
   render(g, v) {
@@ -767,12 +785,20 @@ export class Arena3D {
         obj.add(glow, coin);
         obj.position.set(wx(i % W), 0.42, wz((i / W) | 0));
         this.scene.add(obj);
-        this.items.set(i, { obj, coin, t0: now, ph: Math.random() * 6 });
+        const df = this.dropFall.get(i);
+        this.items.set(i, { obj, coin, t0: now, ph: Math.random() * 6, fallAt: df != null && now - df < 700 ? df : null, cx: i % W, cy: (i / W) | 0 });
       } else if (have && !t) { this.scene.remove(have.obj); this.items.delete(i); }
     }
     for (const it of this.items.values()) {
+      if (it.fallAt != null) {
+        const q = clamp01((now - it.fallAt) / 520);
+        it.obj.position.y = 0.42 + (1 - q * q) * 8;
+        it.obj.scale.setScalar(1.4);
+        if (q >= 1) { it.fallAt = null; it.t0 = now - 200; this.wallLand(it.cx, it.cy, now - 260); this.pickup(it.cx, it.cy, ITEM_STYLE[g.items[it.cy * W + it.cx]]?.glow || '#ffe066', '', now); }
+        continue;
+      }
       const k = clamp01((now - it.t0) / 380);
-      it.obj.scale.setScalar(Math.max(0.01, easeOutBack(k)));
+      it.obj.scale.setScalar(Math.max(0.01, easeOutBack(k)) * (it.big ? 1.25 : 1));
       it.coin.rotation.y = now / 600 + it.ph;
       it.coin.position.y = Math.sin(now / 330 + it.ph) * 0.06;
     }
@@ -789,9 +815,18 @@ export class Arena3D {
       const drop = rec.dropAt != null ? clamp01((now - rec.dropAt) / 420) : 1;
       const born = easeOutBack(clamp01((now - rec.t0) / 220));
       rec.obj.position.y = (1 - drop * drop) * 6;
+      // 被踢出去滑行：画面位置平滑追上格子位置，边滑边转
+      const tx = wx(b.x), tz = wz(b.y), kk = 1 - Math.exp(-dt * 18);
+      const ddx = tx - rec.obj.position.x, ddz = tz - rec.obj.position.z;
+      rec.obj.position.x += ddx * kk; rec.obj.position.z += ddz * kk;
+      if (b.slide || Math.abs(ddx) + Math.abs(ddz) > 0.05) {
+        rec.body.rotation.x += ddz * dt * 30; rec.body.rotation.z -= ddx * dt * 30;
+        if (Math.random() < 0.5) this.pSmoke.add({ x: rec.obj.position.x, y: 0.12, z: rec.obj.position.z, vy: 0.4, f: SM.puff[0] + ((Math.random() * 3) | 0), color: '#d8c8a8', s0: 0.35, s1: 0.8, a0: 0.5, a1: 0, life: 420, t0: now });
+      } else { rec.body.rotation.x *= 0.8; rec.body.rotation.z *= 0.8; }
       rec.body.scale.set(born * (1 - sq), born * (1 + sq), born * (1 - sq));
       rec.mat.emissive.setRGB(hot * 0.9, hot * 0.12, 0);
       rec.fuse.scale.setScalar(Math.max(0.15, b.timer / RULES.bombFuse));
+      if (b.pierce) rec.cap.material.emissiveIntensity = 0.6 + 0.5 * Math.sin(now / 90);
       rec.shadow.material.opacity = drop < 1 ? 0.25 + drop * 0.5 : 0;
       // 引信火星
       if (drop >= 1 && Math.random() < 0.6) {
@@ -802,6 +837,17 @@ export class Arena3D {
       if (rec.dropAt != null && drop >= 1 && !rec.landed) { rec.landed = true; this.wallLand(b.x, b.y, now - 260); }
     }
     for (const [id, rec] of this.bombs) if (!live.has(id)) { this.scene.remove(rec.obj, rec.shadow); this.bombs.delete(id); }
+
+    // 空投落点
+    if (g.airdrop) {
+      const a = g.airdrop;
+      this.beacon.visible = true; this.beacon.position.set(wx(a.x), 0, wz(a.y));
+      const left = Math.max(0, a.tick - g.tick), urg = 1 - left / RULES.airdropWarn;
+      this.beaconBeam.material.opacity = 0.18 + 0.22 * urg + 0.12 * Math.sin(now / (160 - urg * 100));
+      this.beaconRing.scale.setScalar(1 + 0.25 * Math.sin(now / 140));
+      this.beaconRing.material.color.set(ITEM_STYLE[a.type] ? ITEM_STYLE[a.type].glow : '#ffe066');
+      if (Math.random() < 0.3) this.pGlow.add({ x: wx(a.x) + rnd(-0.3, 0.3), y: rnd(0.2, 3), z: wz(a.y) + rnd(-0.3, 0.3), vy: rnd(1, 3), f: G.star, color: '#fff3bf', s0: 0.18, s1: 0.03, a0: 1, a1: 0, life: 700, t0: now });
+    } else this.beacon.visible = false;
 
     // 着火的格子：地面发光，火苗往上窜
     const col = new THREE.Color();
@@ -907,7 +953,7 @@ export class Arena3D {
     const ball = new THREE.Mesh(this.bombGeo, mat); ball.castShadow = true; ball.position.y = 0.32;
     const band = new THREE.Mesh(this.bandGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: color, emissiveIntensity: 0.35 }));
     band.position.y = 0.32;
-    const cap = new THREE.Mesh(this.capGeo, this.capMat); cap.position.y = 0.64;
+    const cap = new THREE.Mesh(this.capGeo, b.pierce ? this.pierceMat.clone() : this.capMat); cap.position.y = 0.64;
     const fuse = new THREE.Group(); fuse.position.y = 0.32;
     const fm = new THREE.Mesh(this.fuseGeo, this.fuseMat); fm.position.y = -0.32;
     const tip = new THREE.Object3D(); tip.position.set(0.18, 0.13, 0.03);
@@ -920,7 +966,7 @@ export class Arena3D {
     shadow.position.set(obj.position.x, 0.03, obj.position.z); shadow.renderOrder = 3;
     this.scene.add(obj, shadow);
     const rd = this.rainDrop.get(b.y * W + b.x);
-    const rec = { obj, body, mat, fuse, tip, shadow, t0: now, dropAt: b.owner < 0 && rd != null && now - rd < 600 ? rd : null };
+    const rec = { obj, body, mat, fuse, tip, shadow, cap, t0: now, dropAt: b.owner < 0 && rd != null && now - rd < 600 ? rd : null };
     this.bombs.set(b.id, rec);
     return rec;
   }

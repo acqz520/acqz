@@ -7,6 +7,7 @@ import { createFx, updateFx, explode, boxBreak, pickup, death, wallLand, footDus
 import { loadArt } from './art.js';
 import { Arena3D, webglOK } from './scene3d.js';
 import { BUILTIN_BOTS, BOT_SPEC } from './builtin.gen.js';
+import { runKit, formatReport, kitSummary } from './kit.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -153,6 +154,8 @@ const VFX = {
   confetti: (x, y, now, n) => (R3 ? R3.confetti(x, y, now, n) : confetti(S.fx, x, y, now, n)),
   floatText: (text, x, y, color, now, size, life) => (R3 ? R3.floatText(text, x, y, color, now, size, life) : floatText(S.fx, text, x, y, color, now, size, life)),
   rain: (x, y, now) => { if (R3) R3.rain(x, y, now); },
+  airdrop: (x, y, item, now) => (R3 ? R3.airdrop(x, y, item, now) : floatText(S.fx, '空投！', x + 0.5, y, itemColor(item), now, 0.5, 1200)),
+  kick: (x, y, dir, now) => (R3 ? R3.kick(x, y, dir, now) : floatText(S.fx, '踢！', x + 0.5, y, '#3bc9db', now, 0.42, 800)),
   reset: () => { if (R3 && S) R3.reset(S.game, S.names, S.shrinkFx); },
 };
 
@@ -310,6 +313,16 @@ function handleEvents(sess, ev, before) {
       sess.shrinkFx.set(e.y * g.width + e.x, now);
       VFX.wallLand(e.x, e.y, now);
       if (!fast) { sfxTone([70], 0.14, 'sine', 0.3, 'wall', 120); sfxNoise(0.25, 300, 0.25, 'wallN', 120); }
+    } else if (e.type === 'kick') {
+      VFX.kick(e.x, e.y, e.dir, now);
+      if (!fast) sfxTone([240, 520], 0.05, 'square', 0.07, 'kick', 60);
+    } else if (e.type === 'airdropWarn') {
+      if (!calm) announce(`📦 空投：${itemLabel(e.item)}`, 'drop', 1300);
+      feed(`📦 空投 ${itemLabel(e.item)} 3 秒后落到 (${e.x}, ${e.y})`);
+      if (!fast) sfxTone([520, 660, 780, 1040], 0.08, 'triangle', 0.06, 'dropW', 0);
+    } else if (e.type === 'airdrop') {
+      VFX.airdrop(e.x, e.y, e.item, now);
+      if (!fast) sfxTone([1040, 780, 520, 260], 0.06, 'sine', 0.08, 'drop', 0);
     } else if (e.type === 'rain') {
       VFX.rain(e.x, e.y, now);
       if (!fast) sfxTone([1400, 1100, 800, 560], 0.06, 'sine', 0.05, 'rain', 80);
@@ -527,9 +540,10 @@ function renderTip() {
   const nm = (id) => `<b style="color:${SEAT_COLORS[id]}">${esc(S.names[id] || '?')}</b>`;
   if (t === 1) lines.push(S.shrinkFx.has(i) ? '🧱 缩圈落下的墙' : '🧱 墙（炸不动）');
   else if (t === 2) lines.push('📦 箱子 · 炸开可能掉道具');
-  for (const p of g.players) if (p.alive && p.x === c.x && p.y === c.y) lines.push(`${nm(p.id)}　💣${p.bombLimit - p.bombsPlaced}/${p.bombLimit} 🔥${p.range} 👟${p.speed} · 击杀 ${p.kills}`);
+  for (const p of g.players) if (p.alive && p.x === c.x && p.y === c.y) lines.push(`${nm(p.id)}　💣${p.bombLimit - p.bombsPlaced}/${p.bombLimit} 🔥${p.range} 👟${p.speed}${p.kick ? ' 🦶踢脚' : ''}${p.pierce ? ' ⚡穿透' : ''} · 击杀 ${p.kills}`);
   const b = g.bombs.find((q) => q.x === c.x && q.y === c.y);
-  if (b) lines.push(`💣 ${b.owner < 0 ? '☄️ 炸弹雨' : nm(b.owner) + ' 的炸弹'} · <b>${b.timer}</b> 回合后爆 · 火力 ${b.range}`);
+  if (b) lines.push(`💣 ${b.owner < 0 ? '☄️ 炸弹雨' : nm(b.owner) + ' 的炸弹'} · <b>${b.timer}</b> 回合后爆 · 火力 ${b.range}${b.pierce ? ' · ⚡穿透' : ''}${b.slide ? ' · 正在滑' : ''}`);
+  if (g.airdrop && g.airdrop.x === c.x && g.airdrop.y === c.y) lines.push(`📦 空投落点：<b>${g.airdrop.tick - g.tick}</b> 回合后落下 ${itemLabel(g.airdrop.type)}`);
   if (g.items[i] && t === 0) lines.push(`✨ 道具：${itemLabel(g.items[i])}`);
   if (g.flames[i] > 0) lines.push('🔥 正在燃烧，站上去就出局');
   else if (t !== 1 && g.bombs.length) {
@@ -565,7 +579,7 @@ function renderCards() {
     else st = `出局 · 被 ${esc(S.names[p.killedBy] || '?')} 炸`;
     const crown = g.over && g.winner === s ? '🏆 ' : '';
     return `<div class="pcard${p.alive ? '' : ' dead'}${crown ? ' win' : ''}" data-seat="${s}" style="--seat:${SEAT_COLORS[s]}"><span class="dot" style="background:${SEAT_COLORS[s]}"></span>
-      <div class="who"><div class="nm">${crown}${esc(name)}</div><div class="st">${st}</div></div>
+      <div class="who"><div class="nm">${crown}${esc(name)}${p.alive && p.kick ? ' <span class="perk" title="踢脚">🦶</span>' : ''}${p.alive && p.pierce ? ' <span class="perk" title="穿透火">⚡</span>' : ''}</div><div class="st">${st}</div></div>
       <div class="kills">击杀 ${p.kills}</div></div>`;
   }).join('');
 }
@@ -887,6 +901,39 @@ $('#btn-add-bot').addEventListener('click', async () => {
   const code = $('#bot-code').value;
   if (!code.trim()) return;
   if (await addFromText(code, '未命名 bot')) $('#bot-code').value = '';
+});
+// 试跑：自测工具包（src/kit.js），和命令行 node tools/selftest.mjs 是同一套
+let kitReport = '';
+$('#btn-kit').addEventListener('click', async () => {
+  const code = stripFence($('#bot-code').value || '');
+  const btn = $('#btn-kit'), msg = $('#bot-msg');
+  if (!code.trim()) { msg.innerHTML = '<div class="err">先把 bot 代码粘到上面</div>'; return; }
+  btn.disabled = true; $('#kit-out').hidden = true;
+  const opponents = BUILTIN_BOTS.map((b) => ({ code: b.code, name: (botByKey('builtin:' + b.key) || {}).name || b.key }));
+  try {
+    const res = await runKit((c, seed) => createBot(c, seed, { timeout: 100 }), code, {
+      opponents, games: 4, ffaGames: 3,
+      onProgress: (m) => { msg.innerHTML = `<div class="hint">试跑中：${esc(m)}…</div>`; },
+    });
+    kitReport = formatReport(res);
+    const s = kitSummary(res);
+    msg.innerHTML = '';
+    $('#kit-sum').innerHTML = !res.load.ok ? `<div class="k bad" style="grid-column:1/-1"><b>加载失败</b><span>${esc(res.load.error)}</span></div>` : [
+      [`${s.passed}/${s.total}`, '情景题', s.passed === s.total ? 'good' : 'bad'],
+      [`${Math.round(s.winRate * 100)}%`, '练习赛胜率', ''],
+      [s.problems ? `${s.problems} 项` : '没有', '合规问题', s.problems ? 'bad' : 'good'],
+    ].map(([v, t, c]) => `<div class="k ${c}"><b>${v}</b><span>${t}</span></div>`).join('');
+    $('#kit-report').textContent = kitReport;
+    $('#kit-out').hidden = false;
+  } catch (err) {
+    msg.innerHTML = `<div class="err">试跑出错：${esc(err.message)}</div>`;
+  } finally { btn.disabled = false; }
+});
+$('#btn-kit-copy').addEventListener('click', async () => {
+  const m = $('#kit-copy-msg');
+  try { await navigator.clipboard.writeText(kitReport); m.textContent = '已复制'; }
+  catch { m.textContent = '复制不了，展开报告全文手动复制'; }
+  setTimeout(() => (m.textContent = ''), 2500);
 });
 $('#bot-file').addEventListener('change', async (e) => {
   for (const f of e.target.files) await addFromText(await f.text(), f.name.replace(/\.(js|txt)$/i, ''));

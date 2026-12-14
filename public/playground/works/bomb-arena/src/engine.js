@@ -3,24 +3,30 @@
 // 规则改了，要同步改 BOT_SPEC.md 里的「每回合怎么结算」，bot 是照那份文档写的。
 
 export const RULES = Object.freeze({
+  version: 2,            // 规则版本：bot 规格 BOT_SPEC.md 和评测成绩都按版本号对应
   width: 15,
   height: 13,
-  bombFuse: 30,          // 放下后第 30 个回合爆炸
+  bombFuse: 24,          // 放下后第 24 个回合爆炸
   flameTicks: 5,         // 火焰持续 5 个回合（含爆炸那一回合）
   startBombs: 1, maxBombs: 8,
   startRange: 2, maxRange: 8,
   maxSpeed: 2,
   moveInterval: [4, 3, 2], // 速度等级 0/1/2：走一格之后要隔几个回合才能再走
   boxDensity: 0.7,
-  itemChance: 0.45,
-  itemWeights: [['bomb', 4], ['fire', 4], ['speed', 2]],
-  suddenDeathTick: 900,  // 从第 900 回合起缩圈：每 8 回合从外往里落一组（四向对称的）墙
+  itemChance: 0.5,
+  itemWeights: [['bomb', 4], ['fire', 4], ['speed', 2], ['kick', 1.5], ['pierce', 1]],
+  // 踢脚（kick）：走向相邻的炸弹时把它踢出去，炸弹每回合滑一格直到被挡住。穿透（pierce）：之后放的炸弹火焰穿过箱子。
+  airdropStart: 180,     // 空投：第 180 回合起每 100 回合往地图中央空投一个道具，提前 45 回合公布落点；缩圈开始后停止
+  airdropEvery: 100,
+  airdropWarn: 45,
+  airdropItems: [['kick', 1], ['pierce', 1], ['bomb', 1], ['fire', 1]],
+  suddenDeathTick: 480,  // 从第 480 回合起缩圈：每 8 回合从外往里落一组（四向对称的）墙
   suddenDeathEvery: 8,
   shrinkRings: 4,        // 只缩外面 4 圈，中间留一块 5×3 的决战区
-  rainEvery: 6,          // 缩圈结束后开始下炸弹雨：每 6 回合往决战区随机空地掉一颗无主炸弹
+  rainEvery: 5,          // 缩圈结束后开始下炸弹雨：每 5 回合往决战区随机空地掉一颗无主炸弹
   rainFuse: 18,
   rainRange: 3,
-  maxTicks: 2000,
+  maxTicks: 1200,
 });
 
 export const ACTIONS = ['stay', 'up', 'down', 'left', 'right', 'bomb'];
@@ -48,11 +54,27 @@ export function mulberry32(a) {
   };
 }
 
-function pickItem(rng) {
-  const total = RULES.itemWeights.reduce((s, [, w]) => s + w, 0);
+function pickItem(rng, table = RULES.itemWeights) {
+  const total = table.reduce((s, [, w]) => s + w, 0);
   let r = rng() * total;
-  for (const [type, w] of RULES.itemWeights) { if ((r -= w) < 0) return type; }
-  return RULES.itemWeights[0][0];
+  for (const [type, w] of table) { if ((r -= w) < 0) return type; }
+  return table[0][0];
+}
+
+// 空投计划：第 n 次空投在哪个回合落地、落在哪、是什么。落点在公布时（落地前 airdropWarn 回合）按种子和回合号决定，
+// 从中央 7×5（x 4–10、y 4–8）里当时既不是墙也不是箱子的格子里挑。
+export function airdropTicks() {
+  const out = [];
+  for (let t = RULES.airdropStart; t < RULES.suddenDeathTick; t += RULES.airdropEvery) out.push(t);
+  return out;
+}
+function planAirdrop(g, tick) {
+  const W = g.width, free = [];
+  for (let y = 4; y <= 8; y++) for (let x = 4; x <= 10; x++) if (g.tiles[y * W + x] === FLOOR) free.push(y * W + x);
+  if (!free.length) return null;
+  const rng = mulberry32(hashSeed(g.seed + ':drop') ^ Math.imul(tick, 2654435761));
+  const i = free[Math.floor(rng() * free.length)];
+  return { tick, x: i % W, y: (i / W) | 0, type: pickItem(rng, RULES.airdropItems) };
 }
 
 // 地图四向对称：只随机左上四分之一，其余镜像过去，箱子里藏的道具也一样，四个角机会均等。
@@ -106,7 +128,7 @@ export function createGame({ seed = 'arena', seats = [true, true, true, true] } 
     if (!seats[id]) return;
     players.push({
       id, x, y, alive: true,
-      bombLimit: RULES.startBombs, bombsPlaced: 0, range: RULES.startRange, speed: 0, cooldown: 0,
+      bombLimit: RULES.startBombs, bombsPlaced: 0, range: RULES.startRange, speed: 0, cooldown: 0, kick: false, pierce: false,
       kills: 0, suicide: false, deathTick: null, deathCause: null, killedBy: null,
       lastAction: 'stay', dir: 'down',
     });
@@ -116,7 +138,7 @@ export function createGame({ seed = 'arena', seats = [true, true, true, true] } 
     tiles, hidden, items: new Array(W * H).fill(null),
     bombs: [], flames: new Uint8Array(W * H), flameOwner: new Int8Array(W * H).fill(-1),
     players, shrink: shrinkOrder(W, H), shrinkDone: 0,
-    over: false, winner: null, nextBombId: 1,
+    over: false, winner: null, nextBombId: 1, airdrop: null,
   };
 }
 
@@ -149,21 +171,40 @@ export function step(g, actions) {
   // 1. 放炸弹（按座位号顺序；脚下已有炸弹或已到上限则无效）
   for (const p of alive) {
     if (p.lastAction !== 'bomb' || p.bombsPlaced >= p.bombLimit || bombAt(g, p.x, p.y)) continue;
-    g.bombs.push({ id: g.nextBombId++, x: p.x, y: p.y, owner: p.id, timer: RULES.bombFuse, range: p.range });
+    g.bombs.push({ id: g.nextBombId++, x: p.x, y: p.y, owner: p.id, timer: RULES.bombFuse, range: p.range, pierce: p.pierce, slide: null });
     p.bombsPlaced++;
     ev.push({ type: 'bomb', x: p.x, y: p.y, owner: p.id });
   }
 
-  // 2. 移动（冷却为 0 才生效；不能进墙、箱子、炸弹；玩家之间不挡路）
+  // 2. 移动（冷却为 0 才生效；不能进墙、箱子、炸弹；玩家之间不挡路）。
+  //    有踢脚的人走向炸弹：炸弹前方那格空着（空地、没炸弹、没活人）就把它踢出去，人不动，冷却照常重置。
+  const blocked = (x, y) => g.tiles[y * W + x] !== FLOOR || bombAt(g, x, y) || g.players.some((q) => q.alive && q.x === x && q.y === y);
   for (const p of alive) {
     const d = DIRS[p.lastAction];
     if (!d) continue;
     p.dir = p.lastAction;
     if (p.cooldown > 0) continue;
     const nx = p.x + d[0], ny = p.y + d[1];
-    if (g.tiles[ny * W + nx] !== FLOOR || bombAt(g, nx, ny)) continue;
+    if (g.tiles[ny * W + nx] !== FLOOR) continue;
+    const b = bombAt(g, nx, ny);
+    if (b) {
+      if (!p.kick || b.slide || blocked(nx + d[0], ny + d[1])) continue;
+      b.slide = p.lastAction; p.cooldown = RULES.moveInterval[p.speed];
+      ev.push({ type: 'kick', id: p.id, x: nx, y: ny, dir: p.lastAction });
+      continue;
+    }
     p.x = nx; p.y = ny; p.cooldown = RULES.moveInterval[p.speed];
     ev.push({ type: 'move', id: p.id });
+  }
+
+  // 2b. 滑动：每颗正在滑的炸弹往前滑一格（按炸弹放下的先后）；前方是墙、箱子、炸弹或活人就停下（slide 变回 null）
+  for (const b of g.bombs) {
+    if (!b.slide) continue;
+    const d = DIRS[b.slide], nx = b.x + d[0], ny = b.y + d[1];
+    if (blocked(nx, ny)) { b.slide = null; ev.push({ type: 'slideStop', x: b.x, y: b.y }); continue; }
+    ev.push({ type: 'slide', fromX: b.x, fromY: b.y, x: nx, y: ny });
+    b.x = nx; b.y = ny;
+    if (blocked(nx + d[0], ny + d[1])) { b.slide = null; ev.push({ type: 'slideStop', x: b.x, y: b.y }); }
   }
 
   // 3. 炸弹倒计时，到 0 的爆炸；火焰碰到别的炸弹会把它当场引爆（连锁）
@@ -184,7 +225,7 @@ export function step(g, actions) {
         const x = b.x + dx * k, y = b.y + dy * k, i = y * W + x;
         if (g.tiles[i] === WALL) break;
         ignite(x, y); lit.push([x, y]);
-        if (g.tiles[i] === BOX) { boxes.add(i); break; }   // 箱子挡住火焰，本回合结束时才消失
+        if (g.tiles[i] === BOX) { boxes.add(i); if (b.pierce) continue; break; }   // 箱子挡住火焰（穿透炸弹不挡），本回合结束时才消失
         const other = bombAt(g, x, y);
         if (other && !exploded.has(other)) { queue.push(other); break; } // 火焰停在被引爆的炸弹上
       }
@@ -219,8 +260,18 @@ export function step(g, actions) {
     if (free.length) {
       const rng = mulberry32(hashSeed(g.seed) ^ Math.imul(g.tick, 2654435761));
       const i = free[Math.floor(rng() * free.length)];
-      g.bombs.push({ id: g.nextBombId++, x: i % W, y: (i / W) | 0, owner: -1, timer: RULES.rainFuse, range: RULES.rainRange });
+      g.bombs.push({ id: g.nextBombId++, x: i % W, y: (i / W) | 0, owner: -1, timer: RULES.rainFuse, range: RULES.rainRange, pierce: false, slide: null });
       ev.push({ type: 'rain', x: i % W, y: (i / W) | 0 });
+    }
+  }
+
+  // 4c. 空投：落地前 airdropWarn 回合公布落点（g.airdrop），到点道具落在那一格（不管那里有什么，同格的人第 6 步就捡到）
+  for (const t of airdropTicks()) {
+    if (g.tick === t - RULES.airdropWarn) { g.airdrop = planAirdrop(g, t); if (g.airdrop) ev.push({ type: 'airdropWarn', x: g.airdrop.x, y: g.airdrop.y, tick: t, item: g.airdrop.type }); }
+    if (g.tick === t && g.airdrop) {
+      const a = g.airdrop, i = a.y * W + a.x;
+      if (g.tiles[i] === FLOOR) { g.items[i] = a.type; ev.push({ type: 'airdrop', x: a.x, y: a.y, item: a.type }); }
+      g.airdrop = null;
     }
   }
 
@@ -239,6 +290,8 @@ export function step(g, actions) {
     if (it === 'bomb') p.bombLimit = Math.min(RULES.maxBombs, p.bombLimit + 1);
     else if (it === 'fire') p.range = Math.min(RULES.maxRange, p.range + 1);
     else if (it === 'speed') p.speed = Math.min(RULES.maxSpeed, p.speed + 1);
+    else if (it === 'kick') p.kick = true;
+    else if (it === 'pierce') p.pierce = true;
     taken.add(i);
     ev.push({ type: 'pickup', id: p.id, item: it, x: p.x, y: p.y });
   }
@@ -249,12 +302,12 @@ export function step(g, actions) {
   for (const p of g.players) if (p.cooldown > 0) p.cooldown--;
 
   // 8. 只剩一人（或没人）就结束。最后几个人同归于尽、或到回合上限还有几个人活着：
-  //    击杀多的胜；击杀一样，道具攒得多的胜（炸弹上限 + 火力 + 速度）；还一样才算平局
+  //    击杀多的胜；击杀一样，道具攒得多的胜（炸弹上限 + 火力 + 速度 + 踢脚 + 穿透）；还一样才算平局
   const left = g.players.filter((p) => p.alive);
   if (left.length <= 1 || g.tick >= RULES.maxTicks) {
     g.over = true;
     let pool = left.length ? left : g.players.filter((p) => p.deathTick === g.tick);
-    for (const score of [(p) => p.kills, (p) => p.bombLimit + p.range + p.speed]) {
+    for (const score of [(p) => p.kills, (p) => power(p)]) {
       if (pool.length < 2) break;
       const best = Math.max(...pool.map(score));
       pool = pool.filter((p) => score(p) === best);
@@ -265,6 +318,8 @@ export function step(g, actions) {
   }
   return ev;
 }
+
+export const power = (p) => p.bombLimit + p.range + p.speed + (p.kick ? 1 : 0) + (p.pierce ? 1 : 0);
 
 // 名次：冠军第 1（含同归于尽时按击杀判胜的），其余按出局先后，同一回合出局的并列。返回 { [id]: rank }
 export function standings(g) {
@@ -298,12 +353,14 @@ export function botView(g, me) {
     players: g.players.map((p) => ({
       id: p.id, x: p.x, y: p.y, alive: p.alive, bombLimit: p.bombLimit, bombsPlaced: p.bombsPlaced,
       range: p.range, speed: p.speed, cooldown: p.cooldown, moveInterval: RULES.moveInterval[p.speed],
+      kick: p.kick, pierce: p.pierce,
     })),
-    bombs: g.bombs.map((b) => ({ x: b.x, y: b.y, owner: b.owner, timer: b.timer, range: b.range })),
+    bombs: g.bombs.map((b) => ({ x: b.x, y: b.y, owner: b.owner, timer: b.timer, range: b.range, pierce: !!b.pierce, slide: b.slide || null })),
     flames, items,
+    airdrop: { next: g.airdrop ? { ...g.airdrop, in: g.airdrop.tick - g.tick } : null, ticks: airdropTicks() },
     suddenDeath: { startTick: RULES.suddenDeathTick, every: RULES.suddenDeathEvery, next,
       rainStartTick: shrinkEndTick(g) + RULES.rainEvery, rainEvery: RULES.rainEvery },
-    rules: { ...RULES, moveInterval: [...RULES.moveInterval], itemWeights: undefined },
+    rules: { ...RULES, moveInterval: [...RULES.moveInterval], itemWeights: undefined, airdropItems: undefined },
   };
 }
 

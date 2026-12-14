@@ -1,0 +1,8 @@
+{
+ "model": "Claude Opus 5.5",
+ "id": "claude-opus-5-5",
+ "date": "2026-12-14",
+ "thinking": "默认",
+ "tier": "oneshot",
+ "how": "Claude Code 子 agent，新对话，读一次 BOT_SPEC.md 后直接输出代码，不允许别的工具调用（haiku 第 1 份的规格是直接贴在提示词里的）。每个模型独立写 3 份。"
+}

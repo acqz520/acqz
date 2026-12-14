@@ -6,4 +6,6 @@ export const ITEM_STYLE = {
   bomb: { bg: '#4263eb', hi: '#91a7ff', glow: '#748ffc', label: '炸弹 +1' },
   fire: { bg: '#f76707', hi: '#ffc078', glow: '#ff922b', label: '火力 +1' },
   speed: { bg: '#37b24d', hi: '#b2f2bb', glow: '#69db7c', label: '速度 +1' },
+  kick: { bg: '#1098ad', hi: '#99e9f2', glow: '#3bc9db', label: '踢脚' },
+  pierce: { bg: '#ae3ec9', hi: '#eebefa', glow: '#da77f2', label: '穿透火' },
 };

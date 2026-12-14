@@ -1,0 +1,8 @@
+{
+ "model": "Claude Sonnet 5.5",
+ "id": "claude-sonnet-5-5",
+ "date": "2026-12-14",
+ "thinking": "默认",
+ "tier": "feedback",
+ "how": "接着一次写成那 3 个对话，每轮把 node tools/selftest.mjs 的报告交给它改，共 3 轮；第 1 轮回答是代码块，第 2、3 轮让它用 Write 写到指定文件。成绩用第 3 轮的代码，history/ 里有 v0–v3 和每轮报告。"
+}

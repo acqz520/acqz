@@ -11,13 +11,13 @@
 // 每个 bot 在独立的 node:vm 上下文里跑，进出都是 JSON 字符串，Math.random 换成按种子的随机数。
 // vm 不是安全沙箱，只用来跑你自己让 AI 写的 bot，别跑来路不明的代码。
 
-import vm from 'node:vm';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createGame, step, botView, standings, encodeAction, hashSeed } from '../src/engine.js';
 import { schedule, tally } from '../src/league.js';
-import { wrapBot, seededRandomSource, botLabel } from '../src/botwrap.js';
+import { botLabel } from '../src/botwrap.js';
+import { makeNodeBot } from './nodebot.mjs';
+import { playMatch } from './match.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(HERE, '..');
@@ -51,63 +51,6 @@ function collectBots(files) {
   return out;
 }
 
-// 一个 bot 实例：每局每个座位新开一个上下文，模块级变量在一局内保留，局与局之间清空。
-function spawnBot(code, seed, timeout) {
-  const ctx = vm.createContext({});
-  vm.runInContext(seededRandomSource(seed) + 'var console = { log() {}, warn() {}, error() {} };', ctx);
-  vm.runInContext('globalThis.__bot = ' + wrapBot(code) + ';', ctx, { timeout: 1000 });
-  const ok = vm.runInContext('typeof __bot.decide === "function"', ctx);
-  const info = JSON.parse(vm.runInContext('JSON.stringify(__bot.info || null)', ctx) || 'null');
-  const call = new vm.Script('__out = JSON.stringify(__bot.decide(JSON.parse(__in)) ?? null);');
-  return {
-    ok, info,
-    decide(view) {
-      ctx.__in = JSON.stringify(view);
-      const t0 = performance.now();
-      try {
-        call.runInContext(ctx, { timeout });
-        return { action: JSON.parse(ctx.__out), ms: performance.now() - t0 };
-      } catch (err) {
-        return { error: err, timeout: err && err.code === 'ERR_SCRIPT_EXECUTION_TIMEOUT', ms: performance.now() - t0 };
-      }
-    },
-  };
-}
-
-function playMatch(bots, m, opt) {
-  const seats = m.seats.map((b) => b != null);
-  const g = createGame({ seed: m.seed, seats });
-  const inst = {}, errors = [0, 0, 0, 0], timeouts = [0, 0, 0, 0], slowest = [0, 0, 0, 0], firstError = {};
-  m.seats.forEach((b, s) => {
-    if (b == null) return;
-    inst[s] = spawnBot(bots[b].code, hashSeed(`${m.seed}:seat${s}`), opt.timeout);
-  });
-  const replay = ['', '', '', ''];
-  while (!g.over) {
-    const acts = {};
-    for (const p of g.players) {
-      if (!p.alive) continue;
-      const r = inst[p.id].decide(botView(g, p.id));
-      slowest[p.id] = Math.max(slowest[p.id], r.ms);
-      if (r.error) {
-        if (r.timeout) timeouts[p.id]++; else errors[p.id]++;
-        if (!firstError[p.id]) firstError[p.id] = `回合 ${g.tick + 1}：${r.timeout ? '超时' : String(r.error && r.error.message || r.error)}`;
-        acts[p.id] = 'stay';
-      } else acts[p.id] = r.action;
-    }
-    step(g, acts);
-    for (const p of g.players) replay[p.id] += encodeAction(p.lastAction);
-  }
-  const ranks = standings(g);
-  const pick = (fn) => [0, 1, 2, 3].map((s) => { const p = g.players.find((q) => q.id === s); return p ? fn(p) : null; });
-  return {
-    seed: m.seed, seats: m.seats, ticks: g.tick, winner: g.winner,
-    ranks: pick((p) => ranks[p.id]), kills: pick((p) => p.kills), suicide: pick((p) => p.suicide),
-    deathTick: pick((p) => p.deathTick ?? g.tick), deathCause: pick((p) => p.deathCause), killedBy: pick((p) => p.killedBy),
-    errors, timeouts, slowestMs: slowest.map((v) => Math.round(v * 10) / 10), firstError, replay,
-  };
-}
-
 // 中文按两格宽对齐
 const width = (s) => [...String(s)].reduce((w, c) => w + (c.codePointAt(0) > 0x2e80 ? 2 : 1), 0);
 const pad = (s, n, right) => { s = String(s); const f = ' '.repeat(Math.max(0, n - width(s))); return right ? f + s : s + f; };
@@ -120,7 +63,8 @@ function main() {
     const code = fs.readFileSync(file, 'utf8');
     const fallback = path.basename(file, '.js');
     try {
-      const b = spawnBot(code, 1, opt.timeout);
+      const b = makeNodeBot(code, 1, { timeout: opt.timeout });
+      if (b.error && !b.ok && b.error !== '没有找到顶层的 function decide(state)') throw new Error(b.error);
       if (!b.ok) { console.error(`跳过 ${fallback}：没有找到顶层的 function decide(state)`); continue; }
       bots.push({ file: path.relative(ROOT, file), code, ...botLabel(b.info, fallback) });
     } catch (err) {

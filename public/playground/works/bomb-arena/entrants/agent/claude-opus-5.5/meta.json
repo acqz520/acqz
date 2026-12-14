@@ -1,0 +1,8 @@
+{
+ "model": "Claude Opus 5.5",
+ "id": "claude-opus-5-5",
+ "date": "2026-12-14",
+ "thinking": "默认",
+ "tier": "agent",
+ "how": "Claude Code 子 agent，在一个只有 BOT_SPEC.md、自测工具包和三个示例 bot 的隔离目录里自己写、自己跑 selftest（上限 8 次，实际次数见 runs），规定不读 bots/ 和 src/。"
+}

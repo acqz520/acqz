@@ -7,7 +7,8 @@ const CONFIG = {
   enemyValue: 3,    // 炸弹火线上的每个敌人
   trapValue: 8,     // 敌人逃不掉时额外加分（猎手才开）
   itemValue: 2.5,
-  chase: true,     // 没事做时去追人
+  chase: true,      // 没事做时去追人
+  kick: true,       // 有踢脚时踢炸弹困人
 };
 
 const MOVES = [['up', 0, -1], ['down', 0, 1], ['left', -1, 0], ['right', 1, 0]];
@@ -21,7 +22,21 @@ function analyze(s, extraBombs) {
     const c = s.grid[y][x];
     solid[y * W + x] = c === '#' ? 1 : c === '+' ? 2 : 0;
   }
-  const bombs = s.bombs.concat(extraBombs || []);
+  // 正在滑的炸弹（被踢了）：按「一路滑到被墙、箱子、别的炸弹或别的活人（按现在的位置算）挡住，或者先爆炸」估计它爆炸时的位置
+  const DV = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+  const still = new Set(s.bombs.filter((b) => !b.slide).map((b) => b.y * W + b.x));
+  for (const p of s.players) if (p.alive && p.id !== s.me) still.add(p.y * W + p.x);   // 自己不算：自己会动
+  const bombs = s.bombs.map((b) => {
+    if (!b.slide) return b;
+    const [dx, dy] = DV[b.slide];
+    let x = b.x, y = b.y;
+    for (let k = 0; k < b.timer; k++) {
+      const i = (y + dy) * W + (x + dx);
+      if (solid[i] || still.has(i)) break;
+      x += dx; y += dy;
+    }
+    return { ...b, x, y };
+  }).concat(extraBombs || []);
   const bombIdx = new Map();
   bombs.forEach((b, i) => bombIdx.set(b.y * W + b.x, i));
   const blast = bombs.map((b) => {
@@ -31,7 +46,7 @@ function analyze(s, extraBombs) {
         const x = b.x + dx * k, y = b.y + dy * k, i = y * W + x;
         if (solid[i] === 1) break;
         out.push(i);
-        if (solid[i] === 2 || bombIdx.has(i)) break;
+        if ((solid[i] === 2 && !b.pierce) || bombIdx.has(i)) break;
       }
     }
     return out;
@@ -90,21 +105,21 @@ function escape(A, p) {
 }
 
 // 在 (x,y) 放一颗射程 range 的炸弹，火线能扫到哪些格
-function blastFrom(A, x, y, range) {
+function blastFrom(A, x, y, range, pierce) {
   const W = A.W, out = [y * W + x];
   for (const [, dx, dy] of MOVES) {
     for (let k = 1; k <= range; k++) {
       const i = (y + dy * k) * W + (x + dx * k);
       if (A.solid[i] === 1) break;
       out.push(i);
-      if (A.solid[i] === 2 || A.bombIdx.has(i)) break;
+      if ((A.solid[i] === 2 && !pierce) || A.bombIdx.has(i)) break;
     }
   }
   return out;
 }
 
 function bombValue(s, A, me, x, y) {
-  const W = A.W, tiles = blastFrom(A, x, y, me.range);
+  const W = A.W, tiles = blastFrom(A, x, y, me.range, me.pierce);
   let v = 0;
   for (const i of tiles) if (A.solid[i] === 2) v += CONFIG.boxValue;
   for (const e of s.players) {
@@ -116,15 +131,34 @@ function bombValue(s, A, me, x, y) {
 
 function canBombSafely(s, me) {
   if (me.bombsPlaced >= me.bombLimit) return false;
-  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range }]);
+  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range, pierce: me.pierce }]);
   return !!escape(A2, me);
 }
 
 // 放了这颗之后，敌人还逃不逃得掉
 function trapsEnemy(s, me) {
-  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range }]);
-  const tiles = blastFrom(A2, me.x, me.y, me.range);
+  const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range, pierce: me.pierce }]);
+  const tiles = blastFrom(A2, me.x, me.y, me.range, me.pierce);
   return s.players.some((e) => e.alive && e.id !== me.id && tiles.includes(e.y * A2.W + e.x) && !escape(A2, e));
+}
+
+// 踢炸弹：我有踢脚、冷却好了、旁边有颗没在滑的炸弹、它前方空着，就算算踢出去以后它停在哪、能不能困死敌人
+function kickTarget(s, A, me) {
+  if (!me.kick || me.cooldown > 0) return null;
+  const W = A.W;
+  for (const [act, dx, dy] of MOVES) {
+    const b = s.bombs.find((q) => q.x === me.x + dx && q.y === me.y + dy && !q.slide);
+    if (!b) continue;
+    const occupied = (x, y) => A.solid[y * W + x] || A.bombIdx.has(y * W + x) || s.players.some((p) => p.alive && p.x === x && p.y === y);
+    if (occupied(b.x + dx, b.y + dy)) continue;
+    const s2 = { ...s, bombs: s.bombs.map((q) => (q === b ? { ...q, slide: act } : q)) };
+    const A2 = analyze(s2);
+    const victims = s.players.filter((e) => e.alive && e.id !== me.id && !escape(A2, e));
+    if (!victims.length) continue;
+    if (!A2.safeFrom(me.y * W + me.x, 1) && !escape(A2, me)) continue;
+    return act;
+  }
+  return null;
 }
 
 function decide(s) {
@@ -132,7 +166,10 @@ function decide(s) {
   const A = analyze(s);
   const W = A.W, here = me.y * W + me.x;
 
-  // 1. 脚下迟早要着火：先逃
+  // 1. 能用踢炸弹困死敌人就踢（踢走的往往正是威胁自己的那颗）
+  if (CONFIG.kick) { const k = kickTarget(s, A, me); if (k) return k; }
+
+  // 1b. 脚下迟早要着火：先逃
   if (!A.safeFrom(here, 1)) {
     const e = escape(A, me);
     return e && e.first ? e.first : 'stay';
@@ -168,7 +205,11 @@ function decide(s) {
     const x = i % W, y = (i / W) | 0;
     let v = 0;
     const it = items.get(i);
-    if (it && !(it.type === 'speed' && me.speed >= s.rules.maxSpeed)) v += CONFIG.itemValue;
+    const useless = it && ((it.type === 'speed' && me.speed >= s.rules.maxSpeed) || (it.type === 'kick' && me.kick) || (it.type === 'pierce' && me.pierce));
+    if (it && !useless) v += CONFIG.itemValue;
+    // 空投：落点公布了、赶得及（落地时或之前到）就去抢
+    const drop = s.airdrop && s.airdrop.next;
+    if (drop && drop.x === x && drop.y === y && d * me.moveInterval <= drop.in + 6) v += CONFIG.itemValue * 1.5;
     if (canBomb) v += bombValue(s, A, me, x, y);
     if (CONFIG.chase) {
       for (const e of s.players) {

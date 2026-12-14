@@ -104,6 +104,12 @@ export function drawBoard(ctx, g, v) {
   drawParts(ctx, fx, T, now, 'under');
   // 道具
   for (let i = 0; i < W * H; i++) if (g.items[i] && g.tiles[i] === 0) drawItem(ctx, g.items[i], (i % W) * T, ((i / W) | 0) * T, T, now + i * 97);
+  if (g.airdrop) {   // 空投落点：转圈的虚线框 + 道具颜色
+    const a = g.airdrop, c = ITEM_STYLE[a.type] ? ITEM_STYLE[a.type].glow : '#ffe066';
+    ctx.save(); ctx.strokeStyle = c; ctx.lineWidth = Math.max(2, T * 0.08); ctx.setLineDash([T * 0.2, T * 0.12]); ctx.lineDashOffset = -now / 30;
+    ctx.globalAlpha = 0.6 + 0.4 * Math.sin(now / 120);
+    ctx.beginPath(); ctx.arc(a.x * T + T / 2, a.y * T + T / 2, T * 0.42, 0, Math.PI * 2); ctx.stroke(); ctx.restore();
+  }
   // 火焰（结束后半秒内熄灭）
   const fade = v.overAt != null ? clamp01(1 - (now - v.overAt) / 500) : 1;
   if (fade > 0) { ctx.globalAlpha = fade; drawFlames(ctx, g, T, now); ctx.globalAlpha = 1; }
@@ -249,6 +255,10 @@ function drawItem(ctx, type, x, y, T, t) {
     ctx.bezierCurveTo(cx - ir * 0.45, cy + ir * 0.55, cx - ir * 0.55, cy, cx - ir * 0.12, cy - ir * 0.25);
     ctx.quadraticCurveTo(cx - ir * 0.05, cy, cx, cy - ir * 0.62);
     ctx.fill();
+  } else if (type === 'kick' || type === 'pierce') {
+    ctx.font = `${Math.round(ir * 1.05)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText(type === 'kick' ? '🦶' : '⚡', cx, cy + ir * 0.06);
   } else {
     ctx.beginPath();
     ctx.moveTo(cx + ir * 0.12, cy - ir * 0.62); ctx.lineTo(cx - ir * 0.38, cy + ir * 0.08); ctx.lineTo(cx - ir * 0.02, cy + ir * 0.08);

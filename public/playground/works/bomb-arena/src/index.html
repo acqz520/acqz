@@ -53,6 +53,15 @@
   .ann.kill{color:#ff8787;text-shadow:0 6px 0 rgba(0,0,0,.35),0 0 30px rgba(255,80,80,.6)}
   .ann.chain{color:#ffd43b}
   .ann.warn{color:#ff6b6b;font-size:clamp(24px,5.5vmin,60px)}
+  .pcard .perk{font-size:.85em;margin-left:2px}
+  .kit{margin-top:12px;display:flex;flex-direction:column;gap:10px}
+  .kit-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .kit-sum .k{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+  .kit-sum .k b{display:block;font-size:20px;line-height:1.2}
+  .kit-sum .k span{font-size:12px;color:var(--dim)}
+  .kit-sum .k.bad b{color:#ff8787}
+  .kit-sum .k.good b{color:#8ce99a}
+  .ann.drop{color:#ffe066;font-size:clamp(22px,5vmin,54px)}
   .ann.win{background:linear-gradient(180deg,#fff9db,#ffd43b 55%,#f08c00);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:0;text-shadow:none;filter:drop-shadow(0 6px 0 rgba(0,0,0,.45)) drop-shadow(0 0 30px rgba(255,212,59,.7));top:18%}
   @keyframes ann{0%{transform:scale(2.4);opacity:0}14%{transform:scale(.92);opacity:1}22%{transform:scale(1.04)}30%,78%{transform:scale(1);opacity:1}100%{transform:scale(1.15) translateY(-12px);opacity:0}}
   /* 击杀栏 */
@@ -263,9 +272,16 @@
         <textarea id="bot-code" spellcheck="false" placeholder="// 粘贴 AI 回给你的代码&#10;const BOT = { name: '…', author: '…' };&#10;function decide(state) { … return 'stay'; }"></textarea>
         <div class="line" style="margin-top:8px">
           <button class="btn primary" id="btn-add-bot">加入</button>
+          <button class="btn" id="btn-kit" title="跑合规检查、12 道情景题、和示例 bot 的练习赛，生成一份可以直接发回给 AI 的报告">试跑</button>
           <label class="btn">上传 .js 文件<input type="file" id="bot-file" accept=".js,.txt,text/javascript" multiple hidden></label>
         </div>
         <div id="bot-msg"></div>
+        <div id="kit-out" class="kit" hidden>
+          <div class="kit-sum" id="kit-sum"></div>
+          <div class="line"><button class="btn primary" id="btn-kit-copy">复制报告给 AI</button><span id="kit-copy-msg" class="ok"></span></div>
+          <details><summary>看报告全文</summary><div class="spec" id="kit-report"></div></details>
+          <p class="hint">试跑的对手是三个公开的示例 bot；正式擂台的对手是别的 AI 写的 bot。把报告发回给写这个 bot 的 AI，让它改一版再粘回来，每个 AI 给同样的轮数才公平。</p>
+        </div>
       </div>
       <div class="sec">
         <h3>已有的 bot</h3>

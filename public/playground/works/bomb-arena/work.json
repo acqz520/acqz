@@ -2,11 +2,11 @@
   "slug": "bomb-arena",
   "title": "炸弹擂台",
   "titleEn": "BOMB ARENA",
-  "summary": "炸弹人对战，同时是一个 AI 擂台。画面是 3D 低多边形浮岛：木箱、石柱、花草树木，四个彩色机器人跑动、放炸弹，爆炸有火球、冲击波、碎木和焦痕，可以拖动转视角、滚轮缩放、点一下放礼花。四个座位可以坐真人（键盘两人同屏）、示例 bot，或者你让别的 AI 写的 bot：把页面里的规格提示词发给 Claude、GPT、Gemini、DeepSeek，让它们各写一个 bot，粘回来就能上场。擂台页让一群 bot 循环对打，按 Bradley–Terry 算出排行榜，每一局都能看回放。后期缩成决战区、下炸弹雨，同归于尽按击杀判胜，几乎没有平局。",
+  "summary": "炸弹人对战，同时是一个给 AI 模型打分的擂台。画面是 3D 低多边形浮岛：木箱、石柱、花草树木，四个彩色机器人跑动、放炸弹、踢炸弹，爆炸有火球、冲击波、碎木和焦痕，中场有空投，后期缩成决战区下炸弹雨。可以拖动转视角、点一下放礼花。四个座位可以坐真人、示例 bot，或者别的 AI 写的 bot：把规格发给 Claude、GPT、Gemini、DeepSeek，各写一个粘回来就能上场；「试跑」按钮会跑 12 道情景题和练习赛，生成一份能直接发回给 AI 的报告。源码包里有正式评测工具，按「一次写成 / 反馈迭代 / Agent 自测」三档给模型排名，带置信区间。",
   "tags": [
     "原创小游戏",
     "3D 炸弹人",
-    "AI 写 bot 对战"
+    "AI 模型擂台"
   ],
   "coverQuery": "?clean&seed=cover7",
   "coverWait": 7000,
@@ -16,8 +16,8 @@
       "text": "请改造炸弹擂台：加一种道具「护盾」（type 叫 shield）。src/engine.js 里 RULES.itemWeights 加 ['shield', 1]；玩家加 shield 字段（初始 0、上限 1）；step() 第 5 步「站在火里的人出局」时，有护盾的人不出局，改成 shield 归零，并让他这回合之后 10 个回合内免疫火焰（加一个 invulnerable 计数，第 7 步一起减一）；botView() 的 players 里带上 shield 和 invulnerable。src/palette.js 的 ITEM_STYLE 加护盾的颜色和「护盾 +1」文字；src/scene3d.js 里 buildRobot() 的道具图标表加 shield: '🛡️'，makeActor() 给机器人加一个淡蓝色半透明球罩，updateActor() 里有护盾或免疫时显示。2D 退路（src/render.js 的 drawItem、drawBomber）也同步画上。BOT_SPEC.md 的道具表和结算顺序同步写上。改完跑 sh tools/bundle.sh，再用 node tools/arena.mjs --games 6 确认能跑完、没有报错。"
     },
     {
-      "label": "换成踢炸弹规则",
-      "text": "请改造炸弹擂台：加「踢炸弹」。src/engine.js 的 step() 第 2 步移动时，如果目标格有炸弹、炸弹前方那格是空地且没有炸弹和玩家，就把炸弹推过去一格（玩家本人不动，冷却照常重置）；被推的炸弹记一个 sliding 方向，之后每回合在第 2 步末尾继续滑一格，直到前方被挡住。炸弹滑动不影响 timer。botView() 的 bombs 里带上 sliding。BOT_SPEC.md 里「移动」那一步和 bombs 字段同步改清楚。示例 bot（bots/cautious.js）的 passable 判断不用改，但请在它的危险区计算里把正在滑动的炸弹按滑到停下的位置算。改完 sh tools/bundle.sh，再跑 node tools/arena.mjs --games 10 看排行榜。"
+      "label": "加一道情景题",
+      "text": "请给炸弹擂台的自测工具包加一道情景题：在 src/scenarios.js 的 SCENARIOS 里加一项，考「两颗炸弹连锁时，近处那颗 timer 更长、远处那颗先爆」（id 叫 chain-far，kind: 'survive'），用 rows 摆一个小地图，标准答案不用手写，由 src/oracle.js 用规则引擎穷举算。加完先跑一段 node 脚本打印 scenarioAnswer(def)，确认正确动作只有一两个（全都能活或者全都活不了，说明题没出好，要调 timer 或地图）。再跑 node tools/selftest.mjs bots/hunter.js 看示例 bot 能不能答对，最后 sh tools/bundle.sh。"
     },
     {
       "label": "地图改成随机迷宫",
