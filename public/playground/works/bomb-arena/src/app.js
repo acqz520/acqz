@@ -1,10 +1,11 @@
 // 炸弹擂台 · 界面：对战（真人 / bot）、擂台（循环赛 + 排行榜 + 回放）、bot 管理
-import { RULES, createGame, step, botView, standings, encodeAction, decodeAction, hashSeed } from './engine.js';
+import { RULES, createGame, step, botView, standings, encodeAction, decodeAction, hashSeed, shrinkEndTick } from './engine.js';
 import { schedule, tally } from './league.js';
 import { createBot, inspectBot } from './runner.js';
 import { drawBoard, dangerMap, SEAT_COLORS, itemLabel, itemColor } from './render.js';
 import { createFx, updateFx, explode, boxBreak, pickup, death, wallLand, footDust, firework, confetti, floatText } from './fx.js';
 import { loadArt } from './art.js';
+import { Arena3D, webglOK } from './scene3d.js';
 import { BUILTIN_BOTS, BOT_SPEC } from './builtin.gen.js';
 
 const $ = (s, el = document) => el.querySelector(s);
@@ -138,6 +139,22 @@ function humanAction(s, p) {
 let S = null;
 const canvas = $('#board'), ctx = canvas.getContext('2d');
 let tile = 32;
+// 画面：优先用 3D（scene3d.js）；WebGL 用不了或模型载入失败时退回 2D canvas（render.js + fx.js）
+let R3 = null, canvas3d = null;
+const VFX = {
+  get fx() { return R3 ? R3.fx : S.fx; },
+  explode: (e, now, big) => (R3 ? R3.explode(e, now, big) : explode(S.fx, e, now, big)),
+  boxBreak: (x, y, now) => (R3 ? R3.boxBreak(x, y, now) : boxBreak(S.fx, x, y, now)),
+  pickup: (x, y, color, text, now) => (R3 ? R3.pickup(x, y, color, text, now) : pickup(S.fx, x, y, color, text, now)),
+  death: (id, x, y, now) => (R3 ? R3.death(id, x, y, now) : death(S.fx, id, x, y, now)),
+  wallLand: (x, y, now) => (R3 ? R3.wallLand(x, y, now) : wallLand(S.fx, x, y, now)),
+  footDust: (x, y, now) => (R3 ? R3.footDust(x, y, now) : footDust(S.fx, x, y, now)),
+  firework: (x, y, now, colors) => (R3 ? R3.firework(x, y, now, colors) : firework(S.fx, x, y, now, colors)),
+  confetti: (x, y, now, n) => (R3 ? R3.confetti(x, y, now, n) : confetti(S.fx, x, y, now, n)),
+  floatText: (text, x, y, color, now, size, life) => (R3 ? R3.floatText(text, x, y, color, now, size, life) : floatText(S.fx, text, x, y, color, now, size, life)),
+  rain: (x, y, now) => { if (R3) R3.rain(x, y, now); },
+  reset: () => { if (R3 && S) R3.reset(S.game, S.names, S.shrinkFx); },
+};
 
 function seatName(cfg) {
   if (!cfg) return null;
@@ -155,6 +172,7 @@ function makeSession(mode, seed, cfg, extra = {}) {
   };
   $('#feed').innerHTML = ''; $('#announce').innerHTML = ''; hideTip();
   timeScale = 1; slowUntil = 0;
+  VFX.reset();
   renderCards();
   return S;
 }
@@ -249,16 +267,16 @@ async function tickOnce(sess) {
 }
 
 function handleEvents(sess, ev, before) {
-  const now = clock, tickMs = 1000 / (TPS * speed), fast = speed >= 16, calm = speed > 4, fx = sess.fx, g = sess.game;
+  const now = clock, tickMs = 1000 / (TPS * speed), fast = speed >= 16, calm = speed > 4, fx = VFX.fx, g = sess.game;
   for (const p of g.players) {
     const b = before[p.id];
     if (b && (b.x !== p.x || b.y !== p.y)) {
       sess.anims[p.id] = { fx: b.x, fy: b.y, t0: now, dur: RULES.moveInterval[b.speed] * tickMs * 0.95 };
-      if (!fast && Math.random() < 0.6) footDust(fx, b.x, b.y, now);
+      if (!fast && Math.random() < 0.6) VFX.footDust(b.x, b.y, now);
     }
   }
   const booms = ev.filter((e) => e.type === 'explode'), deaths = [];
-  booms.forEach((e, k) => explode(fx, e, now + k * 55, e.tiles.length > 6));
+  booms.forEach((e, k) => VFX.explode(e, now + k * 55, e.tiles.length > 6));
   if (booms.length && !fast) sfxBoom(booms.some((e) => e.tiles.length > 6), booms.length);
   // 连环爆：被别的炸弹的火焰引爆的才算，按引爆关系分组
   const root = booms.map((_, k) => k);
@@ -273,31 +291,35 @@ function handleEvents(sess, ev, before) {
     if (grp.length < 2) continue;
     best = Math.max(best, grp.length);
     const cx = grp.reduce((s, e) => s + e.x, 0) / grp.length + 0.5, cy = grp.reduce((s, e) => s + e.y, 0) / grp.length;
-    floatText(fx, `连环爆 ×${grp.length}`, cx, cy, '#ffd43b', now + 80, 0.6, 1400);
+    VFX.floatText(`连环爆 ×${grp.length}`, cx, cy, '#ffd43b', now + 80, 0.6, 1400);
     fx.flash = Math.min(0.55, fx.flash + 0.06 * grp.length);
   }
   if (best >= 3 && !calm) announce(`连环爆 ×${best}`, 'chain', 1100);
   for (const e of ev) {
-    if (e.type === 'box') boxBreak(fx, e.x, e.y, now);
+    if (e.type === 'box') VFX.boxBreak(e.x, e.y, now);
     else if (e.type === 'pickup') {
-      pickup(fx, e.x, e.y, itemColor(e.item), itemLabel(e.item), now);
+      VFX.pickup(e.x, e.y, itemColor(e.item), itemLabel(e.item), now);
       if (!fast) sfxTone([660, 880, 1320], 0.05, 'triangle', 0.08, 'pick', 60);
     } else if (e.type === 'bomb') {
       if (!fast) sfxTone([180, 120], 0.04, 'triangle', 0.12, 'place', 30);
     } else if (e.type === 'death') {
-      death(fx, e.id, e.x, e.y, now);
+      VFX.death(e.id, e.x, e.y, now);
       deaths.push(e);
       sfxTone([620, 460, 300, 180], 0.09, 'sawtooth', 0.07, 'death', 100);
     } else if (e.type === 'wall') {
       sess.shrinkFx.set(e.y * g.width + e.x, now);
-      wallLand(fx, e.x, e.y, now);
+      VFX.wallLand(e.x, e.y, now);
       if (!fast) { sfxTone([70], 0.14, 'sine', 0.3, 'wall', 120); sfxNoise(0.25, 300, 0.25, 'wallN', 120); }
+    } else if (e.type === 'rain') {
+      VFX.rain(e.x, e.y, now);
+      if (!fast) sfxTone([1400, 1100, 800, 560], 0.06, 'sine', 0.05, 'rain', 80);
     }
   }
   if (deaths.length) onDeaths(sess, deaths, now, fast, calm);
   if (!calm) {
     if (g.tick === RULES.suddenDeathTick - TPS * 5) announce('5 秒后缩圈', 'warn', 1400);
     if (g.tick === RULES.suddenDeathTick) { announce('缩圈开始！', 'warn', 1500); fx.pulse = 1; sfxTone([440, 330, 440, 330], 0.12, 'square', 0.06, 'siren', 0); }
+    if (g.tick === shrinkEndTick(g) + RULES.rainEvery) { announce('决战区 · 炸弹雨！', 'warn', 1600); fx.pulse = 1; sfxTone([660, 440, 660, 440], 0.12, 'square', 0.06, 'siren', 0); }
   }
   renderCards();
   renderStatus();
@@ -309,11 +331,12 @@ function onDeaths(sess, deaths, now, fast, calm) {
   const byKiller = {};
   for (const d of deaths) {
     const p = g.players.find((q) => q.id === d.id);
-    if (p.deathCause === 'wall') { feed(`🧱 ${nm(d.id)} 被墙压扁`); floatText(sess.fx, '压扁！', d.x + 0.5, d.y, '#ff8787', now, 0.5); }
-    else if (p.suicide) { feed(`💥 ${nm(d.id)} 把自己炸飞了`); floatText(sess.fx, '自爆！', d.x + 0.5, d.y, '#ffa94d', now, 0.5); }
+    if (p.deathCause === 'wall') { feed(`🧱 ${nm(d.id)} 被墙压扁`); VFX.floatText('压扁！', d.x + 0.5, d.y, '#ff8787', now, 0.5); }
+    else if (p.suicide) { feed(`💥 ${nm(d.id)} 把自己炸飞了`); VFX.floatText('自爆！', d.x + 0.5, d.y, '#ffa94d', now, 0.5); }
+    else if (p.killedBy == null || p.killedBy < 0) { feed(`☄️ ${nm(d.id)} 被炸弹雨炸飞`); VFX.floatText('炸飞！', d.x + 0.5, d.y, '#ff8787', now, 0.5); }
     else {
       feed(`${nm(p.killedBy)} 💣 ${nm(d.id)}`);
-      floatText(sess.fx, '击杀！', d.x + 0.5, d.y, SEAT_COLORS[p.killedBy], now, 0.5);
+      VFX.floatText('击杀！', d.x + 0.5, d.y, SEAT_COLORS[p.killedBy], now, 0.5);
       (byKiller[p.killedBy] = byKiller[p.killedBy] || []).push(d.id);
     }
   }
@@ -341,10 +364,11 @@ function onOver(sess) {
     if (!fast) {
       sess.cam = { t0: clock, x: w.x, y: w.y };
       announce(`${S.names[g.winner]} 获胜！`, 'win', 2200);
-      confetti(sess.fx, w.x + 0.5, w.y + 0.3, clock + 300, 70);
+      if (g.tiebreak) feed(`⚖️ 最后同归于尽，按击杀 / 道具数判 <b style="color:${SEAT_COLORS[g.winner]}">${esc(S.names[g.winner])}</b> 胜`);
+      VFX.confetti(w.x + 0.5, w.y + 0.3, clock + 300, 70);
       for (let k = 0; k < 6; k++) setTimeout(() => {
         if (S !== sess) return;
-        firework(sess.fx, 2 + Math.random() * (g.width - 4), 1.5 + Math.random() * (g.height - 5), clock, [SEAT_COLORS[g.winner], '#ffffff', '#ffd43b']);
+        VFX.firework(2 + Math.random() * (g.width - 4), 1.5 + Math.random() * (g.height - 5), clock, [SEAT_COLORS[g.winner], '#ffffff', '#ffd43b']);
         sfxNoise(0.18, 1800, 0.12, 'pop', 40);
       }, 500 + k * 280);
     }
@@ -390,6 +414,7 @@ function seek(t) {
   S.game = g; S.anims = {}; S.fx = createFx(); S.shrinkFx = new Map(); S.busy = false; S.cam = null; S.overAt = null;
   clearTimeout(S.overTimer);
   for (let k = 0; k < g.shrinkDone; k++) for (const i of g.shrink[k]) S.shrinkFx.set(i, -1e9);
+  VFX.reset();
   hideOverlay();
   renderCards(); renderStatus(); syncScrub(); syncButtons();
   if (!S.paused) run();
@@ -399,6 +424,12 @@ function seek(t) {
 let cssW = 0, cssH = 0;
 function resize() {
   const wrap = $('#board-wrap'), r = wrap.getBoundingClientRect();
+  if (R3) {
+    cssW = Math.floor(r.width); cssH = Math.floor(r.height);
+    canvas3d.style.width = cssW + 'px'; canvas3d.style.height = cssH + 'px';
+    R3.resize(cssW, cssH);
+    return;
+  }
   const W = RULES.width, H = RULES.height + 0.25;
   tile = Math.max(14, Math.floor(Math.min(r.width / W, r.height / H)));
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -418,9 +449,11 @@ function frame() {
   clock += dt * timeScale;
   if (!S) return;
   const now = clock, g = S.game;
-  ctx.fillStyle = '#0d1016';
-  ctx.fillRect(0, 0, cssW, cssH);
-  updateFx(S.fx, now);
+  if (!R3) {
+    ctx.fillStyle = '#0d1016';
+    ctx.fillRect(0, 0, cssW, cssH);
+    updateFx(S.fx, now);
+  }
   let warn = null;
   const sd = g.tick - RULES.suddenDeathTick + RULES.suddenDeathEvery;
   if (sd >= 0 || RULES.suddenDeathTick - g.tick < TPS * 3) {
@@ -429,36 +462,62 @@ function frame() {
   }
   let cam = null;
   if (S.cam) { const k = Math.min(1, (now - S.cam.t0) / 900); const e = 1 - (1 - k) ** 3; cam = { x: S.cam.x, y: S.cam.y, k: e, z: 1 + 0.4 * e }; }
-  drawBoard(ctx, g, {
+  const v = {
     tile, ox: 0, oy: tile * 0.25, now, anims: S.anims, fx: S.fx, shrinkFx: S.shrinkFx, warn,
     danger: showDanger && g.bombs.length && !g.over ? dangerMap(g) : null,
     overAt: S.overAt, hover: cam ? null : S.hover, focus: S.focus, names: S.names, winner: g.over ? g.winner : null, cam, cw: cssW, ch: cssH,
-  });
+  };
+  if (R3) {
+    R3.render(g, v);
+    $('#flash3').style.opacity = Math.min(0.85, R3.fx.flash).toFixed(3);
+    $('#ov3').classList.toggle('sd', g.tick >= RULES.suddenDeathTick - RULES.suddenDeathEvery && !g.over);
+    $('#ov3').style.setProperty('--pulse', R3.fx.pulse.toFixed(3));
+  } else drawBoard(ctx, g, v);
   if (S.hover && rt - lastTip > 120) { lastTip = rt; renderTip(); }
 }
 
 // ---------------- 鼠标：悬停看格子，点一下放礼花 ----------------
 function cellAt(e) {
+  if (R3) {
+    const r = canvas3d.getBoundingClientRect(), px = e.clientX - r.left, py = e.clientY - r.top, c = R3.pick(px, py);
+    return c ? { ...c, px, py } : null;
+  }
   const r = canvas.getBoundingClientRect();
   const x = Math.floor((e.clientX - r.left) / tile), y = Math.floor((e.clientY - r.top - tile * 0.25) / tile);
   return x >= 0 && y >= 0 && x < RULES.width && y < RULES.height ? { x, y, px: e.clientX - r.left, py: e.clientY - r.top } : null;
 }
-canvas.addEventListener('mousemove', (e) => {
-  if (!S) return;
-  const c = cellAt(e);
-  S.hover = c ? { x: c.x, y: c.y } : null;
-  S.tipAt = c;
-  if (!c) hideTip(); else renderTip();
-});
-canvas.addEventListener('mouseleave', () => { if (S) S.hover = null; hideTip(); });
-canvas.addEventListener('click', (e) => {
-  if (!S) return;
-  const r = canvas.getBoundingClientRect();
-  const x = (e.clientX - r.left) / tile, y = (e.clientY - r.top) / tile - 0.25;
-  firework(S.fx, x, y, clock);
-  sfxNoise(0.16, 1600 + Math.random() * 800, 0.14, 'pop', 30);
-  sfxTone([1200 + Math.random() * 400], 0.05, 'sine', 0.04, 'popT', 30);
-});
+// 3D 时：拖动转视角、滚轮缩放、双击复位；没拖动的点击放礼花
+function bindPointer(el) {
+  let drag = null;
+  el.addEventListener('pointerdown', (e) => { drag = { sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY, moved: false }; });
+  el.addEventListener('pointermove', (e) => {
+    if (!S) return;
+    if (drag && R3 && e.buttons) {
+      if (!drag.moved && Math.abs(e.clientX - drag.sx) + Math.abs(e.clientY - drag.sy) > 6) { drag.moved = true; el.classList.add('dragging'); }
+      if (drag.moved) {
+        R3.orbit(e.clientX - drag.x, e.pointerType === 'touch' ? 0 : e.clientY - drag.y);
+        drag.x = e.clientX; drag.y = e.clientY;
+        S.hover = null; hideTip();
+        return;
+      }
+    }
+    const c = cellAt(e);
+    S.hover = c ? { x: c.x, y: c.y } : null;
+    S.tipAt = c;
+    if (!c) hideTip(); else renderTip();
+  });
+  el.addEventListener('pointerup', (e) => {
+    const d = drag; drag = null; el.classList.remove('dragging');
+    if (!S || (d && d.moved)) return;
+    if (R3) { const c = cellAt(e); if (!c) return; VFX.firework(c.x + 0.5, c.y + 0.5, clock); }
+    else { const r = canvas.getBoundingClientRect(); VFX.firework((e.clientX - r.left) / tile, (e.clientY - r.top) / tile - 0.25, clock); }
+    sfxNoise(0.16, 1600 + Math.random() * 800, 0.14, 'pop', 30);
+    sfxTone([1200 + Math.random() * 400], 0.05, 'sine', 0.04, 'popT', 30);
+  });
+  el.addEventListener('pointerleave', () => { drag = null; el.classList.remove('dragging'); if (S) S.hover = null; hideTip(); });
+  el.addEventListener('wheel', (e) => { if (!R3) return; e.preventDefault(); R3.zoomBy(e.deltaY > 0 ? 1.07 : 0.935); }, { passive: false });
+  el.addEventListener('dblclick', () => { if (R3) R3.resetView(); });
+}
 function hideTip() { const t = $('#tip'); if (t) t.hidden = true; }
 function renderTip() {
   const c = S && S.tipAt, el = $('#tip');
@@ -470,7 +529,7 @@ function renderTip() {
   else if (t === 2) lines.push('📦 箱子 · 炸开可能掉道具');
   for (const p of g.players) if (p.alive && p.x === c.x && p.y === c.y) lines.push(`${nm(p.id)}　💣${p.bombLimit - p.bombsPlaced}/${p.bombLimit} 🔥${p.range} 👟${p.speed} · 击杀 ${p.kills}`);
   const b = g.bombs.find((q) => q.x === c.x && q.y === c.y);
-  if (b) lines.push(`💣 ${nm(b.owner)} 的炸弹 · <b>${b.timer}</b> 回合后爆 · 火力 ${b.range}`);
+  if (b) lines.push(`💣 ${b.owner < 0 ? '☄️ 炸弹雨' : nm(b.owner) + ' 的炸弹'} · <b>${b.timer}</b> 回合后爆 · 火力 ${b.range}`);
   if (g.items[i] && t === 0) lines.push(`✨ 道具：${itemLabel(g.items[i])}`);
   if (g.flames[i] > 0) lines.push('🔥 正在燃烧，站上去就出局');
   else if (t !== 1 && g.bombs.length) {
@@ -502,6 +561,7 @@ function renderCards() {
     if (p.alive) st = `💣 ${p.bombLimit}　🔥 ${p.range}　👟 ${p.speed}`;
     else if (p.deathCause === 'wall') st = `出局 · 被墙压扁`;
     else if (p.suicide) st = `出局 · 自爆`;
+    else if (p.killedBy == null || p.killedBy < 0) st = `出局 · 被炸弹雨炸飞`;
     else st = `出局 · 被 ${esc(S.names[p.killedBy] || '?')} 炸`;
     const crown = g.over && g.winner === s ? '🏆 ' : '';
     return `<div class="pcard${p.alive ? '' : ' dead'}${crown ? ' win' : ''}" data-seat="${s}" style="--seat:${SEAT_COLORS[s]}"><span class="dot" style="background:${SEAT_COLORS[s]}"></span>
@@ -516,7 +576,8 @@ function renderStatus() {
   $('#st-tick').innerHTML = `第 <b>${g.tick}</b> 回合`;
   const left = RULES.suddenDeathTick - g.tick;
   const sec = Math.ceil(left / TPS);
-  $('#st-sd').innerHTML = left > 0 ? `缩圈倒计时 <b>${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}</b>` : `<span class="sd">缩圈中</span>`;
+  $('#st-sd').innerHTML = left > 0 ? `缩圈倒计时 <b>${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}</b>`
+    : g.tick <= shrinkEndTick(g) ? `<span class="sd">缩圈中</span>` : `<span class="sd">决战区 · 炸弹雨</span>`;
 }
 
 function showOverlay(kind, msg) {
@@ -535,7 +596,8 @@ function showOverlay(kind, msg) {
   } else if (kind === 'over') {
     const g = S.game, w = g.winner;
     const title = w == null ? '平局' : `🏆 ${esc(S.names[w])} 获胜`;
-    const how = w == null ? (g.tick >= RULES.maxTicks ? '打到回合上限' : '最后几个人同归于尽') : `坚持到第 ${g.tick} 回合`;
+    const how = w == null ? (g.tick >= RULES.maxTicks ? '打到回合上限，击杀和道具都一样' : '最后几个人同归于尽，击杀和道具数也一样')
+      : g.tiebreak ? `第 ${g.tick} 回合最后几人同归于尽，按击杀 / 道具数判胜` : `坚持到第 ${g.tick} 回合`;
     const btns = S.mode === 'live'
       ? `<button class="btn primary" data-act="again">再来一局</button><button class="btn" data-act="reseed">换张地图</button><button class="btn" data-act="rewatch">回看本局</button>`
       : `<button class="btn primary" data-act="rewatch">从头再看</button><button class="btn" data-act="close">关闭</button>`;
@@ -832,6 +894,24 @@ $('#bot-file').addEventListener('change', async (e) => {
 });
 
 // ---------------- 启动 ----------------
+async function init3D() {
+  if (params.has('2d') || !webglOK()) return;
+  try {
+    canvas3d = document.createElement('canvas');
+    canvas3d.className = 'b3d';
+    canvas.after(canvas3d);
+    const r3 = new Arena3D(canvas3d, $('#ov3'));
+    await r3.load();
+    R3 = r3;
+    canvas.hidden = true;
+    document.body.classList.add('is3d');
+  } catch (err) {
+    console.warn('3D 画面载入失败，改用 2D', err);
+    if (canvas3d) canvas3d.remove();
+    canvas3d = null; R3 = null;
+  }
+}
+
 async function boot() {
   if (CLEAN) document.body.classList.add('clean');
   $('#seed').value = params.get('seed') || randomSeed();
@@ -842,6 +922,8 @@ async function boot() {
   buildSeats(['h0', 'b:builtin:cautious', 'b:builtin:wanderer', 'b:builtin:hunter']);
   renderBotList(); renderLeagueBots();
   await loadArt();
+  await init3D();
+  bindPointer(R3 ? canvas3d : canvas);
   resize();
   requestAnimationFrame(frame);
   if (CLEAN) startDemo(); else preview();

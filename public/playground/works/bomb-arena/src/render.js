@@ -204,7 +204,7 @@ function drawHover(ctx, g, h, T, now) {
   const W = g.width, i = h.y * W + h.x;
   const b = g.bombs.find((q) => q.x === h.x && q.y === h.y);
   if (b) {
-    const col = SEAT_COLORS[b.owner];
+    const col = (SEAT_COLORS[b.owner] || '#ff3b3b');
     ctx.fillStyle = col; ctx.globalAlpha = 0.28;
     for (const c of blastCells(g, b)) { roundRect(ctx, (c % W) * T + 2, ((c / W) | 0) * T + 2, T - 4, T - 4, T * 0.15); ctx.fill(); }
     ctx.globalAlpha = 1;
@@ -313,7 +313,7 @@ function drawBomb(ctx, b, T, now, fx) {
   ctx.beginPath(); ctx.ellipse(cx, base, r * 0.95, r * 0.3, 0, 0, Math.PI * 2); ctx.fill();
   ctx.strokeStyle = 'rgba(0,0,0,.35)'; ctx.lineWidth = Math.max(2, T * 0.07);
   ctx.beginPath(); ctx.ellipse(cx, base, r * 1.25, r * 0.45, 0, 0, Math.PI * 2); ctx.stroke();
-  ctx.strokeStyle = SEAT_COLORS[b.owner]; ctx.lineWidth = Math.max(1.5, T * 0.05);
+  ctx.strokeStyle = (SEAT_COLORS[b.owner] || '#ff3b3b'); ctx.lineWidth = Math.max(1.5, T * 0.05);
   ctx.beginPath(); ctx.ellipse(cx, base, r * 1.25, r * 0.45, 0, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * left); ctx.stroke();
   // 快炸了：红光
   if (b.timer < 10) {
@@ -333,7 +333,7 @@ function drawBomb(ctx, b, T, now, fx) {
   ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.fill();
   // 主人颜色的腰带
   ctx.save(); ctx.beginPath(); ctx.arc(0, 0, r, 0, Math.PI * 2); ctx.clip();
-  ctx.fillStyle = SEAT_COLORS[b.owner]; ctx.globalAlpha = 0.85;
+  ctx.fillStyle = (SEAT_COLORS[b.owner] || '#ff3b3b'); ctx.globalAlpha = 0.85;
   ctx.beginPath(); ctx.ellipse(0, r * 0.18, r * 1.1, r * 0.2, 0, 0, Math.PI * 2); ctx.fill();
   ctx.restore();
   ctx.fillStyle = 'rgba(255,255,255,.55)';

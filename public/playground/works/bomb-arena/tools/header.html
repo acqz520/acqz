@@ -1,8 +1,10 @@
 <!--
   改造说明：炸弹擂台 · Bomb Arena（炸弹人对战 + AI bot 擂台）
-  单文件，不依赖任何脚本库：画面是 Canvas 2D 现画的，声音用 Web Audio 现合成。
+  单文件：3D 画面用 three.js r187（MIT License，© 2010-2026 three.js authors，全文见 src/vendor/THREE-LICENSE.txt），已打包在下面的代码里；
+  3D 模型来自 Kenney Platformer Kit 和 RobotExpressive（都是 CC0，见 models/LICENSE.txt），爆炸烟雾贴图来自 Kenney（CC0，见 art/LICENSE.txt），
+  都以 data URL 内联。声音用 Web Audio 现合成。WebGL 用不了时自动退回 Canvas 2D 画面（网址加 ?2d 可强制）。
   这个 index.html 是打包产物：可读的源码在同目录 src/（engine.js 规则引擎、league.js 赛程和评分、runner.js 在 Web Worker 里跑 bot、
-  render.js 画面、app.js 界面），示例 bot 在 bots/，给 AI 的 bot 规格在 BOT_SPEC.md，命令行循环赛是 tools/arena.mjs。
+  scene3d.js 3D 画面、render.js / fx.js 2D 画面、app.js 界面），示例 bot 在 bots/，给 AI 的 bot 规格在 BOT_SPEC.md，命令行循环赛是 tools/arena.mjs。
   改源码后跑 sh tools/bundle.sh 重新生成本文件；只拿到这一个文件的话，直接在下面的打包代码里搜同样的名字改也行。
 
   怎么玩：右边「对战」排座位（真人 1 用 WASD + 空格，真人 2 用方向键 + 回车，或者选 bot），点开始。最后一个站着的赢。
@@ -10,11 +12,13 @@
 
   改哪里（在文件里搜这些名字）：
   - 规则数值：RULES（地图尺寸、炸弹引信 bombFuse、火焰时长 flameTicks、道具上限、速度 moveInterval、箱子密度 boxDensity、
-    道具掉率 itemChance 和比例 itemWeights、缩圈开始 suddenDeathTick 和间隔 suddenDeathEvery、回合上限 maxTicks）
+    道具掉率 itemChance 和比例 itemWeights、缩圈开始 suddenDeathTick 和间隔 suddenDeathEvery、缩几圈 shrinkRings、
+    炸弹雨 rainEvery / rainFuse / rainRange、回合上限 maxTicks）
   - 每回合结算顺序：step()；地图生成：generate()；缩圈顺序：shrinkOrder()；给 bot 看的数据：botView()
   - 评分：tally()（Bradley–Terry 拟合成 Elo 尺度）；赛程：schedule()
   - 播放速度：TPS（1× 时每秒几个回合）、SPEEDS；颜色：SEAT_COLORS；道具外观：ITEM_STYLE
-  - 画面：drawWall、drawBox、drawItem、drawFlame、drawBomb、drawBomber；声音：sfxBoom、sfxTone
+  - 3D 画面：Arena3D（buildWorld 场景和装饰、makeActor 机器人、makeBomb 炸弹、explode / boxBreak / death 等特效、render 每帧、resize 镜头）
+  - 2D 画面：drawWall、drawBox、drawItem、drawFlame、drawBomb、drawBomber；声音：sfxBoom、sfxTone
   - 内置的示例 bot：BUILTIN_BOTS；给 AI 的规格全文：BOT_SPEC
 
   别改坏：

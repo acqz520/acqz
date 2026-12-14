@@ -6,6 +6,7 @@ set -e
 cd "$(dirname "$0")/.."
 node tools/gen-builtin.mjs
 node tools/gen-art.mjs
-npx -y esbuild@0.25.0 src/app.js --bundle --format=esm --target=es2022 --charset=utf8 --legal-comments=none --outfile=tools/.bundle.js --log-level=warning
+node tools/gen-models.mjs
+npx -y esbuild@0.25.0 src/app.js --bundle --format=esm --target=es2022 --charset=utf8 --legal-comments=none --minify-syntax --minify-whitespace --outfile=tools/.bundle.js --log-level=warning
 python3 tools/inline.py
 rm -f tools/.bundle.js

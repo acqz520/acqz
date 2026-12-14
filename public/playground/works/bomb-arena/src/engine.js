@@ -16,6 +16,10 @@ export const RULES = Object.freeze({
   itemWeights: [['bomb', 4], ['fire', 4], ['speed', 2]],
   suddenDeathTick: 900,  // 从第 900 回合起缩圈：每 8 回合从外往里落一组（四向对称的）墙
   suddenDeathEvery: 8,
+  shrinkRings: 4,        // 只缩外面 4 圈，中间留一块 5×3 的决战区
+  rainEvery: 6,          // 缩圈结束后开始下炸弹雨：每 6 回合往决战区随机空地掉一颗无主炸弹
+  rainFuse: 18,
+  rainRange: 3,
   maxTicks: 2000,
 });
 
@@ -76,11 +80,11 @@ function generate(seed) {
 }
 
 // 缩圈顺序：一圈圈从外往里。每次落一组墙，一组是四向对称的几格（同一格的四个镜像），四个角同时受压，谁都不吃亏。
-// 每圈从角上开始往边的中点推进。本来就是石柱的格子跳过。返回 [[格子序号…], …]
-export function shrinkOrder(W = RULES.width, H = RULES.height) {
+// 每圈从角上开始往边的中点推进。本来就是石柱的格子跳过。只缩 RULES.shrinkRings 圈，中间留决战区。返回 [[格子序号…], …]
+export function shrinkOrder(W = RULES.width, H = RULES.height, rings = RULES.shrinkRings) {
   const cx = (W - 1) / 2, cy = (H - 1) / 2, groups = [];
   const pillar = (x, y) => x % 2 === 0 && y % 2 === 0;
-  for (let r = 1; r <= Math.min(cx, cy); r++) {
+  for (let r = 1; r <= Math.min(cx, cy, rings); r++) {
     const quad = [];
     for (let x = r; x <= cx; x++) quad.push([x, r]);
     for (let y = r + 1; y <= cy; y++) quad.push([r, y]);
@@ -123,6 +127,9 @@ export function normalizeAction(a) {
 }
 
 const bombAt = (g, x, y) => g.bombs.find((b) => b.x === x && b.y === y) || null;
+
+// 缩圈落完的那个回合；之后每 rainEvery 回合下一颗炸弹雨
+export const shrinkEndTick = (g) => RULES.suddenDeathTick + (g.shrink.length - 1) * RULES.suddenDeathEvery;
 
 function kill(g, p, cause, by, ev) {
   p.alive = false; p.deathTick = g.tick; p.deathCause = cause; p.killedBy = by;
@@ -204,6 +211,19 @@ export function step(g, actions) {
     }
   }
 
+  // 4b. 炸弹雨：缩圈落完之后，每 rainEvery 回合在随机一块空地（没有炸弹）掉一颗无主炸弹（owner = -1）
+  const rt = g.tick - shrinkEndTick(g);
+  if (rt > 0 && rt % RULES.rainEvery === 0) {
+    const free = [];
+    for (let i = 0; i < g.tiles.length; i++) if (g.tiles[i] === FLOOR && !bombAt(g, i % W, (i / W) | 0)) free.push(i);
+    if (free.length) {
+      const rng = mulberry32(hashSeed(g.seed) ^ Math.imul(g.tick, 2654435761));
+      const i = free[Math.floor(rng() * free.length)];
+      g.bombs.push({ id: g.nextBombId++, x: i % W, y: (i / W) | 0, owner: -1, timer: RULES.rainFuse, range: RULES.rainRange });
+      ev.push({ type: 'rain', x: i % W, y: (i / W) | 0 });
+    }
+  }
+
   // 5. 站在火里的人出局（击杀算给最后点燃这格的炸弹的主人）
   for (const p of alive) {
     const i = p.y * W + p.x;
@@ -228,19 +248,27 @@ export function step(g, actions) {
   for (let i = 0; i < g.flames.length; i++) if (g.flames[i] > 0 && --g.flames[i] === 0) g.flameOwner[i] = -1;
   for (const p of g.players) if (p.cooldown > 0) p.cooldown--;
 
-  // 8. 只剩一人（或没人）就结束；到回合上限算平局
+  // 8. 只剩一人（或没人）就结束。最后几个人同归于尽、或到回合上限还有几个人活着：
+  //    击杀多的胜；击杀一样，道具攒得多的胜（炸弹上限 + 火力 + 速度）；还一样才算平局
   const left = g.players.filter((p) => p.alive);
   if (left.length <= 1 || g.tick >= RULES.maxTicks) {
     g.over = true;
-    g.winner = left.length === 1 ? left[0].id : null;
-    ev.push({ type: 'over', winner: g.winner });
+    let pool = left.length ? left : g.players.filter((p) => p.deathTick === g.tick);
+    for (const score of [(p) => p.kills, (p) => p.bombLimit + p.range + p.speed]) {
+      if (pool.length < 2) break;
+      const best = Math.max(...pool.map(score));
+      pool = pool.filter((p) => score(p) === best);
+    }
+    g.winner = pool.length === 1 ? pool[0].id : null;
+    g.tiebreak = left.length !== 1 && g.winner != null;
+    ev.push({ type: 'over', winner: g.winner, tiebreak: g.tiebreak });
   }
   return ev;
 }
 
-// 名次：活到最后的第 1，其余按出局先后，同一回合出局的并列。返回 { [id]: rank }
+// 名次：冠军第 1（含同归于尽时按击杀判胜的），其余按出局先后，同一回合出局的并列。返回 { [id]: rank }
 export function standings(g) {
-  const key = (p) => (p.alive ? Infinity : p.deathTick);
+  const key = (p) => (p.id === g.winner ? Infinity : p.alive ? 1e9 : p.deathTick);
   const out = {};
   for (const p of g.players) out[p.id] = 1 + g.players.filter((q) => key(q) > key(p)).length;
   return out;
@@ -273,7 +301,8 @@ export function botView(g, me) {
     })),
     bombs: g.bombs.map((b) => ({ x: b.x, y: b.y, owner: b.owner, timer: b.timer, range: b.range })),
     flames, items,
-    suddenDeath: { startTick: RULES.suddenDeathTick, every: RULES.suddenDeathEvery, next },
+    suddenDeath: { startTick: RULES.suddenDeathTick, every: RULES.suddenDeathEvery, next,
+      rainStartTick: shrinkEndTick(g) + RULES.rainEvery, rainEvery: RULES.rainEvery },
     rules: { ...RULES, moveInterval: [...RULES.moveInterval], itemWeights: undefined },
   };
 }

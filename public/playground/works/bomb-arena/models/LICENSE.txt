@@ -1,0 +1,11 @@
+models/ 里的 3D 模型和贴图
+
+1. Kenney Platformer Kit 4.1（www.kenney.nl）
+   方块、木箱、木桶、树、花草、石头、蘑菇、栅栏、旗子，以及 colormap.png 贴图
+   协议：CC0 1.0（https://creativecommons.org/publicdomain/zero/1.0/），可商用，不要求署名
+   下载：https://opengameart.org/content/platformer-kit-remade
+
+2. RobotExpressive（robot.glb）
+   作者 Tomás Laulhé（https://www.patreon.com/quaternius），Don McCurdy 修改
+   协议：CC0 1.0
+   下载：https://github.com/mrdoob/three.js/tree/dev/examples/models/gltf/RobotExpressive

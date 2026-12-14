@@ -2,18 +2,18 @@
   "slug": "bomb-arena",
   "title": "炸弹擂台",
   "titleEn": "BOMB ARENA",
-  "summary": "炸弹人对战，同时是一个 AI 擂台。四个座位可以坐真人（键盘两人同屏）、示例 bot，或者你让别的 AI 写的 bot：把页面里的规格提示词发给 Claude、GPT、Gemini、DeepSeek，让它们各写一个 bot，粘回来就能上场。擂台页让一群 bot 两两循环对打或四人混战，按 Bradley–Terry 算出排行榜，每一局都能看回放、拖进度条。规则引擎是确定性的，同一个种子结果完全一样；源码包里还有命令行版擂台，一次跑几百局。",
+  "summary": "炸弹人对战，同时是一个 AI 擂台。画面是 3D 低多边形浮岛：木箱、石柱、花草树木，四个彩色机器人跑动、放炸弹，爆炸有火球、冲击波、碎木和焦痕，可以拖动转视角、滚轮缩放、点一下放礼花。四个座位可以坐真人（键盘两人同屏）、示例 bot，或者你让别的 AI 写的 bot：把页面里的规格提示词发给 Claude、GPT、Gemini、DeepSeek，让它们各写一个 bot，粘回来就能上场。擂台页让一群 bot 循环对打，按 Bradley–Terry 算出排行榜，每一局都能看回放。后期缩成决战区、下炸弹雨，同归于尽按击杀判胜，几乎没有平局。",
   "tags": [
     "原创小游戏",
-    "AI 写 bot 对战",
-    "循环赛排行榜"
+    "3D 炸弹人",
+    "AI 写 bot 对战"
   ],
   "coverQuery": "?clean&seed=cover7",
   "coverWait": 7000,
   "prompts": [
     {
       "label": "加一种道具",
-      "text": "请改造炸弹擂台：加一种道具「护盾」（type 叫 shield）。src/engine.js 里 RULES.itemWeights 加 ['shield', 1]；玩家加 shield 字段（初始 0、上限 1）；step() 第 5 步「站在火里的人出局」时，有护盾的人不出局，改成 shield 归零，并让他这回合之后 10 个回合内免疫火焰（加一个 invulnerable 计数，第 7 步一起减一）；botView() 的 players 里带上 shield 和 invulnerable。src/render.js 的 ITEM_STYLE 加护盾的颜色和「护盾」文字，drawItem 里画一个盾形，drawBomber 给有护盾的人画一圈淡蓝光环。BOT_SPEC.md 的道具表和结算顺序同步写上。改完跑 sh tools/bundle.sh，再用 node tools/arena.mjs --games 6 确认能跑完、没有报错。"
+      "text": "请改造炸弹擂台：加一种道具「护盾」（type 叫 shield）。src/engine.js 里 RULES.itemWeights 加 ['shield', 1]；玩家加 shield 字段（初始 0、上限 1）；step() 第 5 步「站在火里的人出局」时，有护盾的人不出局，改成 shield 归零，并让他这回合之后 10 个回合内免疫火焰（加一个 invulnerable 计数，第 7 步一起减一）；botView() 的 players 里带上 shield 和 invulnerable。src/palette.js 的 ITEM_STYLE 加护盾的颜色和「护盾 +1」文字；src/scene3d.js 里 buildRobot() 的道具图标表加 shield: '🛡️'，makeActor() 给机器人加一个淡蓝色半透明球罩，updateActor() 里有护盾或免疫时显示。2D 退路（src/render.js 的 drawItem、drawBomber）也同步画上。BOT_SPEC.md 的道具表和结算顺序同步写上。改完跑 sh tools/bundle.sh，再用 node tools/arena.mjs --games 6 确认能跑完、没有报错。"
     },
     {
       "label": "换成踢炸弹规则",
@@ -21,7 +21,7 @@
     },
     {
       "label": "地图改成随机迷宫",
-      "text": "请改造炸弹擂台：src/engine.js 的 generate() 里，把固定的「x、y 都是偶数就是石柱」改成按种子随机的迷宫：在左上四分之一里随机放石柱（大约 22% 的内部格子），但保证出生点 (1,1) 到地图中心 (7,6) 不经过石柱也能走通（不通就重新生成，最多试 50 次）；仍然镜像成四向对称，出生点和旁边两格留空。shrinkOrder() 里跳过石柱的判断改成看生成好的地图。BOT_SPEC.md 里「地图」一节同步改，说明石柱不再固定在偶数格。改完 sh tools/bundle.sh，打开页面换几张地图看看，再跑 node tools/arena.mjs --games 10 确认示例 bot 不会卡死。"
+      "text": "请改造炸弹擂台：src/engine.js 的 generate() 里，把固定的「x、y 都是偶数就是石柱」改成按种子随机的迷宫：在左上四分之一里随机放石柱（大约 22% 的内部格子），但保证出生点 (1,1) 到地图中心 (7,6) 不经过石柱也能走通（不通就重新生成，最多试 50 次）；仍然镜像成四向对称，出生点和旁边两格留空，决战区（x 5–9、y 5–7）里至少留 9 块空地。shrinkOrder() 里跳过石柱的判断改成看生成好的地图。src/scene3d.js 现在在 buildWorld() 里按 isPillar() 一次性摆好石柱，要改成在 reset(g) 里按 g.tiles 重建石柱的 InstancedMesh（syncWalls 判断缩圈墙时也别再用 isPillar）。BOT_SPEC.md 里「地图」一节同步改，说明石柱不再固定在偶数格。改完 sh tools/bundle.sh，打开页面换几张地图看看，再跑 node tools/arena.mjs --games 10 确认示例 bot 不会卡死。"
     }
   ]
 }
