@@ -16,7 +16,7 @@
     道具掉率 itemChance 和比例 itemWeights、缩圈开始 suddenDeathTick 和间隔 suddenDeathEvery、缩几圈 shrinkRings、
     炸弹雨 rainEvery / rainFuse / rainRange、空投 airdropStart / airdropEvery / airdropWarn / airdropItems、回合上限 maxTicks；
     改了数值要把 RULES.version 加一，BOT_SPEC.md 标题里的版本号一起改）
-  - 每回合结算顺序：step()（踢炸弹和滑动在第 2 步，穿透在第 3 步，空投在 4c）；空投落点：planAirdrop()；地图生成：generate()；缩圈顺序：shrinkOrder()；给 bot 看的数据：botView()
+  - 每回合结算顺序：step()（踢炸弹和滑动在第 2 步，穿透在第 3 步，空投在 4c）；空投落点：planAirdrop()；地图生成和布局风格：generate()、MAP_STYLES；缩圈顺序：shrinkOrder()；给 bot 看的数据：botView()
   - 评分：tally()（Bradley–Terry 拟合成 Elo 尺度）；赛程：schedule()
   - 播放速度：TPS（1× 时每秒几个回合）、SPEEDS；颜色：SEAT_COLORS；道具外观：ITEM_STYLE
   - 3D 画面：Arena3D（buildWorld 场景和装饰、makeActor 机器人、makeBomb 炸弹、explode / boxBreak / death 等特效、render 每帧、resize 镜头）

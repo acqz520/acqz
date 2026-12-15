@@ -22,7 +22,6 @@ const FIRE = ['#ffe066', '#ffc53d', '#ff9f1a', '#ff7a00', '#ff5a1f', '#f03e3e'];
 const ROBOT_COLORS = ['#ff2e2e', '#1f7cff', '#1fc94a', '#ffbb00'];
 const RAIN_COLOR = '#ff3b3b';
 const isBorder = (x, y) => x === 0 || y === 0 || x === W - 1 || y === H - 1;
-const isPillar = (x, y) => x % 2 === 0 && y % 2 === 0;
 const cellHash = (x, y) => { let h = Math.imul(x * 374761393 + y * 668265263, 1274126177); h ^= h >>> 13; return ((h >>> 0) % 1000) / 1000; };
 
 // 十六进制颜色 → 0..1 的 sRGB 数组（粒子着色器直接用，不走色彩管理）
@@ -281,10 +280,8 @@ export class Arena3D {
     const wallProto = this.proto('block-grass');
     const stoneMat = wallProto.material.clone();
     stoneMat.map = this.recolorMap(wallProto.material.map, (r, g, b) => (g > r + 12 && g > b - 30 ? [118 + (g - 150) * 0.25, 128 + (g - 150) * 0.25, 146 + (g - 150) * 0.25] : null));
-    const border = [], pillars = [];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-      if (isBorder(x, y)) border.push([x, y]); else if (isPillar(x, y)) pillars.push([x, y]);
-    }
+    const border = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (isBorder(x, y)) border.push([x, y]);
     const mkInst = (geo, mat, cells, sy, ty) => {
       const im = new THREE.InstancedMesh(geo, mat, cells.length);
       cells.forEach(([x, y], k) => { o.position.set(wx(x), ty, wz(y)); o.scale.set(0.93, sy, 0.93); o.rotation.set(0, 0, 0); o.updateMatrix(); im.setMatrixAt(k, o.matrix); });
@@ -292,7 +289,8 @@ export class Arena3D {
       return im;
     };
     mkInst(wallProto.geometry, wallProto.material, border, 0.95, -0.05);
-    mkInst(wallProto.geometry, stoneMat, pillars, 0.82, -0.02);
+    // 场内石墙每张图不一样，换局时在 reset 里按 g.rock 重建
+    this.stoneMat = stoneMat; this.stoneGeo = wallProto.geometry; this.rockMesh = null; this.rockKey = '';
     // 缩圈落下的砖块：同一个方块，草换成红砖色
     this.wallGeo = wallProto.geometry;
     this.brickMat = wallProto.material.clone();
@@ -509,6 +507,7 @@ export class Arena3D {
   // ---------------- 换局 / 拖进度：按局面重建会变的东西 ----------------
   reset(g, names, shrinkFx) {
     this.g = g;
+    this.buildRocks(g);
     for (const p of this.parts) p.clear();
     this.chunks.clear();
     for (const d of this.decals) { d.m.visible = false; d.t0 = -1e9; }
@@ -543,6 +542,21 @@ export class Arena3D {
       this.overlay.appendChild(el); this.labels.set(p.id, el);
     }
     this.syncWalls(g, shrinkFx, -1e9);
+  }
+
+  // 场内石墙：开局就有的墙（外圈除外），地图变了才重建
+  buildRocks(g) {
+    const cells = [];
+    for (let i = 0; i < W * H; i++) { const x = i % W, y = (i / W) | 0; if (g.rock[i] && !isBorder(x, y)) cells.push([x, y]); }
+    const key = cells.join(';');
+    if (key === this.rockKey) return;
+    this.rockKey = key;
+    if (this.rockMesh) { this.scene.remove(this.rockMesh); this.rockMesh.dispose(); }
+    const o = new THREE.Object3D(), im = new THREE.InstancedMesh(this.stoneGeo, this.stoneMat, Math.max(1, cells.length));
+    im.count = cells.length;
+    cells.forEach(([x, y], k) => { o.position.set(wx(x), -0.02, wz(y)); o.scale.set(0.93, 0.82, 0.93); o.updateMatrix(); im.setMatrixAt(k, o.matrix); });
+    im.castShadow = true; im.receiveShadow = true; this.scene.add(im);
+    this.rockMesh = im;
   }
 
   addCrate(x, y) {
@@ -603,7 +617,7 @@ export class Arena3D {
   syncWalls(g, shrinkFx, now) {
     for (let i = 0; i < W * H; i++) {
       const x = i % W, y = (i / W) | 0;
-      if (g.tiles[i] !== WALL || isBorder(x, y) || isPillar(x, y) || this.walls.has(i)) continue;
+      if (g.tiles[i] !== WALL || isBorder(x, y) || g.rock[i] || this.walls.has(i)) continue;
       const m = new THREE.Mesh(this.wallGeo, this.brickMat);
       m.position.set(wx(x), 0, wz(y)); m.castShadow = true; m.receiveShadow = true;
       this.scene.add(m);

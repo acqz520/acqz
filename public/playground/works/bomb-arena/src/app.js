@@ -28,6 +28,9 @@ const randomSeed = () => Math.random().toString(36).slice(2, 8);
 
 // ---------------- bot 名册 ----------------
 const bots = [];   // { key, name, author, code, builtin }
+// 内置 bot 分两种：示例 bot（bots/*.js），和收录的冠军 bot（bots/champ-*.js，第一轮评测里 Opus 写的前两名）
+const isChamp = (b) => b.builtin && b.key.startsWith('builtin:champ-');
+const botTag = (b) => (isChamp(b) ? `冠军 · ${b.author}` : b.builtin ? '示例' : b.author || '');
 const botByKey = (k) => bots.find((b) => b.key === k);
 
 function loadStored() {
@@ -280,6 +283,15 @@ function handleEvents(sess, ev, before) {
   }
   const booms = ev.filter((e) => e.type === 'explode'), deaths = [];
   booms.forEach((e, k) => VFX.explode(e, now + k * 55, e.tiles.length > 6));
+  // 极限闪避：爆炸前一回合还站在火线上、这回合刚好走开活下来的人
+  if (booms.length) {
+    const hot = new Set(booms.flatMap((e) => e.tiles.map(([x, y]) => y * g.width + x)));
+    for (const p of g.players) {
+      const b = before[p.id];
+      if (!p.alive || !b || (b.x === p.x && b.y === p.y) || !hot.has(b.y * g.width + b.x)) continue;
+      VFX.floatText('极限闪避！', p.x + 0.5, p.y, '#74c0fc', now + 60, 0.5, 1300);
+    }
+  }
   if (booms.length && !fast) sfxBoom(booms.some((e) => e.tiles.length > 6), booms.length);
   // 连环爆：被别的炸弹的火焰引爆的才算，按引爆关系分组
   const root = booms.map((_, k) => k);
@@ -359,6 +371,10 @@ function onDeaths(sess, deaths, now, fast, calm) {
     else if (!sess.firstBlood && Object.keys(byKiller).length) announce(`首杀 · ${S.names[Object.keys(byKiller)[0]]}`, 'kill', 1400);
   }
   if (Object.keys(byKiller).length) sess.firstBlood = true;
+  // 还剩几个人：剩两人时特别提示；只剩一人引擎当回合就判结束，由 onOver 播报
+  const left = g.players.filter((p) => p.alive).length;
+  if (!g.over && left >= 2 && g.players.length > 2) feed(left === 2 ? '⚔️ <b>最后两人！</b>' : `还剩 <b>${left}</b> 人`);
+  if (!g.over && left === 2 && g.players.length > 2 && !calm) setTimeout(() => { if (S === sess && !g.over) announce('最后两人！', 'warn', 1300); }, 900);
   if (!fast) slowMo(g.over ? 0.22 : 0.3, g.over ? 1300 : 750);
 }
 
@@ -587,6 +603,7 @@ function renderCards() {
 function renderStatus() {
   if (!S) return;
   const g = S.game;
+  $('#st-map').innerHTML = g.mapName ? `地图 <b>${esc(g.mapName)}</b>` : '';
   $('#st-tick').innerHTML = `第 <b>${g.tick}</b> 回合`;
   const left = RULES.suddenDeathTick - g.tick;
   const sec = Math.ceil(left / TPS);
@@ -661,7 +678,7 @@ const seatSel = [];
 function seatOptions() {
   return `<option value="">空位</option>` +
     HUMAN.map((h, k) => `<option value="h${k}">${h.label}</option>`).join('') +
-    bots.map((b) => `<option value="b:${esc(b.key)}">${esc(b.name)}${b.builtin ? '（示例）' : b.author ? ' · ' + esc(b.author) : ''}</option>`).join('');
+    bots.map((b) => `<option value="b:${esc(b.key)}">${esc(b.name)}${b.builtin ? `（${esc(botTag(b))}）` : b.author ? ' · ' + esc(b.author) : ''}</option>`).join('');
 }
 function buildSeats(defaults) {
   const el = $('#seats');
@@ -695,8 +712,10 @@ function startFromPanel() {
   startLive($('#seed').value.trim() || 'arena', cfg);
 }
 function startDemo() {
-  const pool = [...bots.filter((b) => !b.builtin), ...bots.filter((b) => b.builtin && b.key !== 'builtin:wanderer')];
+  // 看 AI 对打：你加的 bot 优先，其余用两个冠军 bot 和两个示例 bot 补满，座位随机
+  const pool = [...bots.filter((b) => !b.builtin), ...bots.filter(isChamp), ...bots.filter((b) => b.builtin && !isChamp(b) && b.key !== 'builtin:wanderer')];
   const pick = [0, 1, 2, 3].map((k) => pool[k % pool.length].key);
+  for (let k = 3; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [pick[k], pick[j]] = [pick[j], pick[k]]; }
   seatSel.forEach((sel, s) => { sel.value = 'b:' + pick[s]; });
   $('#seed').value = randomSeed();
   startFromPanel();
@@ -726,7 +745,7 @@ function renderLeagueBots() {
   const checked = new Set($$('input', el).filter((i) => i.checked).map((i) => i.value));
   const first = !el.children.length;
   el.innerHTML = bots.map((b) => `<label class="botrow"><input type="checkbox" value="${esc(b.key)}" ${first || checked.has(b.key) ? 'checked' : ''}>
-    <span class="nm"><b>${esc(b.name)}</b><span>${b.builtin ? '示例' : esc(b.author)}</span></span></label>`).join('');
+    <span class="nm"><b>${esc(b.name)}</b><span>${esc(botTag(b))}</span></span></label>`).join('');
   describeLeague();
 }
 function describeLeague() {
@@ -871,8 +890,8 @@ $('#btn-copy-spec').addEventListener('click', async () => {
   setTimeout(() => { msg.textContent = ''; }, 4000);
 });
 function renderBotList() {
-  $('#bot-list').innerHTML = bots.map((b) => `<div class="botrow"><span class="nm"><b>${esc(b.name)}</b><span>${b.builtin ? '' : esc(b.author)}</span></span>
-    ${b.builtin ? '<span class="tag">示例</span>' : `<button class="btn small" data-del="${esc(b.key)}">删除</button>`}</div>`).join('');
+  $('#bot-list').innerHTML = bots.map((b) => `<div class="botrow"><span class="nm"><b>${esc(b.name)}</b><span>${isChamp(b) ? esc(b.author) : b.builtin ? '' : esc(b.author)}</span></span>
+    ${b.builtin ? `<span class="tag">${isChamp(b) ? '冠军' : '示例'}</span>` : `<button class="btn small" data-del="${esc(b.key)}">删除</button>`}</div>`).join('');
 }
 $('#bot-list').addEventListener('click', (e) => {
   const k = e.target.dataset && e.target.dataset.del; if (!k) return;
@@ -909,7 +928,8 @@ $('#btn-kit').addEventListener('click', async () => {
   const btn = $('#btn-kit'), msg = $('#bot-msg');
   if (!code.trim()) { msg.innerHTML = '<div class="err">先把 bot 代码粘到上面</div>'; return; }
   btn.disabled = true; $('#kit-out').hidden = true;
-  const opponents = BUILTIN_BOTS.map((b) => ({ code: b.code, name: (botByKey('builtin:' + b.key) || {}).name || b.key }));
+  // 练习赛对手和命令行 selftest 一样，只用三个示例 bot（冠军 bot 不算）
+  const opponents = BUILTIN_BOTS.filter((b) => !b.key.startsWith('champ-')).map((b) => ({ code: b.code, name: (botByKey('builtin:' + b.key) || {}).name || b.key }));
   try {
     const res = await runKit((c, seed) => createBot(c, seed, { timeout: 100 }), code, {
       opponents, games: 4, ffaGames: 3,

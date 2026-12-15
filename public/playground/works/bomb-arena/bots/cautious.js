@@ -206,7 +206,7 @@ function decide(s) {
     let v = 0;
     const it = items.get(i);
     const useless = it && ((it.type === 'speed' && me.speed >= s.rules.maxSpeed) || (it.type === 'kick' && me.kick) || (it.type === 'pierce' && me.pierce));
-    if (it && !useless) v += CONFIG.itemValue;
+    if (it && !useless) v += CONFIG.itemValue * (it.airdrop ? 1.6 : 1); // 空投的道具火烧不掉，值得专门跑一趟
     // 空投：落点公布了、赶得及（落地时或之前到）就去抢
     const drop = s.airdrop && s.airdrop.next;
     if (drop && drop.x === x && drop.y === y && d * me.moveInterval <= drop.in + 6) v += CONFIG.itemValue * 1.5;

@@ -109,7 +109,7 @@ export function buildScenario(def) {
   if (!aliveOthers.length) pos.D = def.full ? { x: 7, y: 6 } : { x: W - 2, y: H - 2 };
   const seats = [false, false, false, false];
   for (const k of Object.keys(pos)) seats[SEAT[k]] = true;
-  const g = createGame({ seed: 'kit:' + def.id, seats });
+  const g = createGame({ seed: 'kit:' + def.id, seats, map: '经典棋盘' });
   g.tick = def.tick ?? 20;
   g.hidden.fill(null); g.items.fill(null);
   if (def.full) {

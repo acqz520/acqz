@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const ORDER = ['cautious', 'hunter', 'wanderer'];   // 内置 bot 的先后
+const ORDER = ['cautious', 'hunter', 'wanderer', 'champ-chainhunter', 'champ-fuse24'];   // 内置 bot 的先后
 const files = fs.readdirSync(path.join(root, 'bots')).filter((f) => f.endsWith('.js'))
   .sort((a, b) => (ORDER.indexOf(a.slice(0, -3)) + 1 || 99) - (ORDER.indexOf(b.slice(0, -3)) + 1 || 99) || a.localeCompare(b));
 const bots = files.map((f) => ({ key: f.slice(0, -3), code: fs.readFileSync(path.join(root, 'bots', f), 'utf8') }));

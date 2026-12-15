@@ -23,8 +23,9 @@
   .brand{display:flex;align-items:baseline;gap:12px}
   .brand h1{white-space:nowrap;font-size:22px;letter-spacing:.08em;font-weight:800}
   .brand small{color:var(--faint);letter-spacing:.2em;font-size:11px;font-weight:600}
-  .status{margin-left:auto;display:flex;gap:16px;align-items:center;color:var(--dim);font-variant-numeric:tabular-nums}
+  .status{margin-left:auto;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:4px 16px;align-items:center;color:var(--dim);font-variant-numeric:tabular-nums}
   .status b{color:var(--ink);font-weight:600}
+  .status>span{white-space:nowrap}
   .status .sd{color:var(--bad)}
   .iconbtn{white-space:nowrap;border:1px solid var(--line2);background:var(--panel);border-radius:8px;height:32px;min-width:32px;padding:0 10px;color:var(--dim)}
   .iconbtn:hover{color:var(--ink);border-color:rgba(255,255,255,.25)}
@@ -180,6 +181,7 @@
     <div class="topbar">
       <div class="brand"><h1>炸弹擂台</h1><small>BOMB ARENA</small></div>
       <div class="status">
+        <span id="st-map"></span>
         <span id="st-tick">第 <b>0</b> 回合</span>
         <span id="st-sd"></span>
         <button class="iconbtn" id="btn-danger" title="把炸弹将要炸到的格子标出来">预警：开</button>

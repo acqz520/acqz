@@ -3,7 +3,7 @@
 // 规则改了，要同步改 BOT_SPEC.md 里的「每回合怎么结算」，bot 是照那份文档写的。
 
 export const RULES = Object.freeze({
-  version: 2,            // 规则版本：bot 规格 BOT_SPEC.md 和评测成绩都按版本号对应
+  version: 3,            // 规则版本：bot 规格 BOT_SPEC.md 和评测成绩都按版本号对应（v3：地图布局随机、空投落点随机、缩圈推迟到 720）
   width: 15,
   height: 13,
   bombFuse: 24,          // 放下后第 24 个回合爆炸
@@ -12,21 +12,21 @@ export const RULES = Object.freeze({
   startRange: 2, maxRange: 8,
   maxSpeed: 2,
   moveInterval: [4, 3, 2], // 速度等级 0/1/2：走一格之后要隔几个回合才能再走
-  boxDensity: 0.7,
+  boxDensity: [0.55, 0.8], // 箱子密度：每张图在这个范围里随机
   itemChance: 0.5,
   itemWeights: [['bomb', 4], ['fire', 4], ['speed', 2], ['kick', 1.5], ['pierce', 1]],
   // 踢脚（kick）：走向相邻的炸弹时把它踢出去，炸弹每回合滑一格直到被挡住。穿透（pierce）：之后放的炸弹火焰穿过箱子。
-  airdropStart: 180,     // 空投：第 180 回合起每 100 回合往地图中央空投一个道具，提前 45 回合公布落点；缩圈开始后停止
-  airdropEvery: 100,
-  airdropWarn: 45,
+  airdropStart: 120,     // 空投：第 120 回合起每 70 回合空投一个道具，提前 40 回合公布落点；缩圈开始后停止
+  airdropEvery: 70,      // 落点全图随机，但一定是有人走得到的空地（见 planAirdrop）
+  airdropWarn: 40,
   airdropItems: [['kick', 1], ['pierce', 1], ['bomb', 1], ['fire', 1]],
-  suddenDeathTick: 480,  // 从第 480 回合起缩圈：每 8 回合从外往里落一组（四向对称的）墙
+  suddenDeathTick: 720,  // 从第 720 回合起缩圈：每 8 回合从外往里落一组（四向对称的）墙
   suddenDeathEvery: 8,
   shrinkRings: 4,        // 只缩外面 4 圈，中间留一块 5×3 的决战区
   rainEvery: 5,          // 缩圈结束后开始下炸弹雨：每 5 回合往决战区随机空地掉一颗无主炸弹
   rainFuse: 18,
   rainRange: 3,
-  maxTicks: 1200,
+  maxTicks: 1600,
 });
 
 export const ACTIONS = ['stay', 'up', 'down', 'left', 'right', 'bomb'];
@@ -61,51 +61,122 @@ function pickItem(rng, table = RULES.itemWeights) {
   return table[0][0];
 }
 
-// 空投计划：第 n 次空投在哪个回合落地、落在哪、是什么。落点在公布时（落地前 airdropWarn 回合）按种子和回合号决定，
-// 从中央 7×5（x 4–10、y 4–8）里当时既不是墙也不是箱子的格子里挑。
+// 空投计划：第 n 次空投在哪个回合落地、落在哪、是什么。落点在公布时（落地前 airdropWarn 回合）按种子和回合号决定：
+// 从全图的空地里挑，只挑至少一个活人现在就走得到（只走空地，不穿箱子）、最近的人离它 3–10 步的格子；
+// 有两个人以上都走得到的格子，就只在这些格子里挑，好让大家去抢。都没有就放宽条件。快被缩圈压掉的格子不挑。
+// 空投的道具火烧不掉（普通道具被火扫到就没了），只会被人捡走或者被缩圈的墙压掉。
 export function airdropTicks() {
   const out = [];
   for (let t = RULES.airdropStart; t < RULES.suddenDeathTick; t += RULES.airdropEvery) out.push(t);
   return out;
 }
+function walkDist(g, sx, sy) {
+  const W = g.width, d = new Int16Array(W * g.height).fill(-1), q = [sy * W + sx];
+  d[q[0]] = 0;
+  for (let k = 0; k < q.length; k++) {
+    const i = q[k], x = i % W, y = (i / W) | 0;
+    for (const [dx, dy] of Object.values(DIRS)) {
+      const j = (y + dy) * W + x + dx;
+      if (d[j] < 0 && g.tiles[j] === FLOOR) { d[j] = d[i] + 1; q.push(j); }
+    }
+  }
+  return d;
+}
 function planAirdrop(g, tick) {
-  const W = g.width, free = [];
-  for (let y = 4; y <= 8; y++) for (let x = 4; x <= 10; x++) if (g.tiles[y * W + x] === FLOOR) free.push(y * W + x);
-  if (!free.length) return null;
+  const W = g.width, N = W * g.height;
+  const dists = g.players.filter((p) => p.alive).map((p) => walkDist(g, p.x, p.y));
+  const doomed = new Set(); // 落地后 80 回合内就要被缩圈压掉的格子不当落点
+  g.shrink.forEach((grp, k) => { if (RULES.suddenDeathTick + k * RULES.suddenDeathEvery < tick + 80) for (const i of grp) doomed.add(i); });
+  const tiers = [[], [], []]; // 0：两人以上走得到且远近合适；1：一人走得到且远近合适；2：任何空地
+  for (let i = 0; i < N; i++) {
+    if (g.tiles[i] !== FLOOR || doomed.has(i)) continue;
+    const ds = dists.map((d) => d[i]).filter((v) => v >= 0);
+    const near = ds.length ? Math.min(...ds) : -1;
+    if (near >= 3 && near <= 10) (ds.length >= 2 ? tiers[0] : tiers[1]).push(i);
+    tiers[2].push(i);
+  }
+  const free = tiers.find((t) => t.length);
+  if (!free) return null;
   const rng = mulberry32(hashSeed(g.seed + ':drop') ^ Math.imul(tick, 2654435761));
   const i = free[Math.floor(rng() * free.length)];
   return { tick, x: i % W, y: (i / W) | 0, type: pickItem(rng, RULES.airdropItems) };
 }
 
+// 地图布局：每个种子先抽一种风格，再在风格里随机拆石柱、把石柱连成墙、撒碎石。
+//   remove：每根石柱被拆掉的概率；join：石柱往右或往下连一格成墙的概率；add：空格变成碎石墙的概率。
+export const MAP_STYLES = [
+  { name: '经典棋盘', remove: 0, join: 0, add: 0 },
+  { name: '开阔草场', remove: 0.6, join: 0, add: 0.03 },
+  { name: '长廊', remove: 0.1, join: 0.6, add: 0 },
+  { name: '碎石滩', remove: 0.4, join: 0.1, add: 0.14 },
+  { name: '迷宫', remove: 0, join: 0.7, add: 0.05 },
+  { name: '残垣', remove: 0.3, join: 0.35, add: 0.07 },
+];
+
 // 地图四向对称：只随机左上四分之一，其余镜像过去，箱子里藏的道具也一样，四个角机会均等。
-function generate(seed) {
-  const W = RULES.width, H = RULES.height, cx = (W - 1) / 2, cy = (H - 1) / 2;
+// 不管什么风格，这些格子都不会是墙：出生点和旁边两格、出生点往外的两条路口，以及最后的 5×3 决战区（只留 (6,6)、(8,6) 两根石柱）。
+// 生成后检查：所有非墙格子连成一片（箱子算通的），走不到的空格填成墙；四个出生角互相连不通就换一张重来。
+function generate(seed, style) {
+  const W = RULES.width, H = RULES.height, cx = (W - 1) / 2, cy = (H - 1) / 2, QW = cx + 1;
   const rng = mulberry32(hashSeed(seed));
-  const qt = [], qi = [];
-  for (let y = 0; y <= cy; y++) {
-    for (let x = 0; x <= cx; x++) {
-      let t = FLOOR, item = null;
-      if (x === 0 || y === 0 || (x % 2 === 0 && y % 2 === 0)) t = WALL;
-      else if ((y === 1 && x <= 2) || (x === 1 && y <= 2)) t = FLOOR; // 出生点和旁边两格留空
-      else if (rng() < RULES.boxDensity) { t = BOX; if (rng() < RULES.itemChance) item = pickItem(rng); }
-      qt[y * (cx + 1) + x] = t; qi[y * (cx + 1) + x] = item;
+  const forced = typeof style === 'string' ? MAP_STYLES.find((m) => m.name === style) : null;
+  const pillar = (x, y) => x >= 2 && y >= 2 && x % 2 === 0 && y % 2 === 0;
+  const keepOpen = (x, y) => (x <= 3 && y === 1) || (x === 1 && y <= 3) || (x >= cx - 2 && y >= cy - 1 && !(x === cx - 1 && y === cy));
+  const mirror = (q) => {
+    const full = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) full[y * W + x] = q[Math.min(y, H - 1 - y) * QW + Math.min(x, W - 1 - x)];
+    return full;
+  };
+  for (let attempt = 0; ; attempt++) {
+    const st = forced || (attempt < 30 ? MAP_STYLES[Math.floor(rng() * MAP_STYLES.length)] : MAP_STYLES[0]);
+    const q = new Uint8Array(QW * (cy + 1));
+    for (let y = 0; y <= cy; y++) for (let x = 0; x <= cx; x++) {
+      if (x === 0 || y === 0) q[y * QW + x] = WALL;
+      else if (pillar(x, y) && !(rng() < st.remove)) q[y * QW + x] = WALL;
     }
-  }
-  const tiles = new Uint8Array(W * H), hidden = new Array(W * H).fill(null);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const q = Math.min(y, H - 1 - y) * (cx + 1) + Math.min(x, W - 1 - x);
-      tiles[y * W + x] = qt[q]; hidden[y * W + x] = qi[q];
+    for (let y = 2; y <= cy; y += 2) for (let x = 2; x <= cx; x += 2) {
+      if (q[y * QW + x] !== WALL || !(rng() < st.join)) continue;
+      const [jx, jy] = rng() < 0.5 ? [x + 1, y] : [x, y + 1];
+      if (jx <= cx && jy <= cy) q[jy * QW + jx] = WALL;
     }
+    for (let y = 1; y <= cy; y++) for (let x = 1; x <= cx; x++) if (rng() < st.add) q[y * QW + x] = WALL;
+    for (let y = 1; y <= cy; y++) for (let x = 1; x <= cx; x++) {
+      if (keepOpen(x, y)) q[y * QW + x] = FLOOR;
+      if (x === cx - 1 && y === cy) q[y * QW + x] = WALL;
+    }
+    // 连通：从左上出生点往外走（箱子算通），走不到的格子填墙；四个出生点都要走得到
+    const tiles = mirror(q), seen = new Uint8Array(W * H), stack = [W + 1];
+    seen[W + 1] = 1;
+    while (stack.length) {
+      const i = stack.pop(), x = i % W, y = (i / W) | 0;
+      for (const [dx, dy] of Object.values(DIRS)) {
+        const j = (y + dy) * W + x + dx;
+        if (!seen[j] && tiles[j] !== WALL) { seen[j] = 1; stack.push(j); }
+      }
+    }
+    if (!SPAWNS.every(([x, y]) => seen[y * W + x]) && !forced && attempt < 40) continue;
+    for (let i = 0; i < W * H; i++) if (!seen[i]) tiles[i] = WALL;
+    // 箱子和箱子里的道具：同样只随机四分之一再镜像
+    const density = RULES.boxDensity[0] + rng() * (RULES.boxDensity[1] - RULES.boxDensity[0]);
+    const qi = new Array(QW * (cy + 1)).fill(null), qb = new Uint8Array(QW * (cy + 1));
+    for (let y = 1; y <= cy; y++) for (let x = 1; x <= cx; x++) {
+      if (tiles[y * W + x] === WALL || (y === 1 && x <= 2) || (x === 1 && y <= 2)) continue;
+      if (rng() < density) { qb[y * QW + x] = 1; if (rng() < RULES.itemChance) qi[y * QW + x] = pickItem(rng); }
+    }
+    const hidden = new Array(W * H).fill(null);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const k = Math.min(y, H - 1 - y) * QW + Math.min(x, W - 1 - x), i = y * W + x;
+      if (tiles[i] !== WALL && qb[k]) { tiles[i] = BOX; hidden[i] = qi[k]; }
+    }
+    return { tiles, hidden, style: st.name };
   }
-  return { tiles, hidden };
 }
 
 // 缩圈顺序：一圈圈从外往里。每次落一组墙，一组是四向对称的几格（同一格的四个镜像），四个角同时受压，谁都不吃亏。
-// 每圈从角上开始往边的中点推进。本来就是石柱的格子跳过。只缩 RULES.shrinkRings 圈，中间留决战区。返回 [[格子序号…], …]
-export function shrinkOrder(W = RULES.width, H = RULES.height, rings = RULES.shrinkRings) {
+// 每圈从角上开始往边的中点推进。本来就是墙的格子跳过（传了 tiles 就按这张图算，不传按经典棋盘）。只缩 RULES.shrinkRings 圈，中间留决战区。返回 [[格子序号…], …]
+export function shrinkOrder(W = RULES.width, H = RULES.height, rings = RULES.shrinkRings, tiles = null) {
   const cx = (W - 1) / 2, cy = (H - 1) / 2, groups = [];
-  const pillar = (x, y) => x % 2 === 0 && y % 2 === 0;
+  const pillar = tiles ? (x, y) => tiles[y * W + x] === WALL : (x, y) => x % 2 === 0 && y % 2 === 0;
   for (let r = 1; r <= Math.min(cx, cy, rings); r++) {
     const quad = [];
     for (let x = r; x <= cx; x++) quad.push([x, r]);
@@ -120,9 +191,12 @@ export function shrinkOrder(W = RULES.width, H = RULES.height, rings = RULES.shr
   return groups;
 }
 
-export function createGame({ seed = 'arena', seats = [true, true, true, true] } = {}) {
+// map：指定布局风格的名字（MAP_STYLES 里的 name），不传就按种子随机。
+export function createGame({ seed = 'arena', seats = [true, true, true, true], map = null } = {}) {
   const W = RULES.width, H = RULES.height;
-  const { tiles, hidden } = generate(seed);
+  const { tiles, hidden, style } = generate(seed, map);
+  const rock = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) rock[i] = tiles[i] === WALL ? 1 : 0;
   const players = [];
   SPAWNS.forEach(([x, y], id) => {
     if (!seats[id]) return;
@@ -135,9 +209,10 @@ export function createGame({ seed = 'arena', seats = [true, true, true, true] } 
   });
   return {
     seed: String(seed), tick: 0, width: W, height: H,
-    tiles, hidden, items: new Array(W * H).fill(null),
+    mapName: style, rock, // rock：开局就有的墙（画面用来区分石墙和缩圈落下的砖）
+    tiles, hidden, items: new Array(W * H).fill(null), armored: new Uint8Array(W * H), // armored：空投的道具，火烧不掉
     bombs: [], flames: new Uint8Array(W * H), flameOwner: new Int8Array(W * H).fill(-1),
-    players, shrink: shrinkOrder(W, H), shrinkDone: 0,
+    players, shrink: shrinkOrder(W, H, RULES.shrinkRings, tiles), shrinkDone: 0,
     over: false, winner: null, nextBombId: 1, airdrop: null,
   };
 }
@@ -218,7 +293,7 @@ export function step(g, actions) {
     const owner = g.players.find((p) => p.id === b.owner);
     if (owner) owner.bombsPlaced--;
     const lit = [[b.x, b.y]];
-    const ignite = (x, y) => { const i = y * W + x; g.flames[i] = RULES.flameTicks; g.flameOwner[i] = b.owner; g.items[i] = null; };
+    const ignite = (x, y) => { const i = y * W + x; g.flames[i] = RULES.flameTicks; g.flameOwner[i] = b.owner; if (!g.armored[i]) g.items[i] = null; };
     ignite(b.x, b.y);
     for (const [dx, dy] of Object.values(DIRS)) {
       for (let k = 1; k <= b.range; k++) {
@@ -244,7 +319,7 @@ export function step(g, actions) {
   if (sd >= 0 && sd % RULES.suddenDeathEvery === 0 && g.shrinkDone < g.shrink.length) {
     for (const i of g.shrink[g.shrinkDone++]) {
       const x = i % W, y = (i / W) | 0;
-      g.tiles[i] = WALL; g.items[i] = null; g.hidden[i] = null; g.flames[i] = 0; g.flameOwner[i] = -1;
+      g.tiles[i] = WALL; g.items[i] = null; g.armored[i] = 0; g.hidden[i] = null; g.flames[i] = 0; g.flameOwner[i] = -1;
       const b = bombAt(g, x, y);
       if (b) { g.bombs = g.bombs.filter((q) => q !== b); const o = g.players.find((p) => p.id === b.owner); if (o) o.bombsPlaced--; }
       ev.push({ type: 'wall', x, y });
@@ -270,7 +345,7 @@ export function step(g, actions) {
     if (g.tick === t - RULES.airdropWarn) { g.airdrop = planAirdrop(g, t); if (g.airdrop) ev.push({ type: 'airdropWarn', x: g.airdrop.x, y: g.airdrop.y, tick: t, item: g.airdrop.type }); }
     if (g.tick === t && g.airdrop) {
       const a = g.airdrop, i = a.y * W + a.x;
-      if (g.tiles[i] === FLOOR) { g.items[i] = a.type; ev.push({ type: 'airdrop', x: a.x, y: a.y, item: a.type }); }
+      if (g.tiles[i] === FLOOR) { g.items[i] = a.type; g.armored[i] = 1; ev.push({ type: 'airdrop', x: a.x, y: a.y, item: a.type }); }
       g.airdrop = null;
     }
   }
@@ -295,7 +370,7 @@ export function step(g, actions) {
     taken.add(i);
     ev.push({ type: 'pickup', id: p.id, item: it, x: p.x, y: p.y });
   }
-  for (const i of taken) g.items[i] = null;
+  for (const i of taken) { g.items[i] = null; g.armored[i] = 0; }
 
   // 7. 火焰减一、移动冷却减一
   for (let i = 0; i < g.flames.length; i++) if (g.flames[i] > 0 && --g.flames[i] === 0) g.flameOwner[i] = -1;
@@ -341,7 +416,7 @@ export function botView(g, me) {
   const flames = [], items = [];
   for (let i = 0; i < W * H; i++) {
     if (g.flames[i] > 0) flames.push({ x: i % W, y: (i / W) | 0, timer: g.flames[i] });
-    if (g.items[i]) items.push({ x: i % W, y: (i / W) | 0, type: g.items[i] });
+    if (g.items[i]) items.push({ x: i % W, y: (i / W) | 0, type: g.items[i], airdrop: !!g.armored[i] });
   }
   const next = [];
   for (let k = 0; k < 12 && g.shrinkDone + k < g.shrink.length; k++) {
@@ -349,7 +424,7 @@ export function botView(g, me) {
     for (const i of g.shrink[g.shrinkDone + k]) next.push({ x: i % W, y: (i / W) | 0, tick, in: tick - g.tick });
   }
   return {
-    tick: g.tick, me, width: W, height: H, grid,
+    tick: g.tick, me, width: W, height: H, grid, mapName: g.mapName,
     players: g.players.map((p) => ({
       id: p.id, x: p.x, y: p.y, alive: p.alive, bombLimit: p.bombLimit, bombsPlaced: p.bombsPlaced,
       range: p.range, speed: p.speed, cooldown: p.cooldown, moveInterval: RULES.moveInterval[p.speed],
