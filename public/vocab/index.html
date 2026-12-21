@@ -359,7 +359,6 @@ body.term:not(.focused) .t-bar .t-title { color: #6b7280; }
 .t-zh { font-family: "PingFang SC", "Hiragino Sans GB", var(--font-code); }
 .t-btn { all: unset; cursor: pointer; color: var(--t-cyan); border-radius: 2px; }
 .t-btn:hover, .t-btn:focus-visible { background: var(--t-line); color: var(--t-bright); outline: none; }
-.t-btn.t-more { background: var(--t-fg); color: var(--t-bg); padding: 0 2px; }
 @media (pointer: coarse) {
   .reveal kbd, .known kbd, .keys kbd { display: none; }
   .t-btn { padding: 6px 4px; margin: -2px 0; display: inline-block; }
@@ -8611,8 +8610,6 @@ let byId = new Map();
 let queue = [];
 let extraNew = 0;
 let revealed = false;
-let moreStep = 1;          // terminal skin: how many detail rows of the revealed card are shown
-let moreLeft = false;      // rows still hidden behind --More--
 let undoStack = [];
 
 // New words come in this order: your imported words first, then the frequency list from most to least common.
@@ -8687,7 +8684,7 @@ function undo() {
   const t = today();
   if (u.prev === undefined) delete S.cards[u.id]; else S.cards[u.id] = u.prev;
   if (u.day === undefined) delete S.days[t]; else S.days[t] = u.day;
-  queue = u.queue; revealed = u.g !== "known"; lastShown = null; moreStep = Infinity;
+  queue = u.queue; revealed = u.g !== "known"; lastShown = null;
   termLog.pop();
   persist("p"); persist("c", u.id);
   renderStudy(false);
@@ -8830,9 +8827,7 @@ function renderCardView(fromRate) {
     if ((S.settings.autoplay || S.settings.listen) && fromRate) speak(w.w);
   }
 }
-function reveal() { if (!queue.length || revealed) return; revealed = true; moreStep = 1; renderStudy(false); }
-// terminal skin: the revealed card comes one row at a time, like `more`
-function more() { if (!revealed || !moreLeft) return; moreStep++; renderStudy(false); }
+function reveal() { if (!queue.length || revealed) return; revealed = true; renderStudy(false); }
 
 /* ---------- render: word list ---------- */
 function renderWords() {
@@ -9268,7 +9263,6 @@ const LAST_LOGIN = (() => {
 })();
 function renderTerm() {
   const scr = $("t-screen"); scr.innerHTML = "";
-  moreLeft = false;
   const t = today();
   tl(scr, sp("t-dim", LAST_LOGIN));
   // history: each answered card leaves its command and kubectl's reply
@@ -9318,25 +9312,17 @@ function renderTerm() {
       if (w.p) kv("Phonetic", w.p);
       const tags = (w.tag || "").split(" ").filter(x => TAG_NAMES[x] && !["zk", "gk"].includes(x)).map(x => TAG_NAMES[x]).join(" ");
       if (w.rank) kv("Rank", "#" + w.rank + (tags ? "  " : ""), sp("t-zh t-dim", tags));
-      // each sense, the example and its translation are one row; space shows the next one
-      const rows = [];
       let first = true;
       for (const s of senses(w.m || "")) {
         const dom = s.pos && s.pos.startsWith("[") ? s.pos.slice(1, -1) : null;
         const label = dom ? (dom === "计" ? "Compute" : "") : (first ? "Meaning" : "");
         const prefix = dom ? (dom === "计" ? "" : (DOMAIN_NAMES[dom] || dom) + ": ") : (s.pos ? s.pos + ". " : "");
-        rows.push(() => kv(label, sp("t-dim", prefix), sp(dom && dom !== "计" ? "t-zh" : "t-zh t-val", s.text)));
+        kv(label, sp("t-dim", prefix), sp(dom && dom !== "计" ? "t-zh" : "t-zh t-val", s.text));
         if (!dom) first = false;
       }
       if (w.e) {
-        rows.push(() => kv("Example", sp("t-val", w.e)));
-        if (w.ez) rows.push(() => kv("", sp("t-zh t-dim", w.ez + (w.ai ? "  (mt)" : ""))));
-      }
-      const shown = Math.max(1, Math.min(moreStep, rows.length));
-      rows.slice(0, shown).forEach(f => f());
-      if (shown < rows.length) {
-        moreLeft = true;
-        tl(out, tbtn("--More--(" + Math.round(shown * 100 / rows.length) + "%)", more)).querySelector(".t-btn").classList.add("t-more");
+        kv("Example", sp("t-val", w.e));
+        if (w.ez) kv("", sp("t-zh t-dim", w.ez + (w.ai ? "  (mt)" : "")));
       }
       tl(out, sp("t-key", "Events:"));
       tl(out, sp("t-dim", "  " + pad("KEY", 6) + pad("ACTION", 9) + "NEXT"));
@@ -9346,7 +9332,7 @@ function renderTerm() {
         line.append(tbtn(pad("[" + g + "]", 6) + pad(G_NAME[g], 9) + ago(n), () => rate(g)));
       }
       tl(out, "");
-      tl(out, sp("t-dim", "# "), tbtn(moreLeft ? "space: more" : "space: good", () => moreLeft ? more() : rate(3)), sp("t-dim", "   "), tbtn("e: play example", () => speak(w.e)), sp("t-dim", "   "), tbtn("p: play word", () => speak(w.w)), sp("t-dim", "   "), tbtn("z: undo", undo), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
+      tl(out, sp("t-dim", "# "), tbtn("space: good", () => rate(3)), sp("t-dim", "   "), tbtn("e: play example", () => speak(w.e)), sp("t-dim", "   "), tbtn("p: play word", () => speak(w.w)), sp("t-dim", "   "), tbtn("z: undo", undo), sp("t-dim", "   "), tbtn("s: settings", () => showTab("words")));
     }
   }
   tl(out, ...prompt(""), sp("t-cursor", ""));
@@ -9436,10 +9422,7 @@ document.addEventListener("keydown", e => {
   if ($("view-study").hidden) { if (isTerm() && (e.key === "q" || e.key === "Escape")) showTab("study"); return; }
   if (e.key === " " || e.key === "Enter") {
     if (tag === "button" && e.key === "Enter") return;
-    e.preventDefault();
-    if (!revealed) reveal();
-    else if (isTerm() && moreLeft) more();
-    else { flash(3); rate(3); }
+    e.preventDefault(); if (revealed) { flash(3); rate(3); } else reveal();
   }
   else if (/^[1-4]$/.test(e.key)) { e.preventDefault(); if (revealed) { flash(+e.key); rate(+e.key); } }
   else if (e.key === "k" || e.key === "K") rate("known");
