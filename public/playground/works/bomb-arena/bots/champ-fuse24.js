@@ -1,5 +1,5 @@
-// 冠军 bot：第一轮评测（2026-12-14，规则 v2）里 Claude Opus 5.5 反馈迭代档第 3 份，评分前二。原样收录，只加了这两行说明；
-// 出处 entrants/feedback/claude-opus-5.5/3.js，成绩见 reports/round1-2026-12-14.md。命令行试跑和正式评测不拿它当参照。
+// 冠军 bot：第一轮评测（2026-12-14，规则 v2）里 Claude Opus 5.5 反馈迭代档第 3 份，评分前二。在原稿上做了 v4 适配（见「v4：」注释：护盾、遥控引爆、缩圈时间）；
+// 原稿 entrants/feedback/claude-opus-5.5/3.js，成绩见 reports/round1-2026-12-14.md。命令行试跑和正式评测不拿它当参照。
 // Fuse24 v3 —— 炸弹人 bot（规则 v2）
 // 策略概要：
 // 1. 对炸弹做逐回合事件模拟（连锁、滑动、箱子被炸后火焰穿过、缩圈落墙），
@@ -178,13 +178,21 @@ function think(state) {
   }
 
   // ---------- 时间展开 DP：best[k][cell][cd] = 最多活到第几回合 ----------
+  // v4：破盾后的前 guard 个回合不怕火，墙照样压死人
+  function lethalMask(sim, p) {
+    const g = p.guard | 0;
+    if (g <= 0) return sim.dmask;
+    const out = Int32Array.from(sim.dmask), keep = ~rangeBits(1, g);
+    for (let i = 0; i < N; i++) out[i] = (out[i] & keep) | (wallAt[i] <= HZ ? rangeBits(wallAt[i], HZ) : 0);
+    return out;
+  }
   function buildDP(sim, p) {
     const m = Math.max(1, p.moveInterval | 0);
     const C = Math.max(m, (p.cooldown | 0) + 1);
     const NC = N * C;
     const best = new Uint8Array((HZ + 1) * NC);
     best.fill(HZ, HZ * NC);
-    const dm = sim.dmask, bm = sim.bmask, bb = sim.boxBreak;
+    const dm = lethalMask(sim, p), bm = sim.bmask, bb = sim.boxBreak;
     for (let k = HZ - 1; k >= 0; k--) {
       const t = k + 1;
       const bit = 1 << k;
@@ -212,22 +220,22 @@ function think(state) {
         }
       }
     }
-    return { best, C, m };
+    return { best, C, m, dm };
   }
 
   function firstOptions(dp, sim, p) {
-    const { best, C, m } = dp;
+    const { best, C, m, dm } = dp;
     const NC = N * C;
     const ip = p.y * W + p.x;
     const c0 = Math.min(p.cooldown | 0, C - 1);
     const res = [];
     const cs = c0 > 0 ? c0 - 1 : 0;
-    res.push({ act: 'stay', cell: ip, c: cs, val: (sim.dmask[ip] & 1) ? 0 : best[NC + ip * C + cs] });
+    res.push({ act: 'stay', cell: ip, c: cs, val: (dm[ip] & 1) ? 0 : best[NC + ip * C + cs] });
     if (c0 === 0) {
       for (let d = 0; d < 4; d++) {
         const j = ip + STEP[d];
         if (grid[j] === 1 || (grid[j] === 2 && sim.boxBreak[j] >= 1) || (sim.bmask[j] & 1)) continue;
-        res.push({ act: DNAME[d], cell: j, c: m - 1, val: (sim.dmask[j] & 1) ? 0 : best[NC + j * C + m - 1] });
+        res.push({ act: DNAME[d], cell: j, c: m - 1, val: (dm[j] & 1) ? 0 : best[NC + j * C + m - 1] });
       }
     }
     return res;
@@ -252,7 +260,7 @@ function think(state) {
       cur.push(s);
       if (arrive[o.cell] < 0) { arrive[o.cell] = 1; first[o.cell] = o.act; }
     }
-    const dm = sim.dmask, bm = sim.bmask, bb = sim.boxBreak;
+    const dm = dp.dm, bm = sim.bmask, bb = sim.boxBreak;
     for (let k = 1; k < HZ && cur.length; k++) {
       const t = k + 1;
       const bit = 1 << k;
@@ -320,6 +328,8 @@ function think(state) {
       case 'fire': return me.range < 8 ? (me.range < 4 ? 10 : me.range < 6 ? 6 : 2) : 0.5;
       case 'kick': return me.kick ? 0.5 : 6;
       case 'pierce': return me.pierce ? 0.5 : 7;
+      case 'shield': return me.shield ? 0.5 : 14;
+      case 'remote': return me.remote ? 0.5 : 9;
       default: return 1;
     }
   }
@@ -331,6 +341,15 @@ function think(state) {
   const baseBombs = state.bombs.map((b) => ({
     x: b.x, y: b.y, timer: b.timer, range: b.range, pierce: !!b.pierce, slide: b.slide || null,
   }));
+
+  // v4：遥控弹。对手的：余量层假设它马上被引爆；我的：下面评估要不要按 detonate
+  const DELAY = (state.rules && state.rules.remoteDelay) || 4;
+  const press = (mineSide) => baseBombs.map((b, k) => {
+    const o = state.bombs[k];
+    return o.remote && o.timer > DELAY && (o.owner === me.id) === mineSide ? Object.assign({}, b, { timer: mineSide ? DELAY : DELAY + 2 }) : b;
+  });
+  const foeRemote = state.bombs.some((b) => b.remote && b.owner !== me.id && b.timer > DELAY);
+  const baseWary = foeRemote ? press(false) : baseBombs;
 
   // 假设附近敌人这回合就在脚下放炸弹
   const hypoMap = new Map();
@@ -366,7 +385,7 @@ function think(state) {
   function makeSims(selfCell) {
     const S1 = simulate(baseBombs, 0, null, selfCell);
     const D1 = buildDP(S1, me);
-    const b2 = hypo.length ? baseBombs.concat(hypo) : baseBombs;
+    const b2 = hypo.length ? baseWary.concat(hypo) : baseWary;
     const S2 = simulate(b2, SHIFT, null, selfCell);
     const D2 = buildDP(S2, me);
     let S3 = S2, D3 = D2;
@@ -413,7 +432,7 @@ function think(state) {
     bombV[0] = firstOptions(buildDP(SB1, me), SB1, me)[0].val;
     if (bombV[0] === HZ) {
       const hy = hypo.filter((h) => h.y * W + h.x !== i0);
-      const b2 = hy.length ? b1.concat(hy) : b1;
+      const b2 = baseWary.concat([myB], hy);
       const s2 = simulate(b2, SHIFT, null, i0);
       bombV[1] = firstOptions(buildDP(s2, me), s2, me)[0].val;
       if (bombV[1] === HZ) {
@@ -442,10 +461,34 @@ function think(state) {
       const a = statusBase(e);
       if (!a.alive) continue;
       const b = enemyStatus(SB1, e);
-      if (!b.alive) attackScore += e.kick ? 60 : 100;
+      if (!b.alive) attackScore += e.shield ? 30 : e.kick ? 60 : 100;     // v4：有护盾的炸不死，但能逼破盾
       else if (b.free <= 3) attackScore += 25;
       else if (b.free <= 6 && b.free < a.free) attackScore += 12;
       else if (b.free * 2 < a.free) attackScore += 6;
+    }
+  }
+
+  // v4：遥控引爆。按下去自己还有余量时：能困死对手、或让对手只剩一点退路就按；附近没人可困、火线上有箱子就早按早收
+  if (state.bombs.some((b) => b.remote && b.owner === me.id && b.timer > DELAY) && !late(18)) {
+    const mineB = press(true);
+    const SD = simulate(mineB, 0, null, i0);
+    const DPD = buildDP(SD, me);
+    if (firstOptions(DPD, SD, me)[0].val === HZ) {
+      const s2 = simulate(hypo.length ? mineB.concat(hypo) : mineB, 1, null, i0);
+      const ok2 = maxTier < 2 || firstOptions(buildDP(s2, me), s2, me)[0].val === HZ;
+      let lure = false;
+      for (const e of enemies) {
+        if (manh(e) > 12 || late(24)) continue;
+        const a = statusBase(e), b = enemyStatus(SD, e);
+        if (a.alive && !b.alive && (!e.shield || ok2)) return 'detonate';
+        if (ok2 && a.alive && b.free <= 3) return 'detonate';
+        if (state.bombs.some((q) => q.remote && q.owner === me.id && Math.abs(q.x - e.x) + Math.abs(q.y - e.y) <= 4)) lure = true;
+      }
+      if (ok2 && !lure) {
+        let gain = me.bombsPlaced >= me.bombLimit;
+        for (let i = 0; i < N && !gain; i++) if (grid[i] === 2 && SD.boxBreak[i] <= DELAY) gain = true;
+        if (gain) return 'detonate';
+      }
     }
   }
 
@@ -463,12 +506,12 @@ function think(state) {
       const SK = simulate(bombs2, 0, null, i0);
       const DPK = buildDP(SK, me);
       const mi = Math.max(1, me.moveInterval | 0);
-      const val = (SK.dmask[i0] & 1) ? 0 : DPK.best[N * DPK.C + i0 * DPK.C + (mi - 1)];
+      const val = (DPK.dm[i0] & 1) ? 0 : DPK.best[N * DPK.C + i0 * DPK.C + (mi - 1)];
       let kill = false;
       if (val === HZ) {
         for (const e of enemies) {
           if (manh(e) > 10 || late(22)) continue;
-          if (statusBase(e).alive && !enemyStatus(SK, e).alive) { kill = true; break; }
+          if (!e.shield && statusBase(e).alive && !enemyStatus(SK, e).alive) { kill = true; break; }
         }
       }
       kickOpts.push({ act: DNAME[d], val, kill });
@@ -613,7 +656,7 @@ function think(state) {
       for (const dist of enemyDist) if (dist[i] >= 0 && dist[i] < dE) dE = dist[i];
       if (dE <= 4) extra += 2.5 - dE * 0.4;
     }
-    if (tick >= 400 && Math.abs(x - 7) <= 2 && Math.abs(y - 6) <= 1) extra += 5;
+    if (tick >= ((sd && sd.startTick) || 720) - 80 && Math.abs(x - 7) <= 2 && Math.abs(y - 6) <= 1) extra += 5;
     if (risky) extra *= 0.3;
     v += extra;
     if (v <= 0) continue;

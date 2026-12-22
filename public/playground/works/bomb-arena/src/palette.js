@@ -8,4 +8,6 @@ export const ITEM_STYLE = {
   speed: { bg: '#37b24d', hi: '#b2f2bb', glow: '#69db7c', label: '速度 +1' },
   kick: { bg: '#1098ad', hi: '#99e9f2', glow: '#3bc9db', label: '踢脚' },
   pierce: { bg: '#ae3ec9', hi: '#eebefa', glow: '#da77f2', label: '穿透火' },
+  shield: { bg: '#1c7ed6', hi: '#d0ebff', glow: '#74c0fc', label: '护盾' },
+  remote: { bg: '#e03131', hi: '#ffc9c9', glow: '#ff6b6b', label: '遥控引爆' },
 };

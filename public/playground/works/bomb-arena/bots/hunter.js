@@ -52,7 +52,9 @@ function analyze(s, extraBombs) {
     return out;
   });
   // 连锁：被别的炸弹火焰扫到的炸弹，提前到那颗的爆炸时间
-  const t = bombs.map((b) => b.timer);
+  // 对手的遥控弹随时可能被引爆：按「现在就按」估计
+  const quick = s.rules.remoteDelay || 4;
+  const t = bombs.map((b) => (b.remote && b.owner !== s.me ? Math.min(b.timer, quick + 2) : b.timer));
   for (let changed = true; changed;) {
     changed = false;
     blast.forEach((tiles, i) => {
@@ -66,7 +68,8 @@ function analyze(s, extraBombs) {
   blast.forEach((tiles, i) => { for (const c of tiles) danger[c].push([t[i], t[i] + F - 1]); });
   for (const f of s.flames) danger[f.y * W + f.x].push([1, f.timer]);
   for (const n of s.suddenDeath.next) if (n.in >= 1 && n.in <= HORIZON) danger[n.y * W + n.x].push([n.in, Infinity]);
-  const lethal = (i, step) => danger[i].some(([a, b]) => step >= a && step <= b);
+  // guard：破盾后还有几个回合不怕火（缩圈的墙照样压死人）
+  const lethal = (i, step, guard = 0) => danger[i].some(([a, b]) => step >= a && step <= b && (step > guard || b === Infinity));
   const safeFrom = (i, step) => danger[i].every(([, b]) => b < step);
   const passable = (i) => solid[i] === 0 && !bombIdx.has(i);
   return { W, H, solid, bombIdx, blast, danger, lethal, safeFrom, passable };
@@ -85,11 +88,11 @@ function escape(A, p) {
       if (n.t >= HORIZON) return n;
       const t1 = n.t + 1;
       const opts = [];
-      if (!A.lethal(n.i, t1)) opts.push({ i: n.i, nm: n.nm, act: 'stay' });
+      if (!A.lethal(n.i, t1, p.guard)) opts.push({ i: n.i, nm: n.nm, act: 'stay' });
       if (n.nm <= t1) {
         for (const [act, dx, dy] of MOVES) {
           const j = n.i + dx + dy * W;
-          if (A.passable(j) && !A.lethal(j, t1)) opts.push({ i: j, nm: t1 + interval, act });
+          if (A.passable(j) && !A.lethal(j, t1, p.guard)) opts.push({ i: j, nm: t1 + interval, act });
         }
       }
       for (const o of opts) {
@@ -139,7 +142,18 @@ function canBombSafely(s, me) {
 function trapsEnemy(s, me) {
   const A2 = analyze(s, [{ x: me.x, y: me.y, owner: me.id, timer: s.rules.bombFuse, range: me.range, pierce: me.pierce }]);
   const tiles = blastFrom(A2, me.x, me.y, me.range, me.pierce);
-  return s.players.some((e) => e.alive && e.id !== me.id && tiles.includes(e.y * A2.W + e.x) && !escape(A2, e));
+  return s.players.some((e) => e.alive && e.id !== me.id && !e.shield && tiles.includes(e.y * A2.W + e.x) && !escape(A2, e));
+}
+
+// 遥控引爆：现在按下去我还走得掉，并且能困死敌人、或者能炸到箱子（早点爆就能早点再放），就按
+function shouldDetonate(s, me) {
+  const delay = s.rules.remoteDelay || 4;
+  const mine = (b) => b.remote && b.owner === me.id && b.timer > delay;
+  if (!s.bombs.some(mine)) return false;
+  const A2 = analyze({ ...s, bombs: s.bombs.map((b) => (mine(b) ? { ...b, timer: delay } : b)) });
+  if (!escape(A2, { ...me, cooldown: Math.max(1, me.cooldown) })) return false;   // 按的这回合人不动
+  if (s.players.some((e) => e.alive && e.id !== me.id && !escape(A2, e))) return true;
+  return s.bombs.some((b, k) => mine(b) && A2.blast[k].some((i) => A2.solid[i] === 2));
 }
 
 // 踢炸弹：我有踢脚、冷却好了、旁边有颗没在滑的炸弹、它前方空着，就算算踢出去以后它停在哪、能不能困死敌人
@@ -153,9 +167,9 @@ function kickTarget(s, A, me) {
     if (occupied(b.x + dx, b.y + dy)) continue;
     const s2 = { ...s, bombs: s.bombs.map((q) => (q === b ? { ...q, slide: act } : q)) };
     const A2 = analyze(s2);
-    const victims = s.players.filter((e) => e.alive && e.id !== me.id && !escape(A2, e));
+    const victims = s.players.filter((e) => e.alive && e.id !== me.id && !e.shield && !escape(A2, e));
     if (!victims.length) continue;
-    if (!A2.safeFrom(me.y * W + me.x, 1) && !escape(A2, me)) continue;
+    if (!A2.safeFrom(me.y * W + me.x, 1) && !escape(A2, { ...me, cooldown: me.moveInterval })) continue; // 踢的这回合人不动，冷却也重置
     return act;
   }
   return null;
@@ -168,6 +182,9 @@ function decide(s) {
 
   // 1. 能用踢炸弹困死敌人就踢（踢走的往往正是威胁自己的那颗）
   if (CONFIG.kick) { const k = kickTarget(s, A, me); if (k) return k; }
+
+  // 1a. 遥控弹该按就按
+  if (shouldDetonate(s, me)) return 'detonate';
 
   // 1b. 脚下迟早要着火：先逃
   if (!A.safeFrom(here, 1)) {
@@ -205,7 +222,7 @@ function decide(s) {
     const x = i % W, y = (i / W) | 0;
     let v = 0;
     const it = items.get(i);
-    const useless = it && ((it.type === 'speed' && me.speed >= s.rules.maxSpeed) || (it.type === 'kick' && me.kick) || (it.type === 'pierce' && me.pierce));
+    const useless = it && ((it.type === 'speed' && me.speed >= s.rules.maxSpeed) || (it.type === 'kick' && me.kick) || (it.type === 'pierce' && me.pierce) || (it.type === 'shield' && me.shield) || (it.type === 'remote' && me.remote));
     if (it && !useless) v += CONFIG.itemValue * (it.airdrop ? 1.6 : 1); // 空投的道具火烧不掉，值得专门跑一趟
     // 空投：落点公布了、赶得及（落地时或之前到）就去抢
     const drop = s.airdrop && s.airdrop.next;

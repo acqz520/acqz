@@ -94,6 +94,27 @@ export const SCENARIOS = [
     bombs: [{ x: 1, y: 1, owner: 'A', timer: 9, range: 2 }],
     players: { A: { kick: true } },
   },
+  {
+    id: 'remote', kind: 'kill', title: '遥控弹该按了',
+    tests: '遥控引爆：你的遥控弹封住了死胡同口，B 还在胡同里。返回 detonate，它在第 4 回合爆，B 跑不掉；再等下去就没有这个机会了',
+    rows: ['######.', 'B..X#..', '######A'],
+    bombs: [{ x: 3, y: 1, owner: 'A', timer: 40, range: 4, remote: true }],
+    players: { A: { remote: true } },
+  },
+  {
+    id: 'remote-enemy', kind: 'survive', title: '倒计时被人压短了',
+    tests: '对手引爆遥控弹后，炸弹的 timer 会一下变短：以 state.bombs 里当前的 timer 为准，别按放下的时间自己数。这回合就要离开火线',
+    rows: ['##.##', 'X.A..', '#####'],
+    bombs: [{ x: 0, y: 1, owner: 'B', timer: 1, range: 4, remote: true }],
+    players: { B: { x: 0, y: 0, alive: false } },
+  },
+  {
+    id: 'guard', kind: 'survive', title: '趁破盾无敌赶紧走',
+    tests: '破盾后的 guard 只剩 4 回合不怕火，而脚下和上面一格的火还要烧 5 回合：这回合就踩着火往上走，4 回合后正好走到没火的那格；晚一回合或走错方向，无敌结束时还在火里',
+    rows: ['###.#', '###.#', '#..A#', '#####'],
+    flames: [{ x: 3, y: 2, timer: 5 }, { x: 3, y: 1, timer: 5 }, { x: 2, y: 2, timer: 5 }, { x: 1, y: 2, timer: 5 }],
+    players: { A: { guard: 4 } },
+  },
 ];
 
 // 把一道情景题摆成一局真实的比赛状态。返回 { g, me }
@@ -129,7 +150,7 @@ export function buildScenario(def) {
   const off = def.full ? 0 : 1;
   for (const b of def.bombs || []) {
     const owner = SEAT[b.owner] ?? -1;
-    g.bombs.push({ id: g.nextBombId++, x: b.x + off, y: b.y + off, owner, timer: b.timer, range: b.range, pierce: !!b.pierce, slide: b.slide || null });
+    g.bombs.push({ id: g.nextBombId++, x: b.x + off, y: b.y + off, owner, timer: b.timer, range: b.range, pierce: !!b.pierce, remote: !!b.remote, slide: b.slide || null });
     const o = g.players.find((p) => p.id === owner);
     if (o) o.bombsPlaced++;
   }

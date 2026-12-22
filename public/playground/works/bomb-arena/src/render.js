@@ -255,10 +255,10 @@ function drawItem(ctx, type, x, y, T, t) {
     ctx.bezierCurveTo(cx - ir * 0.45, cy + ir * 0.55, cx - ir * 0.55, cy, cx - ir * 0.12, cy - ir * 0.25);
     ctx.quadraticCurveTo(cx - ir * 0.05, cy, cx, cy - ir * 0.62);
     ctx.fill();
-  } else if (type === 'kick' || type === 'pierce') {
+  } else if (type === 'kick' || type === 'pierce' || type === 'shield' || type === 'remote') {
     ctx.font = `${Math.round(ir * 1.05)}px "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif`;
     ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(type === 'kick' ? '🦶' : '⚡', cx, cy + ir * 0.06);
+    ctx.fillText({ kick: '🦶', pierce: '⚡', shield: '🛡️', remote: '📡' }[type], cx, cy + ir * 0.06);
   } else {
     ctx.beginPath();
     ctx.moveTo(cx + ir * 0.12, cy - ir * 0.62); ctx.lineTo(cx - ir * 0.38, cy + ir * 0.08); ctx.lineTo(cx - ir * 0.02, cy + ir * 0.08);
@@ -313,7 +313,7 @@ function drawFlames(ctx, g, T, now) {
 // ---------------- 炸弹 ----------------
 function drawBomb(ctx, b, T, now, fx) {
   const cx = (b.x + 0.5) * T, base = (b.y + 0.86) * T;
-  const left = b.timer / RULES.bombFuse, urgency = 1 - left;
+  const left = Math.min(1, b.timer / RULES.bombFuse), urgency = 1 - left;
   const freq = 150 - urgency * 115;
   const wob = Math.sin(now / freq);
   const r = T * 0.32 * (1 + 0.06 * wob + (b.timer < 8 ? 0.06 : 0));
@@ -377,6 +377,12 @@ function drawBomber(ctx, p, pos, T, now, o) {
   // 影子
   ctx.fillStyle = 'rgba(0,0,0,.32)';
   ctx.beginPath(); ctx.ellipse(cx, foot - T * 0.02, r * 0.9 * (1 - hop / T * 0.8), r * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+  // 护盾（蓝圈）、破盾后的无敌（金圈闪烁）
+  if (p.shield || p.guard > 0) {
+    ctx.strokeStyle = p.shield ? '#74c0fc' : '#ffd43b'; ctx.globalAlpha = p.shield ? 0.8 : 0.5 + 0.4 * Math.sin(now / 40); ctx.lineWidth = Math.max(2, T * 0.06);
+    ctx.beginPath(); ctx.arc(cx, foot - T * 0.4, T * 0.52, 0, Math.PI * 2); ctx.stroke();
+    ctx.globalAlpha = 1;
+  }
   // 被选中：脚下光圈
   if (o.focus) {
     const a = 0.6 + 0.4 * Math.sin(now / 120);

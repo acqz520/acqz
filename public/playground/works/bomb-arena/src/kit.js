@@ -165,7 +165,7 @@ export async function runKit(makeBot, code, { opponents, games = 6, ffaGames = 4
 // 墙 #，箱子 +，空地 .，炸弹 o（正在滑的写 > < ^ v），火 *，道具小写字母，玩家：你是 @，别人是座位号。下面列出炸弹细节。
 export function drawBoard(g, mySeat, names = []) {
   const W = g.width, H = g.height, rows = [];
-  const itemCh = { bomb: 'b', fire: 'f', speed: 's', kick: 'k', pierce: 'p' };
+  const itemCh = { bomb: 'b', fire: 'f', speed: 's', kick: 'k', pierce: 'p', shield: 'h', remote: 'r' };
   const slideCh = { right: '>', left: '<', up: '^', down: 'v' };
   for (let y = 0; y < H; y++) {
     let r = '';
@@ -186,9 +186,9 @@ export function drawBoard(g, mySeat, names = []) {
   for (const p of g.players) {
     if (!p.alive) continue;
     const who = p.id === mySeat ? '@ 你' : `${p.id} ${names[p.id] || ''}`.trim();
-    lines.push(`${who}：(${p.x},${p.y}) 冷却 ${p.cooldown} 速度 ${p.speed} 火力 ${p.range} 炸弹 ${p.bombsPlaced}/${p.bombLimit}${p.kick ? ' 踢脚' : ''}${p.pierce ? ' 穿透' : ''}`);
+    lines.push(`${who}：(${p.x},${p.y}) 冷却 ${p.cooldown} 速度 ${p.speed} 火力 ${p.range} 炸弹 ${p.bombsPlaced}/${p.bombLimit}${p.kick ? ' 踢脚' : ''}${p.pierce ? ' 穿透' : ''}${p.shield ? ' 护盾' : ''}${p.remote ? ' 遥控' : ''}${p.guard ? ` 不怕火还剩 ${p.guard} 回合` : ''}`);
   }
-  for (const b of g.bombs) lines.push(`炸弹 (${b.x},${b.y})：${b.owner < 0 ? '炸弹雨' : b.owner === mySeat ? '你的' : '座位 ' + b.owner + ' 的'}，timer ${b.timer}，range ${b.range}${b.pierce ? '，穿透' : ''}${b.slide ? '，正往 ' + b.slide + ' 滑' : ''}`);
+  for (const b of g.bombs) lines.push(`炸弹 (${b.x},${b.y})：${b.owner < 0 ? '炸弹雨' : b.owner === mySeat ? '你的' : '座位 ' + b.owner + ' 的'}，timer ${b.timer}，range ${b.range}${b.pierce ? '，穿透' : ''}${b.remote ? '，遥控' : ''}${b.slide ? '，正往 ' + b.slide + ' 滑' : ''}`);
   const fl = [];
   for (let i = 0; i < W * H; i++) if (g.flames[i] > 0) fl.push(`(${i % W},${(i / W) | 0})=${g.flames[i]}`);
   if (fl.length) lines.push('火焰剩余回合：' + fl.join(' '));

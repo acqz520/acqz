@@ -1,5 +1,5 @@
-// 冠军 bot：第一轮评测（2026-12-14，规则 v2）里 Claude Opus 5.5 反馈迭代档第 1 份，评分前二。原样收录，只加了这两行说明；
-// 出处 entrants/feedback/claude-opus-5.5/1.js，成绩见 reports/round1-2026-12-14.md。命令行试跑和正式评测不拿它当参照。
+// 冠军 bot：第一轮评测（2026-12-14，规则 v2）里 Claude Opus 5.5 反馈迭代档第 1 份，评分前二。在原稿上做了 v4 适配（见「v4：」注释：护盾、遥控引爆、缩圈时间）；
+// 原稿 entrants/feedback/claude-opus-5.5/1.js，成绩见 reports/round1-2026-12-14.md。命令行试跑和正式评测不拿它当参照。
 // 炸弹擂台 bot：ChainHunter v4
 // 策略：
 // 1. 危险图：按连锁规则算每颗炸弹的实际爆炸回合。滑动/被踢的炸弹按「每回合一格」算出随时间变化的位置，
@@ -56,7 +56,12 @@ function think(state) {
     }
   }
   const rainPhase = !!(sd && sd.rainStartTick && state.tick >= sd.rainStartTick - 10);
-  const lateGame = rainPhase || state.tick > 440;
+  const sdT = (sd && sd.startTick) || 720;                    // v4：几个时间点按缩圈开始的回合推算
+  const lateGame = rainPhase || state.tick > sdT - 40;
+  const DELAY = (state.rules && state.rules.remoteDelay) || 4;
+  const myGuard = me.guard || 0;
+  const isMineRemote = (b) => b.remote && b.owner === me.id && b.timer > DELAY;
+  const foeRemote = state.bombs.some((b) => b.remote && b.owner !== me.id && b.timer > DELAY);
 
   const alive = state.players.filter((p) => p.alive);
   const enemies = alive.filter((p) => p.id !== me.id);
@@ -81,13 +86,16 @@ function think(state) {
 
   // ---------- 炸弹列表（含滑动/踢出路径） ----------
   // kicks: [[bombIndex, dir, startTick], ...]
-  function makeBombs(myCell, kicks) {
+  // press：'foe' 假设对手这回合引爆遥控弹，'me' 假设我这回合引爆
+  function makeBombs(myCell, kicks, press) {
     const pl = new Uint8Array(N);
     for (const c of enemyCells) pl[c] = 1;
     pl[myCell] = 1;
     const km = new Map();
     for (const k of kicks) km.set(k[0], k);
-    return state.bombs.map((b, i) => {
+    return state.bombs.map((b0, i) => {
+      let b = b0;
+      if (b0.remote && b0.timer > DELAY && ((press === 'foe' && b0.owner !== me.id) || (press === 'me' && b0.owner === me.id))) b = { ...b0, timer: DELAY };
       const c0 = b.y * W + b.x;
       let dir = null, s = 1;
       const kk = km.get(i);
@@ -216,7 +224,8 @@ function think(state) {
   }
 
   // ---------- 生存 BFS（复用缓冲区） ----------
-  function bfs(sc, start, t0, r0, mv) {
+  // guard：前 guard 个回合不怕火（破盾后的无敌），缩圈的墙照样算
+  function bfs(sc, start, t0, r0, mv, guard = 0) {
     const H = sc.H, dl = sc.deadly, bu = sc.blockUntil, sf = sc.safeFrom;
     if (!BUF_A || BUF_A.length !== N) {
       BUF_A = new Int32Array(N).fill(BIG);
@@ -231,7 +240,7 @@ function think(state) {
       const nl = [];
       for (const c of list) {
         const r = cur[c];
-        if (!dl[base + c] && fallT[c] > t1) {
+        if ((t1 <= guard || !dl[base + c]) && fallT[c] > t1) {
           if (nxt[c] === BIG) nl.push(c);
           if (r < nxt[c]) nxt[c] = r;
         }
@@ -240,7 +249,7 @@ function think(state) {
           for (let d = 0; d < 4; d++) {
             const m = c + OFF[d];
             if (m < 0 || m >= N) continue;
-            if (wall[m] || box[m] || bu[m] >= t1 || fallT[m] <= t1 || dl[base + m]) continue;
+            if (wall[m] || box[m] || bu[m] >= t1 || fallT[m] <= t1 || (t1 > guard && dl[base + m])) continue;
             if (nxt[m] === BIG) nl.push(m);
             if (rr < nxt[m]) nxt[m] = rr;
           }
@@ -278,15 +287,15 @@ function think(state) {
   const validBomb = canBomb && !origBomb[myC];
 
   const cache = new Map();
-  function scen(myCell, kicks, hypOn, mine, extra) {
-    hypOn = hypOn && hyp.length > 0;
+  function scen(myCell, kicks, hypOn, mine, extra, press) {
+    hypOn = hypOn && (hyp.length > 0 || foeRemote);
     const mc = hasSlide || kicks.length ? myCell : myC;
     let kk = '';
     for (const k of kicks) kk += k[0] + ',' + k[1] + ',' + k[2] + ';';
-    const key = mc + '|' + kk + '|' + (hypOn ? 1 : 0) + (mine ? 1 : 0) + '|' + (extra ? extra.key : '');
+    const key = mc + '|' + kk + '|' + (hypOn ? 1 : 0) + (mine ? 1 : 0) + '|' + (extra ? extra.key : '') + '|' + (press || '');
     let s = cache.get(key);
     if (s) return s;
-    let bombs = makeBombs(mc, kicks);
+    let bombs = makeBombs(mc, kicks, press || (hypOn ? 'foe' : null));
     if (hypOn) bombs = bombs.concat(hyp);
     if (mine) bombs.push(myBomb);
     if (extra) bombs.push(extra.bomb);
@@ -373,31 +382,31 @@ function think(state) {
   const BOMB = { name: 'bomb', kind: 'bomb', cell: myC };
 
   function evalA(act, mode) {
-    const hypOn = !!mode.hyp && hyp.length > 0;
+    const hypOn = !!mode.hyp && (hyp.length > 0 || foeRemote);
     const extra = mode.extra || null;
     const kicks = mode.kicks || NOK;
     if (act.kind === 'move') {
       const m = act.cell;
       if ((hypOn && hypAt[m]) || (extra && extra.c === m)) return evalA(STAY, mode);
       const sc = scen(m, kicks, hypOn, false, extra);
-      if (sc.deadly[N + m]) return FAIL;
-      return bfs(sc, m, 1, 1 + mi, mi);
+      if (sc.deadly[N + m] && myGuard < 1) return FAIL;
+      return bfs(sc, m, 1, 1 + mi, mi, myGuard);
     }
     if (act.kind === 'kick') {
       const sc = scen(myC, [[act.kickIdx, act.kickDir, 1]].concat(kicks), hypOn, false, extra);
-      if (sc.deadly[N + myC]) return FAIL;
-      return bfs(sc, myC, 1, 1 + mi, mi);
+      if (sc.deadly[N + myC] && myGuard < 1) return FAIL;
+      return bfs(sc, myC, 1, 1 + mi, mi, myGuard);
     }
-    const sc = scen(myC, kicks, hypOn, act.kind === 'bomb', extra);
-    if (sc.deadly[N + myC]) return FAIL;
-    return bfs(sc, myC, 1, Math.max(cd + 1, 2), mi);
+    const sc = scen(myC, kicks, hypOn, act.kind === 'bomb', extra, act.kind === 'detonate' ? 'me' : null);
+    if (sc.deadly[N + myC] && myGuard < 1) return FAIL;
+    return bfs(sc, myC, 1, Math.max(cd + 1, 2), mi, myGuard);
   }
 
   function rate(a) {
     a.r0 = evalA(a, {});
     a.safeAt = a.r0.safeAt;
     if (!a.r0.ok) { a.tier = 0; a.flex = 0; a.r1 = FAIL; return; }
-    const r1 = hyp.length ? evalA(a, { hyp: true }) : a.r0;
+    const r1 = hyp.length || foeRemote ? evalA(a, { hyp: true }) : a.r0;
     let ok2 = r1.ok, fl = r1.flex;
     if (ok2 && a.kind !== 'kick') {
       for (const th of kickNow) {
@@ -433,7 +442,8 @@ function think(state) {
   else { BOMB.r0 = FAIL; BOMB.r1 = FAIL; BOMB.tier = 0; BOMB.flex = 0; BOMB.safeAt = BIG; }
 
   // ---------- 辅助 ----------
-  function boxesFrom(c) {
+  // all：不管箱子是不是已经会被场上的炸弹炸掉，都算（算引爆收益用）
+  function boxesFrom(c, all) {
     const x0 = c % W, y0 = (c / W) | 0;
     let n = 0;
     for (let d = 0; d < 4; d++) {
@@ -444,7 +454,7 @@ function think(state) {
         if (wall[c2]) break;
         if (sc0.blockUntil[c2] > 0) break;
         if (box[c2]) {
-          if (!sc0.boxGone.has(c2)) n++;
+          if (all || !sc0.boxGone.has(c2)) n++;
           if (!me.pierce) break;
         }
       }
@@ -483,6 +493,8 @@ function think(state) {
       case 'fire': return me.range < 8 ? (me.range < 4 ? 11 : 6) : 0;
       case 'kick': return me.kick ? 0 : 8;
       case 'pierce': return me.pierce ? 0 : 7;
+      case 'shield': return me.shield ? 0 : 14;
+      case 'remote': return me.remote ? 0 : 9;
     }
     return 0;
   }
@@ -493,11 +505,32 @@ function think(state) {
   );
   const beforeOk = new Map();
   const enemyBefore = (e) => {
-    if (!beforeOk.has(e.id)) beforeOk.set(e.id, bfs(sc0, e.y * W + e.x, 0, e.cooldown + 1, e.moveInterval).ok);
+    if (!beforeOk.has(e.id)) beforeOk.set(e.id, bfs(sc0, e.y * W + e.x, 0, e.cooldown + 1, e.moveInterval, e.guard || 0).ok);
     return beforeOk.get(e.id);
   };
 
   let pressure = false, attackLine = false, minAfterFlex = BIG;
+  // v4：遥控引爆。按下去我自己还走得掉时：能困死没护盾的对手就按；能逼破护盾、或只剩一点退路也按；
+  // 附近没人可困、火线上有箱子就早按早收，腾出炸弹名额
+  if (state.bombs.some(isMineRemote) && !late(20)) {
+    const DET = { name: 'detonate', kind: 'detonate', cell: myC };
+    rate(DET);
+    if (DET.tier >= Math.max(1, Math.min(2, bestTier))) {
+      const scD = scen(myC, NOK, false, false, null, 'me');
+      let lure = false;
+      for (const e of nearEnemies) {
+        const after = bfs(scD, e.y * W + e.x, 0, e.cooldown + 1, e.moveInterval, e.guard || 0);
+        if (enemyBefore(e) && !after.ok) return 'detonate';
+        if (enemyBefore(e) && after.flex <= 2) return 'detonate';
+        if (state.bombs.some((b) => isMineRemote(b) && Math.abs(b.x - e.x) + Math.abs(b.y - e.y) <= 4)) lure = true;
+      }
+      let gain = 0;
+      state.bombs.forEach((b) => { if (isMineRemote(b)) gain += boxesFrom(b.y * W + b.x, true); });
+      if (!lure && gain > 0) return 'detonate';
+      if (me.bombsPlaced >= me.bombLimit && !lure) return 'detonate';
+    }
+  }
+
   if (!late(25)) {
     let killKick = null;
     for (const a of acts) {
@@ -505,7 +538,7 @@ function think(state) {
       const sc = scen(myC, [[a.kickIdx, a.kickDir, 1]], false, false, null);
       for (const e of nearEnemies) {
         if (!enemyBefore(e)) continue;
-        if (!bfs(sc, e.y * W + e.x, 0, e.cooldown + 1, e.moveInterval).ok) {
+        if (!e.shield && !bfs(sc, e.y * W + e.x, 0, e.cooldown + 1, e.moveInterval, e.guard || 0).ok) {
           if (!killKick || a.tier > killKick.tier) killKick = a;
         }
       }
@@ -517,8 +550,8 @@ function think(state) {
         const ec = e.y * W + e.x;
         if (hitsCell(myC, ec)) attackLine = true;
         const before = enemyBefore(e);
-        const after = bfs(scB, ec, 0, e.cooldown + 1, e.moveInterval);
-        if (before && !after.ok) killBomb = true;
+        const after = bfs(scB, ec, 0, e.cooldown + 1, e.moveInterval, e.guard || 0);
+        if (before && !after.ok && !e.shield) killBomb = true;
         if (before && after.flex <= 2) pressure = true;
         if (after.flex < minAfterFlex) minAfterFlex = after.flex;
       }
@@ -627,9 +660,9 @@ function think(state) {
       for (const e of enemies) md = Math.min(md, Math.abs(e.x - x) + Math.abs(e.y - y));
       v += huntW * Math.max(0, 12 - md) * 0.25;
     }
-    if (state.tick > 380) {
+    if (state.tick > sdT - 100) {
       const cm = Math.abs(x - 7) + Math.abs(y - 6);
-      v += Math.max(0, 8 - cm) * (state.tick > 450 ? 1.2 : 0.4);
+      v += Math.max(0, 8 - cm) * (state.tick > sdT - 30 ? 1.2 : 0.4);
     }
     if (lateGame) {
       // 后期偏好十字路口：开放邻居多的格子；不在未来火线上的格子更好

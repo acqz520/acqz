@@ -3,7 +3,7 @@
 // 规则改了，要同步改 BOT_SPEC.md 里的「每回合怎么结算」，bot 是照那份文档写的。
 
 export const RULES = Object.freeze({
-  version: 3,            // 规则版本：bot 规格 BOT_SPEC.md 和评测成绩都按版本号对应（v3：地图布局随机、空投落点随机、缩圈推迟到 720）
+  version: 4,            // 规则版本：bot 规格 BOT_SPEC.md 和评测成绩都按版本号对应（v4：加护盾和遥控引爆；v3：地图布局随机、空投落点随机、缩圈推迟到 720）
   width: 15,
   height: 13,
   bombFuse: 24,          // 放下后第 24 个回合爆炸
@@ -14,12 +14,15 @@ export const RULES = Object.freeze({
   moveInterval: [4, 3, 2], // 速度等级 0/1/2：走一格之后要隔几个回合才能再走
   boxDensity: [0.55, 0.8], // 箱子密度：每张图在这个范围里随机
   itemChance: 0.5,
-  itemWeights: [['bomb', 4], ['fire', 4], ['speed', 2], ['kick', 1.5], ['pierce', 1]],
+  itemWeights: [['bomb', 4], ['fire', 4], ['speed', 2], ['kick', 1.5], ['pierce', 1], ['shield', 2]], // 遥控（remote）只从空投来
   // 踢脚（kick）：走向相邻的炸弹时把它踢出去，炸弹每回合滑一格直到被挡住。穿透（pierce）：之后放的炸弹火焰穿过箱子。
+  guardTicks: 10,        // 护盾（shield，最多一层）：被火烧到时破掉、人不死，从那一回合起 10 个回合不怕火；挡不住缩圈的墙
+  remoteFuse: 48,        // 遥控（remote）：之后放的炸弹是遥控弹，引信 48 回合；动作 detonate 让自己所有遥控弹的倒计时
+  remoteDelay: 4,        //   压到 4，也就是从按下那回合数起第 4 回合爆（那回合算第 1 回合），给对手留一点反应时间
   airdropStart: 120,     // 空投：第 120 回合起每 70 回合空投一个道具，提前 40 回合公布落点；缩圈开始后停止
   airdropEvery: 70,      // 落点全图随机，但一定是有人走得到的空地（见 planAirdrop）
   airdropWarn: 40,
-  airdropItems: [['kick', 1], ['pierce', 1], ['bomb', 1], ['fire', 1]],
+  airdropItems: [['kick', 1], ['pierce', 1], ['bomb', 1], ['fire', 1], ['shield', 1.5], ['remote', 1.5]],
   suddenDeathTick: 720,  // 从第 720 回合起缩圈：每 8 回合从外往里落一组（四向对称的）墙
   suddenDeathEvery: 8,
   shrinkRings: 4,        // 只缩外面 4 圈，中间留一块 5×3 的决战区
@@ -29,15 +32,15 @@ export const RULES = Object.freeze({
   maxTicks: 1600,
 });
 
-export const ACTIONS = ['stay', 'up', 'down', 'left', 'right', 'bomb'];
+export const ACTIONS = ['stay', 'up', 'down', 'left', 'right', 'bomb', 'detonate'];
 export const DIRS = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
 export const FLOOR = 0, WALL = 1, BOX = 2;
 // 四个出生角，座位号 = 玩家 id。两人对战用 0 和 3（对角）。
 export const SPAWNS = [[1, 1], [RULES.width - 2, 1], [1, RULES.height - 2], [RULES.width - 2, RULES.height - 2]];
 export const SEAT_ORDER = [0, 3, 1, 2];
 
-const CODE = { stay: 's', up: 'u', down: 'd', left: 'l', right: 'r', bomb: 'b' };
-const UNCODE = { s: 'stay', u: 'up', d: 'down', l: 'left', r: 'right', b: 'bomb' };
+const CODE = { stay: 's', up: 'u', down: 'd', left: 'l', right: 'r', bomb: 'b', detonate: 'x' };
+const UNCODE = { s: 'stay', u: 'up', d: 'down', l: 'left', r: 'right', b: 'bomb', x: 'detonate' };
 
 export function hashSeed(seed) {
   let h = 2166136261;
@@ -203,6 +206,7 @@ export function createGame({ seed = 'arena', seats = [true, true, true, true], m
     players.push({
       id, x, y, alive: true,
       bombLimit: RULES.startBombs, bombsPlaced: 0, range: RULES.startRange, speed: 0, cooldown: 0, kick: false, pierce: false,
+      shield: false, guard: 0, remote: false, // guard：破盾后还有几个回合不怕火
       kills: 0, suicide: false, deathTick: null, deathCause: null, killedBy: null,
       lastAction: 'stay', dir: 'down',
     });
@@ -211,7 +215,7 @@ export function createGame({ seed = 'arena', seats = [true, true, true, true], m
     seed: String(seed), tick: 0, width: W, height: H,
     mapName: style, rock, // rock：开局就有的墙（画面用来区分石墙和缩圈落下的砖）
     tiles, hidden, items: new Array(W * H).fill(null), armored: new Uint8Array(W * H), // armored：空投的道具，火烧不掉
-    bombs: [], flames: new Uint8Array(W * H), flameOwner: new Int8Array(W * H).fill(-1),
+    bombs: [], flames: new Uint8Array(W * H), flameOwner: new Int8Array(W * H).fill(-1), flameBy: new Int8Array(W * H).fill(-1), // flameOwner：烧到这格的炸弹是谁的；flameBy：那次连锁是谁的炸弹起的头
     players, shrink: shrinkOrder(W, H, RULES.shrinkRings, tiles), shrinkDone: 0,
     over: false, winner: null, nextBombId: 1, airdrop: null,
   };
@@ -235,6 +239,13 @@ function kill(g, p, cause, by, ev) {
   ev.push({ type: 'death', id: p.id, x: p.x, y: p.y, cause, by });
 }
 
+// 这格的火算谁的：先看连锁是谁起的头，再看炸弹是谁的，都不是别人才算自己炸自己；只跟炸弹雨有关时是 -1
+function flameCredit(g, i, id) {
+  const by = [g.flameBy[i], g.flameOwner[i]];
+  const other = by.find((o) => o >= 0 && o !== id);
+  return other !== undefined ? other : by.includes(id) ? id : -1;
+}
+
 // 推进一个回合。actions[id] 是该座位这回合的动作字符串。返回这回合发生的事件（给画面和音效用）。
 export function step(g, actions) {
   if (g.over) return [];
@@ -243,10 +254,18 @@ export function step(g, actions) {
   const alive = g.players.filter((p) => p.alive);
   for (const p of alive) p.lastAction = normalizeAction(actions ? actions[p.id] : null);
 
+  // 0. 遥控引爆：自己所有遥控弹的倒计时压到 remoteDelay（已经更短的不变），人这回合不动
+  for (const p of alive) {
+    if (p.lastAction !== 'detonate') continue;
+    const mine = g.bombs.filter((b) => b.owner === p.id && b.remote && b.timer > RULES.remoteDelay);
+    for (const b of mine) b.timer = RULES.remoteDelay;
+    if (mine.length) ev.push({ type: 'detonate', id: p.id, x: p.x, y: p.y, bombs: mine.map((b) => [b.x, b.y]) });
+  }
+
   // 1. 放炸弹（按座位号顺序；脚下已有炸弹或已到上限则无效）
   for (const p of alive) {
     if (p.lastAction !== 'bomb' || p.bombsPlaced >= p.bombLimit || bombAt(g, p.x, p.y)) continue;
-    g.bombs.push({ id: g.nextBombId++, x: p.x, y: p.y, owner: p.id, timer: RULES.bombFuse, range: p.range, pierce: p.pierce, slide: null });
+    g.bombs.push({ id: g.nextBombId++, x: p.x, y: p.y, owner: p.id, timer: p.remote ? RULES.remoteFuse : RULES.bombFuse, range: p.range, pierce: p.pierce, remote: p.remote, slide: null });
     p.bombsPlaced++;
     ev.push({ type: 'bomb', x: p.x, y: p.y, owner: p.id });
   }
@@ -285,6 +304,7 @@ export function step(g, actions) {
   // 3. 炸弹倒计时，到 0 的爆炸；火焰碰到别的炸弹会把它当场引爆（连锁）
   for (const b of g.bombs) b.timer--;
   const queue = g.bombs.filter((b) => b.timer <= 0);
+  const starter = new Map(queue.map((b) => [b, b.owner])); // 每颗炸弹是被谁起头引爆的
   const exploded = new Set(), boxes = new Set();
   while (queue.length) {
     const b = queue.shift();
@@ -293,7 +313,7 @@ export function step(g, actions) {
     const owner = g.players.find((p) => p.id === b.owner);
     if (owner) owner.bombsPlaced--;
     const lit = [[b.x, b.y]];
-    const ignite = (x, y) => { const i = y * W + x; g.flames[i] = RULES.flameTicks; g.flameOwner[i] = b.owner; if (!g.armored[i]) g.items[i] = null; };
+    const ignite = (x, y) => { const i = y * W + x; g.flames[i] = RULES.flameTicks; g.flameOwner[i] = b.owner; g.flameBy[i] = starter.get(b); if (!g.armored[i]) g.items[i] = null; };
     ignite(b.x, b.y);
     for (const [dx, dy] of Object.values(DIRS)) {
       for (let k = 1; k <= b.range; k++) {
@@ -302,7 +322,7 @@ export function step(g, actions) {
         ignite(x, y); lit.push([x, y]);
         if (g.tiles[i] === BOX) { boxes.add(i); if (b.pierce) continue; break; }   // 箱子挡住火焰（穿透炸弹不挡），本回合结束时才消失
         const other = bombAt(g, x, y);
-        if (other && !exploded.has(other)) { queue.push(other); break; } // 火焰停在被引爆的炸弹上
+        if (other && !exploded.has(other)) { if (!starter.has(other)) starter.set(other, starter.get(b)); queue.push(other); break; } // 火焰停在被引爆的炸弹上
       }
     }
     ev.push({ type: 'explode', x: b.x, y: b.y, owner: b.owner, tiles: lit });
@@ -319,7 +339,7 @@ export function step(g, actions) {
   if (sd >= 0 && sd % RULES.suddenDeathEvery === 0 && g.shrinkDone < g.shrink.length) {
     for (const i of g.shrink[g.shrinkDone++]) {
       const x = i % W, y = (i / W) | 0;
-      g.tiles[i] = WALL; g.items[i] = null; g.armored[i] = 0; g.hidden[i] = null; g.flames[i] = 0; g.flameOwner[i] = -1;
+      g.tiles[i] = WALL; g.items[i] = null; g.armored[i] = 0; g.hidden[i] = null; g.flames[i] = 0; g.flameOwner[i] = -1; g.flameBy[i] = -1;
       const b = bombAt(g, x, y);
       if (b) { g.bombs = g.bombs.filter((q) => q !== b); const o = g.players.find((p) => p.id === b.owner); if (o) o.bombsPlaced--; }
       ev.push({ type: 'wall', x, y });
@@ -335,7 +355,7 @@ export function step(g, actions) {
     if (free.length) {
       const rng = mulberry32(hashSeed(g.seed) ^ Math.imul(g.tick, 2654435761));
       const i = free[Math.floor(rng() * free.length)];
-      g.bombs.push({ id: g.nextBombId++, x: i % W, y: (i / W) | 0, owner: -1, timer: RULES.rainFuse, range: RULES.rainRange, pierce: false, slide: null });
+      g.bombs.push({ id: g.nextBombId++, x: i % W, y: (i / W) | 0, owner: -1, timer: RULES.rainFuse, range: RULES.rainRange, pierce: false, remote: false, slide: null });
       ev.push({ type: 'rain', x: i % W, y: (i / W) | 0 });
     }
   }
@@ -350,10 +370,12 @@ export function step(g, actions) {
     }
   }
 
-  // 5. 站在火里的人出局（击杀算给最后点燃这格的炸弹的主人）
+  // 5. 站在火里的人出局（击杀归属见 flameCredit）；有护盾的破盾不死，接着 guardTicks 回合（含这回合）不怕火
   for (const p of alive) {
     const i = p.y * W + p.x;
-    if (p.alive && g.flames[i] > 0) kill(g, p, 'flame', g.flameOwner[i], ev);
+    if (!p.alive || g.flames[i] === 0 || p.guard > 0) continue;
+    if (p.shield) { p.shield = false; p.guard = RULES.guardTicks; ev.push({ type: 'shield', id: p.id, x: p.x, y: p.y, by: flameCredit(g, i, p.id) }); continue; }
+    kill(g, p, 'flame', flameCredit(g, i, p.id), ev);
   }
 
   // 6. 捡道具（同一格站了几个人，每人都拿到）
@@ -367,17 +389,19 @@ export function step(g, actions) {
     else if (it === 'speed') p.speed = Math.min(RULES.maxSpeed, p.speed + 1);
     else if (it === 'kick') p.kick = true;
     else if (it === 'pierce') p.pierce = true;
+    else if (it === 'shield') p.shield = true;
+    else if (it === 'remote') p.remote = true;
     taken.add(i);
     ev.push({ type: 'pickup', id: p.id, item: it, x: p.x, y: p.y });
   }
   for (const i of taken) { g.items[i] = null; g.armored[i] = 0; }
 
-  // 7. 火焰减一、移动冷却减一
-  for (let i = 0; i < g.flames.length; i++) if (g.flames[i] > 0 && --g.flames[i] === 0) g.flameOwner[i] = -1;
-  for (const p of g.players) if (p.cooldown > 0) p.cooldown--;
+  // 7. 火焰减一、移动冷却减一、破盾后的无敌回合减一
+  for (let i = 0; i < g.flames.length; i++) if (g.flames[i] > 0 && --g.flames[i] === 0) { g.flameOwner[i] = -1; g.flameBy[i] = -1; }
+  for (const p of g.players) { if (p.cooldown > 0) p.cooldown--; if (p.guard > 0) p.guard--; }
 
   // 8. 只剩一人（或没人）就结束。最后几个人同归于尽、或到回合上限还有几个人活着：
-  //    击杀多的胜；击杀一样，道具攒得多的胜（炸弹上限 + 火力 + 速度 + 踢脚 + 穿透）；还一样才算平局
+  //    击杀多的胜；击杀一样，道具攒得多的胜（炸弹上限 + 火力 + 速度 + 踢脚 + 穿透 + 护盾 + 遥控）；还一样才算平局
   const left = g.players.filter((p) => p.alive);
   if (left.length <= 1 || g.tick >= RULES.maxTicks) {
     g.over = true;
@@ -394,7 +418,7 @@ export function step(g, actions) {
   return ev;
 }
 
-export const power = (p) => p.bombLimit + p.range + p.speed + (p.kick ? 1 : 0) + (p.pierce ? 1 : 0);
+export const power = (p) => p.bombLimit + p.range + p.speed + (p.kick ? 1 : 0) + (p.pierce ? 1 : 0) + (p.shield ? 1 : 0) + (p.remote ? 1 : 0);
 
 // 名次：冠军第 1（含同归于尽时按击杀判胜的），其余按出局先后，同一回合出局的并列。返回 { [id]: rank }
 export function standings(g) {
@@ -428,9 +452,9 @@ export function botView(g, me) {
     players: g.players.map((p) => ({
       id: p.id, x: p.x, y: p.y, alive: p.alive, bombLimit: p.bombLimit, bombsPlaced: p.bombsPlaced,
       range: p.range, speed: p.speed, cooldown: p.cooldown, moveInterval: RULES.moveInterval[p.speed],
-      kick: p.kick, pierce: p.pierce,
+      kick: p.kick, pierce: p.pierce, shield: p.shield, guard: p.guard, remote: p.remote,
     })),
-    bombs: g.bombs.map((b) => ({ x: b.x, y: b.y, owner: b.owner, timer: b.timer, range: b.range, pierce: !!b.pierce, slide: b.slide || null })),
+    bombs: g.bombs.map((b) => ({ x: b.x, y: b.y, owner: b.owner, timer: b.timer, range: b.range, pierce: !!b.pierce, remote: !!b.remote, slide: b.slide || null })),
     flames, items,
     airdrop: { next: g.airdrop ? { ...g.airdrop, in: g.airdrop.tick - g.tick } : null, ticks: airdropTicks() },
     suddenDeath: { startTick: RULES.suddenDeathTick, every: RULES.suddenDeathEvery, next,

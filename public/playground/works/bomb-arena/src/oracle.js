@@ -18,7 +18,7 @@ export function canSurvive(g, id, { first = null, others = null, horizon = 36, b
   const quiet = !others;
   const key = (h) => {
     const p = me(h, id);
-    return `${h.tick}|${p.x},${p.y},${p.cooldown}|${h.bombs.map((b) => `${b.x},${b.y},${b.slide || ''}`).join(';')}`;
+    return `${h.tick}|${p.x},${p.y},${p.cooldown},${p.shield ? 1 : 0},${p.guard}|${h.bombs.map((b) => `${b.x},${b.y},${b.slide || ''}`).join(';')}`;
   };
   const rec = (h, act) => {
     if (++nodes > budget) throw new Budget();
@@ -51,10 +51,13 @@ export function canSurvive(g, id, { first = null, others = null, horizon = 36, b
   }
 }
 
+// 引爆只在自己有还能提前的遥控弹时才算一个选项，不然它就等于原地不动
+const options = (g, id) => ACTIONS.filter((a) => a !== 'detonate' || g.bombs.some((b) => b.owner === id && b.remote && b.timer > RULES.remoteDelay));
+
 // 这回合哪些动作之后还有活路。返回 { safe: [...], unknown: [...] }
 export function safeActions(g, id, opts = {}) {
   const safe = [], unknown = [];
-  for (const a of ACTIONS) {
+  for (const a of options(g, id)) {
     const r = canSurvive(g, id, { ...opts, first: a });
     if (r) safe.push(a); else if (r === null) unknown.push(a);
   }
@@ -64,7 +67,7 @@ export function safeActions(g, id, opts = {}) {
 // 这回合哪些动作能必杀 victim：动作之后自己还有活路，而 victim 不管怎么走都活不了（其他人原地不动）。
 export function killActions(g, id, victim, { horizon = 36 } = {}) {
   const out = [];
-  for (const a of ACTIONS) {
+  for (const a of options(g, id)) {
     const n = clone(g);
     step(n, { [id]: a });
     if (!me(n, id).alive) continue;

@@ -17,7 +17,7 @@ const CLEAN = params.has('clean');
 const TPS = 15;                 // 1× 时每秒几个回合
 const SPEEDS = [[0.5, '0.5×'], [1, '1×'], [2, '2×'], [4, '4×'], [16, '16×']];
 const STORE_KEY = 'bomb-arena-bots';
-const HUMAN = [{ label: '真人 1（WASD + 空格）', short: '真人 1' }, { label: '真人 2（方向键 + 回车）', short: '真人 2' }];
+const HUMAN = [{ label: '真人 1（WASD + 空格，E 引爆）', short: '真人 1' }, { label: '真人 2（方向键 + 回车，右 Shift 引爆）', short: '真人 2' }];
 
 let speed = 1;
 let muted = false;
@@ -109,10 +109,10 @@ function sfxTone(freqs, dur = 0.08, type = 'square', vol = 0.08, name = 'tone', 
 
 // ---------------- 真人键盘 ----------------
 const SCHEMES = [
-  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', bomb: ['Space'] },
-  { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', bomb: ['Enter', 'NumpadEnter'] },
+  { up: 'KeyW', down: 'KeyS', left: 'KeyA', right: 'KeyD', bomb: ['Space'], fire: ['KeyE'] },
+  { up: 'ArrowUp', down: 'ArrowDown', left: 'ArrowLeft', right: 'ArrowRight', bomb: ['Enter', 'NumpadEnter'], fire: ['ShiftRight'] },
 ];
-const held = [[], []], pend = [{ dir: null, bomb: false }, { dir: null, bomb: false }];
+const held = [[], []], pend = [{ dir: null, bomb: false, fire: false }, { dir: null, bomb: false, fire: false }];
 function humansInPlay() { return S && S.mode === 'live' && !S.game.over && S.cfg.some((c) => c && c.type === 'human'); }
 addEventListener('keydown', (e) => {
   if (e.target.closest && e.target.closest('input,textarea,select')) return;
@@ -122,6 +122,7 @@ addEventListener('keydown', (e) => {
       if (e.code === sc[dir]) { held[s] = held[s].filter((d) => d !== dir).concat(dir); pend[s].dir = dir; used = true; }
     }
     if (sc.bomb.includes(e.code) && !e.repeat) { pend[s].bomb = true; used = true; }
+    if (sc.fire.includes(e.code) && !e.repeat) { pend[s].fire = true; used = true; }
   });
   if (used && humansInPlay()) e.preventDefault();
   if (e.code === 'KeyP' && S && S.mode !== 'preview') togglePause();
@@ -131,6 +132,7 @@ addEventListener('keyup', (e) => {
 });
 addEventListener('blur', () => { held[0] = []; held[1] = []; });
 function humanAction(s, p) {
+  if (pend[s].fire) { pend[s].fire = false; if (p.remote) return 'detonate'; }
   if (pend[s].bomb) { pend[s].bomb = false; return 'bomb'; }
   const dir = held[s][held[s].length - 1] || pend[s].dir;
   if (!dir) return 'stay';
@@ -159,6 +161,8 @@ const VFX = {
   rain: (x, y, now) => { if (R3) R3.rain(x, y, now); },
   airdrop: (x, y, item, now) => (R3 ? R3.airdrop(x, y, item, now) : floatText(S.fx, '空投！', x + 0.5, y, itemColor(item), now, 0.5, 1200)),
   kick: (x, y, dir, now) => (R3 ? R3.kick(x, y, dir, now) : floatText(S.fx, '踢！', x + 0.5, y, '#3bc9db', now, 0.42, 800)),
+  detonate: (e, now) => (R3 ? R3.detonate(e, now) : floatText(S.fx, '引爆！', e.x + 0.5, e.y, '#ff6b6b', now, 0.42, 800)),
+  shieldBreak: (e, now) => (R3 ? R3.shieldBreak(e, now) : floatText(S.fx, '护盾碎了！', e.x + 0.5, e.y, '#74c0fc', now, 0.45, 900)),
   dodge: (p, from, now) => (R3 ? R3.dodge(p, from, now) : floatText(S.fx, '极限闪避！', p.x + 0.5, p.y, '#74c0fc', now + 60, 0.5, 1300)),
   reset: () => { if (R3 && S) R3.reset(S.game, S.names, S.shrinkFx); },
 };
@@ -205,12 +209,12 @@ async function startLive(seed, cfg) {
     if (!r.ok) { showOverlay('error', `${b.name} 加载失败：${r.error}`); return; }
     sess.runners[s] = r;
   }
-  pend.forEach((p) => { p.dir = null; p.bomb = false; });
+  pend.forEach((p) => { p.dir = null; p.bomb = p.fire = false; });
   hideOverlay();
   audio();
   await countdown(sess);
   if (sess !== S || sess.dead) return;
-  pend.forEach((p) => { p.dir = null; p.bomb = false; });
+  pend.forEach((p) => { p.dir = null; p.bomb = p.fire = false; });
   sess.paused = false;
   syncButtons();
   run();
@@ -326,6 +330,13 @@ function handleEvents(sess, ev, before) {
       sess.shrinkFx.set(e.y * g.width + e.x, now);
       VFX.wallLand(e.x, e.y, now);
       if (!fast) { sfxTone([70], 0.14, 'sine', 0.3, 'wall', 120); sfxNoise(0.25, 300, 0.25, 'wallN', 120); }
+    } else if (e.type === 'detonate') {
+      VFX.detonate(e, now);
+      if (!fast) sfxTone([1760, 1760, 2349], 0.035, 'square', 0.07, 'deto', 60);
+    } else if (e.type === 'shield') {
+      VFX.shieldBreak(e, now);
+      if (!calm) feed(`🛡️ <b style="color:${SEAT_COLORS[e.id]}">${esc(S.names[e.id] || '?')}</b> 用护盾挡下一次`);
+      if (!fast) { sfxTone([2093, 1568, 1046], 0.05, 'triangle', 0.1, 'shield', 60); sfxNoise(0.22, 5200, 0.16, 'shieldN', 60); }
     } else if (e.type === 'kick') {
       VFX.kick(e.x, e.y, e.dir, now);
       if (!fast) sfxTone([240, 520], 0.05, 'square', 0.07, 'kick', 60);
@@ -557,9 +568,9 @@ function renderTip() {
   const nm = (id) => `<b style="color:${SEAT_COLORS[id]}">${esc(S.names[id] || '?')}</b>`;
   if (t === 1) lines.push(S.shrinkFx.has(i) ? '🧱 缩圈落下的墙' : '🧱 墙（炸不动）');
   else if (t === 2) lines.push('📦 箱子 · 炸开可能掉道具');
-  for (const p of g.players) if (p.alive && p.x === c.x && p.y === c.y) lines.push(`${nm(p.id)}　💣${p.bombLimit - p.bombsPlaced}/${p.bombLimit} 🔥${p.range} 👟${p.speed}${p.kick ? ' 🦶踢脚' : ''}${p.pierce ? ' ⚡穿透' : ''} · 击杀 ${p.kills}`);
+  for (const p of g.players) if (p.alive && p.x === c.x && p.y === c.y) lines.push(`${nm(p.id)}　💣${p.bombLimit - p.bombsPlaced}/${p.bombLimit} 🔥${p.range} 👟${p.speed}${p.kick ? ' 🦶踢脚' : ''}${p.pierce ? ' ⚡穿透' : ''}${p.shield ? ' 🛡️护盾' : ''}${p.remote ? ' 📡遥控' : ''}${p.guard ? ` · 不怕火还剩 ${p.guard} 回合` : ''} · 击杀 ${p.kills}`);
   const b = g.bombs.find((q) => q.x === c.x && q.y === c.y);
-  if (b) lines.push(`💣 ${b.owner < 0 ? '☄️ 炸弹雨' : nm(b.owner) + ' 的炸弹'} · <b>${b.timer}</b> 回合后爆 · 火力 ${b.range}${b.pierce ? ' · ⚡穿透' : ''}${b.slide ? ' · 正在滑' : ''}`);
+  if (b) lines.push(`💣 ${b.owner < 0 ? '☄️ 炸弹雨' : nm(b.owner) + ' 的炸弹'} · <b>${b.timer}</b> 回合后爆 · 火力 ${b.range}${b.pierce ? ' · ⚡穿透' : ''}${b.remote ? ' · 📡遥控' : ''}${b.slide ? ' · 正在滑' : ''}`);
   if (g.airdrop && g.airdrop.x === c.x && g.airdrop.y === c.y) lines.push(`📦 空投落点：<b>${g.airdrop.tick - g.tick}</b> 回合后落下 ${itemLabel(g.airdrop.type)}`);
   if (g.items[i] && t === 0) lines.push(`✨ 道具：${itemLabel(g.items[i])}`);
   if (g.flames[i] > 0) lines.push('🔥 正在燃烧，站上去就出局');
@@ -596,7 +607,7 @@ function renderCards() {
     else st = `出局 · 被 ${esc(S.names[p.killedBy] || '?')} 炸`;
     const crown = g.over && g.winner === s ? '🏆 ' : '';
     return `<div class="pcard${p.alive ? '' : ' dead'}${crown ? ' win' : ''}" data-seat="${s}" style="--seat:${SEAT_COLORS[s]}"><span class="dot" style="background:${SEAT_COLORS[s]}"></span>
-      <div class="who"><div class="nm">${crown}${esc(name)}${p.alive && p.kick ? ' <span class="perk" title="踢脚">🦶</span>' : ''}${p.alive && p.pierce ? ' <span class="perk" title="穿透火">⚡</span>' : ''}</div><div class="st">${st}</div></div>
+      <div class="who"><div class="nm">${crown}${esc(name)}${p.alive && p.kick ? ' <span class="perk" title="踢脚">🦶</span>' : ''}${p.alive && p.pierce ? ' <span class="perk" title="穿透火">⚡</span>' : ''}${p.alive && p.shield ? ' <span class="perk" title="护盾">🛡️</span>' : ''}${p.alive && p.remote ? ' <span class="perk" title="遥控引爆">📡</span>' : ''}</div><div class="st">${st}</div></div>
       <div class="kills">击杀 ${p.kills}</div></div>`;
   }).join('');
 }

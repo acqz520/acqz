@@ -218,9 +218,9 @@ export class Arena3D {
   }
   // 预热：把平时藏着的东西（炸弹、火球、降落伞、光圈、道具）先画一帧，着色器提前编译好，第一次爆炸时不卡
   warm() {
-    const tmp = this.makeBomb({ id: -1, x: 7, y: 6, owner: 0, pierce: true }, 0);
+    const tmp = this.makeBomb({ id: -1, x: 7, y: 6, owner: 0, pierce: true, remote: true }, 0);
     const coin = new THREE.Mesh(this.itemGeo, this.itemMats.fire), glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
-    const bot = this.makeActor(0), hidden = [this.chute, this.beacon, this.decals[0].m, this.rings[0].m, bot.crown];
+    const bot = this.makeActor(0), hidden = [this.chute, this.beacon, this.decals[0].m, this.rings[0].m, bot.crown, bot.bubble];
     this.scene.add(coin, glow);
     for (const m of hidden) m.visible = true;
     this.blobMesh.setMatrixAt(0, new THREE.Matrix4()); this.blobMesh.count = 1;
@@ -556,7 +556,7 @@ void main() {
     this.clips = Object.fromEntries(g.animations.map((a) => [a.name, a]));
     // 道具徽章：硬币形状，两面画图标
     this.itemMats = {};
-    const icon = { bomb: '💣', fire: '🔥', speed: '👟', kick: '🦶', pierce: '⚡' };
+    const icon = { bomb: '💣', fire: '🔥', speed: '👟', kick: '🦶', pierce: '⚡', shield: '🛡️', remote: '📡' };
     for (const [k, st] of Object.entries(ITEM_STYLE)) {
       const face = canvasTex(128, 128, (x, w) => {
         const gr = x.createRadialGradient(w * 0.4, w * 0.35, 4, w / 2, w / 2, w / 2);
@@ -598,6 +598,7 @@ void main() {
     // 炸弹
     this.bombGeo = new THREE.SphereGeometry(0.3, 28, 20);
     this.bandGeo = new THREE.TorusGeometry(0.29, 0.045, 10, 36); this.bandGeo.rotateX(Math.PI / 2);
+    this.rodGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.32, 6); this.ledGeo = new THREE.SphereGeometry(0.055, 10, 8);
     this.capGeo = new THREE.CylinderGeometry(0.09, 0.11, 0.09, 16);
     const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0.33, 0), new THREE.Vector3(0.04, 0.42, 0), new THREE.Vector3(0.12, 0.47, 0.02), new THREE.Vector3(0.18, 0.45, 0.03)]);
     this.fuseGeo = new THREE.TubeGeometry(curve, 12, 0.022, 6);
@@ -752,14 +753,21 @@ void main() {
     crown.visible = false;
     const ring = new THREE.Mesh(this.ringGeo2, new THREE.MeshBasicMaterial({ color: SEAT_COLORS[id], transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false }));
     ring.position.y = 0.025; ring.renderOrder = 3;
-    root.add(ring, crown);
+    // 护盾罩：只亮边缘的半透明球；破盾后的无敌期间变金色闪烁
+    const bubble = new THREE.Mesh(this.bubbleGeo || (this.bubbleGeo = new THREE.IcosahedronGeometry(0.78, 3)), new THREE.ShaderMaterial({
+      uniforms: { c: { value: new THREE.Color('#4dabf7') }, a: { value: 1 }, t: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: 'varying vec3 n; varying vec3 v; varying float y; void main(){ vec4 m = modelViewMatrix * vec4(position, 1.0); n = normalize(normalMatrix * normal); v = normalize(-m.xyz); y = position.y; gl_Position = projectionMatrix * m; }',
+      fragmentShader: 'uniform vec3 c; uniform float a, t; varying vec3 n; varying vec3 v; varying float y; void main(){ float f = pow(1.0 - abs(dot(n, v)), 2.2); float s = smoothstep(0.06, 0.0, abs(fract(y * 0.6 - t) - 0.5) ) * 0.25; gl_FragColor = vec4(c * (f * 2.2 + s + 0.05) * a, 1.0); }',
+    }));
+    bubble.position.y = 0.66; bubble.visible = false; bubble.renderOrder = 6;
+    root.add(ring, crown, bubble);
     this.scene.add(root);
     const mixer = new THREE.AnimationMixer(obj);
     const acts = {};
     for (const [n, c] of Object.entries(this.clips)) acts[n] = mixer.clipAction(c);
     for (const n of ['Death', 'Jump', 'Wave', 'ThumbsUp', 'Yes']) { acts[n].setLoop(THREE.LoopOnce, 1); acts[n].clampWhenFinished = true; }
     const a = {
-      id, obj: root, model: obj, ring, crown, mixer, acts, state: null, yaw: 0, deadAt: null,
+      id, obj: root, model: obj, ring, crown, bubble, mixer, acts, state: null, yaw: 0, deadAt: null,
       play(name, fade = 0.2) {
         if (this.state === name) return;
         const next = this.acts[name], prev = this.state && this.acts[this.state];
@@ -937,6 +945,30 @@ void main() {
     this.dropFall.set(y * W + x, now);
     this.floatText('空投落地！', x + 0.5, y, ITEM_STYLE[item] ? ITEM_STYLE[item].glow : '#ffe066', now + 520, 0.6, 1200);
   }
+  // 按下遥控：人身上发出信号波，每颗遥控弹闪一下红光
+  detonate(e, now) {
+    const px = wx(e.x), pz = wz(e.y);
+    for (let k = 0; k < 2; k++) this.ring(px, pz, now + k * 90, 1.7, '#ff6b6b', 340);
+    for (const [bx, by] of e.bombs) {
+      const x = wx(bx), z = wz(by);
+      this.pGlow.add({ x, y: 0.5, z, f: G.ring, color: '#ff4a4a', s0: 2, s1: 0.4, a0: 1, a1: 0.3, life: 240, t0: now });
+      // 从人到炸弹连一串光点，看得出是谁按的
+      for (let k = 0; k <= 10; k++) this.pGlow.add({ x: lerp(px, x, k / 10), y: 0.9, z: lerp(pz, z, k / 10), f: G.circle, color: '#ff8787', s0: 0.24, s1: 0.05, a0: 0.9, a1: 0, life: 220, t0: now + k * 12 });
+    }
+    this.floatText('引爆！', e.x + 0.5, e.y, '#ff6b6b', now, 0.45, 800);
+  }
+  // 护盾碎裂：蓝色玻璃片四散
+  shieldBreak(e, now) {
+    const px = wx(e.x), pz = wz(e.y);
+    this.ring(px, pz, now, 1.9, '#74c0fc', 460);
+    this.pGlow.add({ x: px, y: 0.7, z: pz, f: G.light, color: '#74c0fc', s0: 2.6, s1: 3.4, a0: 0.9, a1: 0, life: 260, t0: now });
+    for (let k = 0; k < 26; k++) {
+      const a = rnd(0, 6.28), u = rnd(-0.3, 1), r = Math.sqrt(1 - u * u), sp = rnd(2, 4.5);
+      this.chunks.add({ x: px + Math.cos(a) * r * 0.6, y: 0.7 + u * 0.6, z: pz + Math.sin(a) * r * 0.6, vx: Math.cos(a) * r * sp, vz: Math.sin(a) * r * sp, vy: 1.5 + u * sp, s: rnd(0.1, 0.2), sx: 1, sy: 1, sz: 0.12, wx: rnd(-10, 10), wy: rnd(-10, 10), wz: rnd(-10, 10), color: pick(['#a5d8ff', '#d0ebff', '#4dabf7', '#ffffff']), life: rnd(700, 1200), t0: now });
+    }
+    this.floatText('护盾挡住了！', e.x + 0.5, e.y, '#74c0fc', now, 0.5, 1100);
+    if (!this.calm) this.post.wave(px, pz, now, 2.4, 0.8);
+  }
   // 极限闪避：蓝色残影和气浪
   dodge(p, from, now) {
     const px = wx(p.x), pz = wz(p.y), fx = wx(from.x), fz = wz(from.y);
@@ -1014,7 +1046,7 @@ void main() {
       live.add(b.id);
       let rec = this.bombs.get(b.id);
       if (!rec) rec = this.makeBomb(b, now);
-      const pulse = 1 - b.timer / RULES.bombFuse;
+      const pulse = Math.max(0, 1 - b.timer / RULES.bombFuse);
       const hot = b.timer <= 8 ? 0.5 + 0.5 * Math.sin(now / 45) : 0;
       const sq = Math.sin(now / (150 - pulse * 100)) * (0.04 + pulse * 0.07);
       const drop = rec.dropAt != null ? clamp01((now - rec.dropAt) / 420) : 1;
@@ -1031,13 +1063,14 @@ void main() {
       } else { rec.body.rotation.x *= 0.8; rec.body.rotation.z *= 0.8; }
       rec.body.scale.set(born * (1 - sq), born * (1 + sq), born * (1 - sq));
       rec.mat.emissive.setRGB(hot * 2.2, hot * 0.22, 0);
-      rec.fuse.scale.setScalar(Math.max(0.15, b.timer / RULES.bombFuse));
+      rec.fuse.scale.setScalar(Math.max(0.15, Math.min(1, b.timer / RULES.bombFuse)));
+      if (rec.led) rec.led.material.emissiveIntensity = b.timer <= RULES.remoteDelay ? 6 : (now % 700 < 120 ? 4 : 0.3);
       if (b.pierce) rec.cap.material.emissiveIntensity = 0.6 + 0.5 * Math.sin(now / 90);
       if (drop < 1 && rec.dropAt != null) for (let k = 0; k < 2; k++) this.pGlow.add({ x: rec.obj.position.x + rnd(-0.1, 0.1), y: rec.obj.position.y + 0.5 + k * 0.25, z: rec.obj.position.z + rnd(-0.1, 0.1), vy: 1.5, f: G.flame, color: pick(FIRE), s0: 0.7, s1: 0.1, a0: 0.8, a1: 0, life: 320, t0: now, rot: rnd(0, 6.28) });
       if (hot && Math.random() < 0.5) this.pGlow.add({ x: rec.obj.position.x, y: 0.35, z: rec.obj.position.z, f: G.circle, color: '#ff4a1a', s0: 1.2, s1: 1.5, a0: 0.16, a1: 0, life: 140, t0: now });
       rec.shadow.material.opacity = drop < 1 ? 0.25 + drop * 0.5 : 0;
       // 引信火星
-      if (drop >= 1 && Math.random() < 0.6) {
+      if (drop >= 1 && !rec.led && Math.random() < 0.6) {
         const tip = rec.tip.getWorldPosition(new THREE.Vector3());
         this.pGlow.add({ x: tip.x, y: tip.y, z: tip.z, f: G.circle, color: '#ffe066', s0: 0.32 + Math.random() * 0.1, s1: 0.05, a0: 1, a1: 0, life: 160, t0: now });
         if (Math.random() < 0.35) this.pGlow.add({ x: tip.x, y: tip.y, z: tip.z, vx: rnd(-1, 1), vy: rnd(0.8, 2), vz: rnd(-1, 1), g: 6, f: G.star, color: pick(FIRE), s0: 0.12, s1: 0.02, a0: 1, a1: 0, life: 400, t0: now });
@@ -1081,7 +1114,7 @@ void main() {
       const d = v.danger ? v.danger[i] : Infinity;
       if (d !== Infinity && g.tiles[i] !== WALL) {
         const urgent = d <= 8;
-        const a = urgent ? 0.6 + 0.35 * blink : 0.34 + 0.3 * (1 - d / RULES.bombFuse);
+        const a = urgent ? 0.6 + 0.35 * blink : Math.max(0.22, 0.34 + 0.3 * (1 - d / RULES.bombFuse));
         this.dangerInst.setColorAt(i, urgent ? col.setRGB(a, a * 0.1, a * 0.06) : col.setRGB(a, a * 0.42, a * 0.05));
       } else this.dangerInst.setColorAt(i, col.setRGB(0, 0, 0));
       this.markInst.setColorAt(i, col.setRGB(0, 0, 0));
@@ -1189,6 +1222,14 @@ void main() {
     const tip = new THREE.Object3D(); tip.position.set(0.18, 0.13, 0.03);
     fuse.add(fm, tip);
     body.add(ball, band, cap, fuse);
+    // 遥控弹：没有引信，换成天线和一闪一闪的红灯
+    let led = null;
+    if (b.remote) {
+      fuse.visible = false;
+      const rod = new THREE.Mesh(this.rodGeo, this.capMat); rod.position.y = 0.82;
+      led = new THREE.Mesh(this.ledGeo, new THREE.MeshStandardMaterial({ color: '#ff3b3b', emissive: '#ff2a2a', emissiveIntensity: 0.3 })); led.position.y = 0.99;
+      body.add(rod, led);
+    }
     obj.add(body);
     obj.position.set(wx(b.x), 0, wz(b.y));
     // 炸弹雨落点的红圈（留在地上，不跟着炸弹下落）
@@ -1196,7 +1237,7 @@ void main() {
     shadow.position.set(obj.position.x, 0.03, obj.position.z); shadow.renderOrder = 3;
     this.scene.add(obj, shadow);
     const rd = this.rainDrop.get(b.y * W + b.x);
-    const rec = { obj, body, mat, fuse, tip, shadow, cap, t0: now, dropAt: b.owner < 0 && rd != null && now - rd < 600 ? rd : null };
+    const rec = { obj, body, mat, led, fuse, tip, shadow, cap, t0: now, dropAt: b.owner < 0 && rd != null && now - rd < 600 ? rd : null };
     this.bombs.set(b.id, rec);
     return rec;
   }
@@ -1217,6 +1258,14 @@ void main() {
     let d = yaw - a.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
     a.yaw += d * (1 - Math.exp(-dt * 14));
     a.model.rotation.y = a.yaw;
+    // 护盾
+    const bu = a.bubble, guard = p.guard > 0;
+    bu.visible = p.alive && (p.shield || guard);
+    if (bu.visible) {
+      bu.material.uniforms.c.value.set(guard && !p.shield ? '#ffd43b' : '#4dabf7');
+      bu.material.uniforms.a.value = guard && !p.shield ? 0.6 + 0.5 * Math.sin(now / 40) : 0.85 + 0.15 * Math.sin(now / 260);
+      bu.material.uniforms.t.value = (now / 1600) % 1;
+    }
     // 动作
     const won = v.winner === p.id && g.over;
     a.crown.visible = won;
