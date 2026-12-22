@@ -159,6 +159,7 @@ const VFX = {
   rain: (x, y, now) => { if (R3) R3.rain(x, y, now); },
   airdrop: (x, y, item, now) => (R3 ? R3.airdrop(x, y, item, now) : floatText(S.fx, '空投！', x + 0.5, y, itemColor(item), now, 0.5, 1200)),
   kick: (x, y, dir, now) => (R3 ? R3.kick(x, y, dir, now) : floatText(S.fx, '踢！', x + 0.5, y, '#3bc9db', now, 0.42, 800)),
+  dodge: (p, from, now) => (R3 ? R3.dodge(p, from, now) : floatText(S.fx, '极限闪避！', p.x + 0.5, p.y, '#74c0fc', now + 60, 0.5, 1300)),
   reset: () => { if (R3 && S) R3.reset(S.game, S.names, S.shrinkFx); },
 };
 
@@ -289,7 +290,7 @@ function handleEvents(sess, ev, before) {
     for (const p of g.players) {
       const b = before[p.id];
       if (!p.alive || !b || (b.x === p.x && b.y === p.y) || !hot.has(b.y * g.width + b.x)) continue;
-      VFX.floatText('极限闪避！', p.x + 0.5, p.y, '#74c0fc', now + 60, 0.5, 1300);
+      VFX.dodge(p, b, now);
     }
   }
   if (booms.length && !fast) sfxBoom(booms.some((e) => e.tiles.length > 6), booms.length);
@@ -307,7 +308,7 @@ function handleEvents(sess, ev, before) {
     best = Math.max(best, grp.length);
     const cx = grp.reduce((s, e) => s + e.x, 0) / grp.length + 0.5, cy = grp.reduce((s, e) => s + e.y, 0) / grp.length;
     VFX.floatText(`连环爆 ×${grp.length}`, cx, cy, '#ffd43b', now + 80, 0.6, 1400);
-    fx.flash = Math.min(0.55, fx.flash + 0.06 * grp.length);
+    fx.flash = Math.min(0.3, fx.flash + 0.04 * grp.length);
   }
   if (best >= 3 && !calm) announce(`连环爆 ×${best}`, 'chain', 1100);
   for (const e of ev) {
@@ -711,13 +712,13 @@ function startFromPanel() {
   }
   startLive($('#seed').value.trim() || 'arena', cfg);
 }
-function startDemo() {
+function startDemo(seed) {
   // 看 AI 对打：你加的 bot 优先，其余用两个冠军 bot 和两个示例 bot 补满，座位随机
   const pool = [...bots.filter((b) => !b.builtin), ...bots.filter(isChamp), ...bots.filter((b) => b.builtin && !isChamp(b) && b.key !== 'builtin:wanderer')];
   const pick = [0, 1, 2, 3].map((k) => pool[k % pool.length].key);
   for (let k = 3; k > 0; k--) { const j = Math.floor(Math.random() * (k + 1)); [pick[k], pick[j]] = [pick[j], pick[k]]; }
   seatSel.forEach((sel, s) => { sel.value = 'b:' + pick[s]; });
-  $('#seed').value = randomSeed();
+  $('#seed').value = typeof seed === 'string' && seed ? seed : randomSeed();
   startFromPanel();
 }
 $('#btn-start').addEventListener('click', startFromPanel);
@@ -993,7 +994,7 @@ async function boot() {
   bindPointer(R3 ? canvas3d : canvas);
   resize();
   requestAnimationFrame(frame);
-  if (CLEAN) startDemo(); else preview();
+  if (CLEAN) startDemo(params.get('seed')); else preview();
   window.bombArena = { get session() { return S; }, get league() { return leagueResult; }, bots, startDemo, seek, setTimeScale: (v) => { timeScale = v; slowUntil = v < 1 ? Infinity : 0; } };
 }
 boot();

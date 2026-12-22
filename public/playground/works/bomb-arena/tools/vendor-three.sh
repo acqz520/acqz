@@ -14,9 +14,13 @@ export * from 'three';
 export { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 export { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 export { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+export { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+export { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+export { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+export { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 JS
 npx -y esbuild@0.25.0 entry.js --bundle --format=esm --minify --target=es2022 --legal-comments=none \
-  --banner:js="// three.js r${V#0.}（MIT License，© 2010-2026 three.js authors）+ GLTFLoader / SkeletonUtils / RoomEnvironment，由 tools/vendor-three.sh 生成" \
+  --banner:js="// three.js r${V#0.}（MIT License，© 2010-2026 three.js authors）+ GLTFLoader / SkeletonUtils / RoomEnvironment / 后期处理，由 tools/vendor-three.sh 生成" \
   --outfile="$OUT/three.min.js" --log-level=warning
 cp node_modules/three/LICENSE "$OUT/THREE-LICENSE.txt"
 rm -rf "$TMP"

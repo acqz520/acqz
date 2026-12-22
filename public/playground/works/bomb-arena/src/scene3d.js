@@ -8,6 +8,8 @@ import { IMG } from './art.js';
 import { WALL, BOX, RULES } from './engine.js';
 import { SEAT_COLORS, ITEM_STYLE } from './palette.js';
 import { blastCells } from './render.js';
+import { themeOf } from './theme.js';
+import { Post } from './post.js';
 
 const W = RULES.width, H = RULES.height;
 const wx = (x) => x - (W - 1) / 2, wz = (y) => y - (H - 1) / 2;
@@ -44,7 +46,7 @@ void main() {
   gl_PointSize = sa.x * scale / -mv.z;
 }`;
 const FS = `
-uniform sampler2D map; uniform vec2 grid;
+uniform sampler2D map; uniform vec2 grid; uniform float gain;
 varying vec4 vC; varying float vA; varying float vF;
 void main() {
   vec2 p = gl_PointCoord - 0.5;
@@ -55,11 +57,11 @@ void main() {
   vec4 t = texture2D(map, vec2((col + p.x) / grid.x, 1.0 - (row + p.y) / grid.y));
   float a = t.a * vC.a;
   if (a < 0.004) discard;
-  gl_FragColor = vec4(t.rgb * vC.rgb, a);
+  gl_FragColor = vec4(pow(t.rgb * vC.rgb, vec3(2.2)) * gain, a);
 }`;
 
 class Particles {
-  constructor(scene, map, cols, rows, blending, max = 1600, order = 10) {
+  constructor(scene, map, cols, rows, blending, max = 1600, order = 10, gain = 1) {
     this.max = max; this.list = [];
     this.pos = new Float32Array(max * 3); this.c4 = new Float32Array(max * 4); this.sa = new Float32Array(max * 2); this.fr = new Float32Array(max);
     const geo = new THREE.BufferGeometry();
@@ -68,7 +70,7 @@ class Particles {
     geo.setDrawRange(0, 0);
     this.geo = geo;
     this.mat = new THREE.ShaderMaterial({
-      uniforms: { map: { value: map }, scale: { value: 600 }, grid: { value: new THREE.Vector2(cols, rows) } },
+      uniforms: { map: { value: map }, scale: { value: 600 }, gain: { value: gain }, grid: { value: new THREE.Vector2(cols, rows) } },
       vertexShader: VS, fragmentShader: FS, transparent: true, depthWrite: false, blending,
     });
     this.points = new THREE.Points(geo, this.mat);
@@ -176,16 +178,18 @@ function canvasTex(w, h, draw, srgb = true) {
 export class Arena3D {
   constructor(canvas, overlay) {
     this.canvas = canvas; this.overlay = overlay;
-    const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     r.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
-    r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 0.95;
+    r.toneMapping = THREE.NoToneMapping;               // 色调映射在 post.js 的最后一步做
     r.outputColorSpace = THREE.SRGBColorSpace;
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(36, 1.4, 0.1, 200);
     this.fx = { shake: 0, flash: 0, pulse: 0 };       // app.js 会直接改这三个值
     this.view = { az: 0, el: 0.92, zoom: 1, tAz: 0, tEl: 0.92, tZoom: 1 };
     this.fitDist = 22;
+    this.calm = !!(window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches);   // 系统开了减弱动态效果：不震屏、不推镜头
+    this.doom = 0; this.punch = null; this.dropY = null;
     this.last = 0;
     this.crates = new Map(); this.walls = new Map(); this.items = new Map(); this.bombs = new Map(); this.actors = new Map();
     this.labels = new Map(); this.texts = []; this.decals = []; this.rings = []; this.lights = [];
@@ -208,6 +212,26 @@ export class Arena3D {
     this.buildWorld();
     this.buildFx();
     this.buildRobot();
+    this.post = new Post(this.renderer, this.scene, this.camera);
+    this.setTheme('经典棋盘');
+    this.warm();
+  }
+  // 预热：把平时藏着的东西（炸弹、火球、降落伞、光圈、道具）先画一帧，着色器提前编译好，第一次爆炸时不卡
+  warm() {
+    const tmp = this.makeBomb({ id: -1, x: 7, y: 6, owner: 0, pierce: true }, 0);
+    const coin = new THREE.Mesh(this.itemGeo, this.itemMats.fire), glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.glowTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true }));
+    const bot = this.makeActor(0), hidden = [this.chute, this.beacon, this.decals[0].m, this.rings[0].m, bot.crown];
+    this.scene.add(coin, glow);
+    for (const m of hidden) m.visible = true;
+    this.blobMesh.setMatrixAt(0, new THREE.Matrix4()); this.blobMesh.count = 1;
+    this.chunks.add({ x: 0, y: 1, z: 0, s: 0.1, sx: 1, sy: 1, sz: 1, wx: 0, wy: 0, wz: 0, color: '#ffffff', life: 100, t0: 0 }); this.chunks.update(1, 0.01);
+    for (const p of this.parts) { p.add({ x: 0, y: 1, z: 0, s0: 1, s1: 1, life: 100, t0: 0 }); p.update(1, 0.01); }
+    this.setCam(0, 0.92, 22, 0, 0, 0); this.camera.updateMatrixWorld();
+    this.post.resize(320, 240); this.post.render(0);
+    for (const m of hidden) m.visible = false;
+    this.scene.remove(coin, glow, bot.obj, tmp.obj, tmp.shadow); glow.material.dispose(); this.bombs.clear();
+    this.blobMesh.count = 0; this.chunks.clear();
+    for (const p of this.parts) p.clear();
   }
 
   proto(name) {
@@ -225,23 +249,20 @@ export class Arena3D {
 
   buildWorld() {
     const sc = this.scene;
-    // 天空：竖向渐变，远处起雾
-    sc.background = canvasTex(4, 256, (x, w, h) => {
-      const gr = x.createLinearGradient(0, 0, 0, h);
-      gr.addColorStop(0, '#5fb4ff'); gr.addColorStop(0.55, '#a9dcff'); gr.addColorStop(1, '#e6f6ff');
-      x.fillStyle = gr; x.fillRect(0, 0, w, h);
-    });
+    // 天空、雾、光的颜色都由 setTheme 按地图换
+    this.skyTex = canvasTex(4, 256, () => {});
+    sc.background = this.skyTex;
     sc.fog = new THREE.Fog('#cfeaff', 34, 80);
-    sc.add(new THREE.HemisphereLight('#eaf6ff', '#5d7f4f', 1.05));
+    this.hemi = new THREE.HemisphereLight('#eaf6ff', '#5d7f4f', 1); sc.add(this.hemi);
     const sun = this.sun = new THREE.DirectionalLight('#fff1d6', 2.9);
     sun.position.set(7, 15, 9);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
-    Object.assign(sun.shadow.camera, { left: -13, right: 13, top: 12, bottom: -12, near: 1, far: 45 });
+    Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 13, bottom: -13, near: 1, far: 48 });
     sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.025; sun.shadow.radius = 3;
     sc.add(sun);
     // 爆炸闪光用的点光源（固定 3 个，免得灯数变化导致着色器重编译）
-    for (let k = 0; k < 3; k++) { const l = new THREE.PointLight('#ffab40', 0, 7, 1.6); l.position.set(0, -5, 0); sc.add(l); this.lights.push({ l, t0: -1e9 }); }
+    for (let k = 0; k < 3; k++) { const l = new THREE.PointLight('#ff9a3c', 0, 8.5, 1.5); l.position.set(0, -5, 0); sc.add(l); this.lights.push({ l, t0: -1e9 }); }
 
     // 浮岛：圆角厚板，顶面草地，侧面泥土
     const shape = new THREE.Shape();
@@ -251,27 +272,27 @@ export class Arena3D {
     shape.quadraticCurveTo(-hw, hh, -hw, hh - rr); shape.lineTo(-hw, -hh + rr); shape.quadraticCurveTo(-hw, -hh, -hw + rr, -hh);
     const isl = new THREE.ExtrudeGeometry(shape, { depth: 2.2, bevelEnabled: true, bevelThickness: 0.35, bevelSize: 0.35, bevelSegments: 3, curveSegments: 16 });
     isl.rotateX(Math.PI / 2);
-    const grassTop = new THREE.MeshStandardMaterial({ color: '#7fd18b', roughness: 0.95 });
-    const dirt = new THREE.MeshStandardMaterial({ color: '#c9845a', roughness: 1 });
+    const grassTop = this.groundMat = new THREE.MeshStandardMaterial({ color: '#7fd18b', roughness: 0.95 });
+    const dirt = this.cliffMat = new THREE.MeshStandardMaterial({ color: '#c9845a', roughness: 1 });
     const island = new THREE.Mesh(isl, [grassTop, dirt]);
     island.position.y = -0.52; island.receiveShadow = true;
     sc.add(island);
     // 岛下面再垂一块更窄的泥土，像悬空的岛
-    const under = new THREE.Mesh(new THREE.CylinderGeometry(hw * 0.75, hw * 0.25, 5, 9, 1), new THREE.MeshStandardMaterial({ color: '#a86a45', roughness: 1, flatShading: true }));
+    const under = new THREE.Mesh(new THREE.CylinderGeometry(hw * 0.75, hw * 0.25, 5, 9, 1), this.cliffMat2 = new THREE.MeshStandardMaterial({ color: '#a86a45', roughness: 1, flatShading: true }));
     under.scale.z = hh / hw; under.position.y = -5.4; sc.add(under);
     // 水面
-    const sea = new THREE.Mesh(new THREE.CircleGeometry(90, 48), new THREE.MeshStandardMaterial({ color: '#58b8e8', roughness: 0.25, metalness: 0.05 }));
+    const sea = new THREE.Mesh(new THREE.CircleGeometry(90, 48), this.seaMat = new THREE.MeshStandardMaterial({ color: '#58b8e8', roughness: 0.25, metalness: 0.05 }));
     sea.rotation.x = -Math.PI / 2; sea.position.y = -7.5; sc.add(sea);
 
     // 棋盘地砖：Kenney 的矮草方块，深浅相间
     const floorProto = this.proto('block-grass-low');
-    const floor = new THREE.InstancedMesh(floorProto.geometry, floorProto.material, W * H);
+    const floor = this.floorInst = new THREE.InstancedMesh(floorProto.geometry, this.floorMat = floorProto.material.clone(), W * H);
     const o = new THREE.Object3D(), col = new THREE.Color();
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
       o.position.set(wx(x), -0.5, wz(y)); o.scale.set(0.93, 1, 0.93); o.updateMatrix();
       const i = y * W + x;
       floor.setMatrixAt(i, o.matrix);
-      floor.setColorAt(i, col.setScalar((x + y) % 2 ? 0.86 : 1));
+      floor.setColorAt(i, col.setScalar(1));
     }
     floor.receiveShadow = true;
     sc.add(floor);
@@ -279,7 +300,7 @@ export class Arena3D {
     // 外圈围墙：高草方块；场内石柱：同一个方块，草换成石头色
     const wallProto = this.proto('block-grass');
     const stoneMat = wallProto.material.clone();
-    stoneMat.map = this.recolorMap(wallProto.material.map, (r, g, b) => (g > r + 12 && g > b - 30 ? [118 + (g - 150) * 0.25, 128 + (g - 150) * 0.25, 146 + (g - 150) * 0.25] : null));
+    this.hedgeMat = wallProto.material.clone();
     const border = [];
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (isBorder(x, y)) border.push([x, y]);
     const mkInst = (geo, mat, cells, sy, ty) => {
@@ -288,16 +309,17 @@ export class Arena3D {
       im.castShadow = true; im.receiveShadow = true; sc.add(im);
       return im;
     };
-    mkInst(wallProto.geometry, wallProto.material, border, 0.95, -0.05);
+    mkInst(wallProto.geometry, this.hedgeMat, border, 0.95, -0.05);
     // 场内石墙每张图不一样，换局时在 reset 里按 g.rock 重建
     this.stoneMat = stoneMat; this.stoneGeo = wallProto.geometry; this.rockMesh = null; this.rockKey = '';
     // 缩圈落下的砖块：同一个方块，草换成红砖色
     this.wallGeo = wallProto.geometry;
     this.brickMat = wallProto.material.clone();
-    this.brickMat.map = this.recolorMap(wallProto.material.map, (r, g, b) => (g > r + 12 && g > b - 30 ? [178 + (g - 150) * 0.3, 74 + (g - 150) * 0.15, 62 + (g - 150) * 0.15] : null));
+    this.brickMat.emissive.set('#ff3a1a'); this.brickMat.emissiveIntensity = 0;
 
     // 四周的树、石头、花草（固定布局，跟地图种子无关）
     const deco = new THREE.Group(); sc.add(deco);
+    this.sway = [];
     let seed = 7;
     const r01 = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
     const ringSpot = (minD, maxD) => {
@@ -314,7 +336,8 @@ export class Arena3D {
       // 前面（靠镜头）一侧少放高树，免得挡住棋盘
       if (s[1] > H / 2 + 0.4 && r01() < 0.75) continue;
       const kind = trees[(r01() * 3) | 0];
-      this.place(kind, s[0], -0.02, s[1], lerp(0.9, 1.5, r01()), r01() * 6.28, deco);
+      const m = this.place(kind, s[0], -0.02, s[1], lerp(0.9, 1.5, r01()), r01() * 6.28, deco);
+      this.sway.push({ m, ph: r01() * 6.28 });
     }
     const smalls = ['flowers', 'flowers-tall', 'grass', 'plant', 'rocks', 'stones', 'mushrooms', 'grass', 'flowers'];
     for (let k = 0; k < 90; k++) {
@@ -329,7 +352,7 @@ export class Arena3D {
     });
     // 云：几团白色多面球，慢慢飘
     this.clouds = [];
-    const cmat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, flatShading: true, transparent: true, opacity: 0.95 });
+    const cmat = this.cloudMat = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 1, flatShading: true, transparent: true, opacity: 0.95 });
     for (let k = 0; k < 7; k++) {
       const c = new THREE.Group();
       for (let j = 0; j < 4; j++) { const b = new THREE.Mesh(new THREE.IcosahedronGeometry(lerp(0.9, 1.6, r01()), 0), cmat); b.position.set(j * 1.1 - 1.6, r01() * 0.5, r01() * 0.6); c.add(b); }
@@ -357,15 +380,22 @@ export class Arena3D {
       x.fillStyle = gr; x.fillRect(0, 0, w, w);
     }, false);
     this.glowTex = glowTex;
-    const overlayInst = (tex, y, order) => {
-      const m = new THREE.InstancedMesh(plane, new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, toneMapped: false }), W * H);
+    // solid：普通混合（白雪地上也看得见），格子颜色的最大分量当透明度；否则是叠加发光
+    const overlayInst = (tex, y, order, solid) => {
+      const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, blending: solid ? THREE.NormalBlending : THREE.AdditiveBlending });
+      if (solid) mat.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <color_fragment>', 'float mx = max(vColor.r, max(vColor.g, vColor.b)); diffuseColor = vec4(vColor.rgb / max(mx, 1e-3) * 1.25, diffuseColor.a * mx);');
+      };
+      const m = new THREE.InstancedMesh(plane, mat, W * H);
       for (let i = 0; i < W * H; i++) { o.position.set(wx(i % W), y, wz((i / W) | 0)); o.scale.set(0.96, 1, 0.96); o.rotation.set(0, 0, 0); o.updateMatrix(); m.setMatrixAt(i, o.matrix); m.setColorAt(i, col.setRGB(0, 0, 0)); }
       m.renderOrder = order; sc.add(m);
       return m;
     };
-    this.dangerInst = overlayInst(stripeTex, 0.012, 2);
-    this.markInst = overlayInst(frameTex, 0.02, 3);
+    this.dangerInst = overlayInst(stripeTex, 0.012, 2, true);
+    this.markInst = overlayInst(frameTex, 0.02, 3, true);
     this.fireInst = overlayInst(glowTex, 0.03, 4);
+
+    this.heat = new Float32Array(W * H);               // 烧过的地面余热，慢慢暗下去
 
     // 焦痕贴花
     const scorchTex = new THREE.CanvasTexture(IMG.p_scorch_01 || IMG.p_circle_05);
@@ -383,7 +413,60 @@ export class Arena3D {
     }
   }
 
-  // 把贴图里的某些颜色换掉（草 → 石头）
+  // 换环境：按地图名换草、土、石头、天空和光
+  setTheme(name) {
+    if (name === this.themeName) return;
+    this.themeName = name;
+    const T = this.T = themeOf(name), sc = this.scene, src = this.baseMap || (this.baseMap = this.proto('block-grass').material.map);
+    this.texs = this.texs || {};
+    const X = this.texs[name] || (this.texs[name] = {
+      floor: this.themeMap(src, T.floor, T.dirt), hedge: this.themeMap(src, T.hedge, T.dirt), leaf: this.themeMap(src, T.leaf, T.dirt),
+      stone: this.themeMap(src, T.stone, T.stone), brick: this.themeMap(src, T.brick, T.brick),
+    });
+    this.floorMat.map = X.floor; this.hedgeMat.map = X.hedge; this.stoneMat.map = X.stone; this.brickMat.map = X.brick;
+    for (const n of ['tree', 'tree-pine', 'tree-pine-small', 'grass', 'plant', 'flowers', 'flowers-tall', 'mushrooms']) this.proto(n).material.map = X.leaf;
+    for (const n of ['rocks', 'stones']) this.proto(n).material.color.set(T.stone[0]).lerp(new THREE.Color('#ffffff'), 0.35);
+    const mush = this.proto('mushrooms').material;
+    mush.emissive.set(name === '迷宫' ? '#5fffe0' : '#000000'); mush.emissiveMap = X.leaf; mush.emissiveIntensity = 1.4;
+    this.groundMat.color.set(T.ground); this.cliffMat.color.set(T.cliff); this.cliffMat2.color.set(T.cliff).multiplyScalar(0.8);
+    this.seaMat.color.set(T.sea); this.seaMat.emissive.set(T.lava ? T.sea : '#000000'); this.seaMat.emissiveIntensity = T.lava ? 1.6 : 0;
+    this.cloudMat.color.set('#ffffff').lerp(new THREE.Color(T.sky[1]), 0.35);
+    const x = this.skyTex.image.getContext('2d'), gr = x.createLinearGradient(0, 0, 0, 256);
+    T.sky.forEach((c, k) => gr.addColorStop(k / 2, c));
+    x.fillStyle = gr; x.fillRect(0, 0, 4, 256); this.skyTex.needsUpdate = true;
+    sc.fog.color.set(T.fog);
+    this.hemi.color.set(T.hemi[0]); this.hemi.groundColor.set(T.hemi[1]); this.hemi.intensity = T.hemiI;
+    this.sun.color.set(T.sun); this.sun.intensity = T.sunI; this.sun.position.set(...T.sunPos);
+    sc.environmentIntensity = T.env;
+    this.post.bloom.strength = T.bloom; this.post.bloom.threshold = T.glowAt || 1.3; this.post.u.exposure.value = T.expo || 0.66;
+    const c = new THREE.Color();
+    for (let i = 0; i < W * H; i++) this.floorInst.setColorAt(i, c.setScalar(T.check[((i % W) + ((i / W) | 0)) % 2] * (0.96 + 0.06 * cellHash(i % W, (i / W) | 0))));
+    this.floorInst.instanceColor.needsUpdate = true;
+  }
+  // 空气里飘的东西
+  ambient(now, dt) {
+    const kind = this.T.air, rate = { pollen: 5, petal: 9, dust: 8, snow: 46, firefly: 9, ember: 22 }[kind] * dt;
+    for (let n = Math.floor(rate + Math.random()); n > 0; n--) {
+      const x = rnd(-10, 10), z = rnd(-9, 9), base = { x, z, t0: now, wobble: rnd(0, 6), a1: 0, fadeIn: 500, rot: rnd(0, 6.28) };
+      if (kind === 'snow') this.pSmoke.add({ ...base, y: rnd(4, 9), vy: -1.6, vx: 0.4, f: 8, color: '#ffffff', s0: rnd(0.1, 0.2), s1: 0.1, a0: 0.95, a1: 0.5, life: rnd(3200, 5000), floor: 0.05 });
+      else if (kind === 'petal') this.pSmoke.add({ ...base, y: rnd(3, 7), vy: -0.7, vx: 0.9, f: 8, color: pick(['#ff9a4a', '#ffd06a', '#f06a4a']), s0: rnd(0.12, 0.2), s1: 0.12, a0: 0.95, life: 5200, vr: 2 });
+      else if (kind === 'firefly') this.pGlow.add({ ...base, y: rnd(0.4, 2.4), vy: rnd(-0.1, 0.25), vx: rnd(-0.3, 0.3), vz: rnd(-0.3, 0.3), f: G.circle, color: pick(['#d8ff6a', '#8affd0']), s0: 0.24, s1: 0.1, a0: 0.9, life: rnd(2600, 4200) });
+      else if (kind === 'ember') this.pGlow.add({ ...base, y: rnd(-0.2, 1), vy: rnd(0.7, 1.6), vx: rnd(-0.3, 0.5), f: G.circle, color: pick(FIRE), s0: rnd(0.08, 0.16), s1: 0.03, a0: 1, life: rnd(2200, 3800) });
+      else this.pGlow.add({ ...base, y: rnd(0.4, 4), vy: 0.1, vx: kind === 'dust' ? 1.1 : 0.25, f: G.circle, color: kind === 'dust' ? '#ffd9a0' : '#fff6c0', s0: rnd(0.06, 0.12), s1: 0.06, a0: 0.55, life: 4200 });
+    }
+  }
+  // 调色板贴图换色：绿色系 → top，棕橙色系 → side，都按原来的明暗在 [亮, 暗] 之间取
+  themeMap(tex, top, side) {
+    const T = top.map((h) => rgb(h).map((v) => v * 255)), S = side.map((h) => rgb(h).map((v) => v * 255));
+    const mix = (p, k) => p[1].map((d, i) => d + (p[0][i] - d) * k);
+    return this.recolorMap(tex, (r, g, b) => {
+      if (g > r + 12 && g > b - 30) return mix(T, clamp01((g - 125) / 80));
+      if (r > g + 25 && g > b + 8 && r < 250 && b > 45) return mix(S, clamp01((r - 130) / 110));
+      return null;
+    });
+  }
+
+  // 把贴图里的某些颜色换掉
   recolorMap(tex, fn) {
     const im = tex.image, c = document.createElement('canvas');
     c.width = im.width; c.height = im.height;
@@ -401,12 +484,67 @@ export class Arena3D {
 
   buildFx() {
     const sc = this.scene;
-    this.pGlow = new Particles(sc, atlas(['p_circle_05', 'p_light_01', 'p_flame_04', 'p_spark_05', 'p_star_04', 'p_star_07', 'p_circle_02', 'p_muzzle_01', 'p_trace_01'], 3, 3), 3, 3, THREE.AdditiveBlending, 2400, 12);
-    this.pBoom = new Particles(sc, atlas(['boom0', 'boom1', 'boom2', 'boom3', 'boom4', 'boom5', 'boom6', 'boom7', 'boom8'], 3, 3), 3, 3, THREE.NormalBlending, 600, 11);
-    this.pSmoke = new Particles(sc, atlas(['smoke00', 'smoke04', 'smoke08', 'smoke12', 'smoke16', 'puff0', 'puff3', 'puff6'], 3, 3), 3, 3, THREE.NormalBlending, 900, 10);
-    this.pFlash = new Particles(sc, atlas(['flash0', 'flash2', 'flash4', 'flash6', 'flash8'], 3, 2), 3, 2, THREE.AdditiveBlending, 200, 13);
+    this.pGlow = new Particles(sc, atlas(['p_circle_05', 'p_light_01', 'p_flame_04', 'p_spark_05', 'p_star_04', 'p_star_07', 'p_circle_02', 'p_muzzle_01', 'p_trace_01'], 3, 3), 3, 3, THREE.AdditiveBlending, 2600, 12, 2.2);
+    this.pBoom = new Particles(sc, atlas(['boom0', 'boom1', 'boom2', 'boom3', 'boom4', 'boom5', 'boom6', 'boom7', 'boom8'], 3, 3), 3, 3, THREE.NormalBlending, 600, 11, 1.9);
+    this.pSmoke = new Particles(sc, atlas(['smoke00', 'smoke04', 'smoke08', 'smoke12', 'smoke16', 'puff0', 'puff3', 'puff6', 'p_circle_05'], 3, 3), 3, 3, THREE.NormalBlending, 900, 10);
+    this.pFlash = new Particles(sc, atlas(['flash0', 'flash2', 'flash4', 'flash6', 'flash8'], 3, 2), 3, 2, THREE.AdditiveBlending, 200, 13, 1.6);
     this.chunks = new Chunks(sc);
+    this.buildBlobs();
     this.parts = [this.pSmoke, this.pBoom, this.pGlow, this.pFlash];
+  }
+
+  // 火球：每个着火的格子一团会翻滚的低面数火焰，着色器里用噪声顶点位移 + 边缘溶解，颜色超过 1 的部分交给辉光
+  buildBlobs() {
+    const max = this.blobMax = 160;
+    const geo = new THREE.IcosahedronGeometry(0.62, 4);
+    this.blobA = new THREE.InstancedBufferAttribute(new Float32Array(max * 2), 2); this.blobA.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('ks', this.blobA);
+    this.blobMat = new THREE.ShaderMaterial({
+      uniforms: { time: { value: 0 } }, transparent: false, side: THREE.DoubleSide,
+      vertexShader: `
+attribute vec2 ks; uniform float time; varying float vN; varying float vK; varying vec3 vNo; varying vec3 vV;
+float h(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float n3(vec3 x) { vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }
+void main() {
+  vK = ks.x;
+  vec3 p = position, q = p * 3.2 + vec3(ks.y * 7.0, -time * 3.4, ks.y * 3.0);
+  vN = n3(q) * 0.65 + n3(q * 2.1) * 0.35;
+  p *= 0.72 + vN * 0.75;
+  p.y += max(0.0, position.y) * (0.5 + vN) * (0.5 + ks.x);
+  vec4 mv = modelViewMatrix * instanceMatrix * vec4(p, 1.0);
+  vNo = normalize(mat3(modelViewMatrix) * normal); vV = normalize(-mv.xyz);
+  gl_Position = projectionMatrix * mv;
+}`,
+      fragmentShader: `
+uniform float time; varying float vN; varying float vK; varying vec3 vNo; varying vec3 vV;
+void main() {
+  if (vN < vK * 1.15 - 0.32) discard;                       // 后半程从暗处开始溶解
+  float f = abs(dot(normalize(vNo), normalize(vV)));
+  float heat = clamp(f * 0.75 + vN * 0.75 - vK * 0.95, 0.0, 1.0);
+  vec3 c = mix(vec3(0.42, 0.03, 0.01), vec3(1.5, 0.2, 0.01), smoothstep(0.02, 0.35, heat));
+  c = mix(c, vec3(2.2, 0.75, 0.04), smoothstep(0.35, 0.65, heat));
+  c = mix(c, vec3(2.6, 1.75, 0.4), smoothstep(0.68, 0.98, heat));
+  gl_FragColor = vec4(c, 1.0);
+}`,
+    });
+    this.blobMesh = new THREE.InstancedMesh(geo, this.blobMat, max);
+    this.blobMesh.count = 0; this.blobMesh.frustumCulled = false; this.scene.add(this.blobMesh);
+    this.blobs = []; this.blobO = new THREE.Object3D();
+  }
+  updateBlobs(now) {
+    this.blobs = this.blobs.filter((b) => now - b.t0 < b.life);
+    let n = 0; const o = this.blobO;
+    for (const b of this.blobs) {
+      if (now < b.t0 || n >= this.blobMax) continue;
+      const k = (now - b.t0) / b.life, s = b.s * easeOutBack(clamp01(k / 0.28)) * (1 - 0.25 * k);
+      o.position.set(b.x, 0.3 + k * 0.35, b.z); o.scale.set(s, s * (1 + 0.25 * k), s); o.rotation.y = b.seed * 6.28; o.updateMatrix();
+      this.blobMesh.setMatrixAt(n, o.matrix); this.blobA.setXY(n, k, b.seed); n++;
+    }
+    this.blobMesh.count = n;
+    if (n) { this.blobMesh.instanceMatrix.needsUpdate = true; this.blobA.needsUpdate = true; }
+    this.blobMat.uniforms.time.value = (now / 1000) % 100;
   }
 
   // 机器人：每个座位克隆一份，主体换成座位颜色
@@ -443,6 +581,19 @@ export class Arena3D {
     this.beacon = new THREE.Group(); this.beacon.add(beam, ring); this.beacon.visible = false;
     this.beaconBeam = beam; this.beaconRing = ring;
     this.scene.add(this.beacon);
+    // 空投箱：吊在降落伞下面慢慢落，落地那一刻正好是道具出现的回合
+    const ch = this.chute = new THREE.Group(), canopy = new THREE.Group();
+    for (let k = 0; k < 8; k++) {
+      const seg = new THREE.Mesh(new THREE.SphereGeometry(0.85, 6, 8, (k / 8) * Math.PI * 2, Math.PI / 4, 0, Math.PI * 0.42), new THREE.MeshStandardMaterial({ color: k % 2 ? '#ffffff' : '#ff5a4a', roughness: 0.8, side: THREE.DoubleSide }));
+      seg.castShadow = true; canopy.add(seg);
+    }
+    canopy.scale.y = 0.75; canopy.position.y = 1.15;
+    const pts = [];
+    for (let k = 0; k < 8; k++) { const an = (k / 8) * Math.PI * 2; pts.push(0, 0.55, 0, Math.cos(an) * 0.82, 1.32, Math.sin(an) * 0.82); }
+    const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const crate = this.proto('crate').clone(); crate.scale.setScalar(1.05); crate.castShadow = true;
+    ch.add(canopy, new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: '#fff3d0' })), crate);
+    ch.visible = false; this.scene.add(ch);
     this.pierceMat = new THREE.MeshStandardMaterial({ color: '#da77f2', emissive: '#be4bdb', emissiveIntensity: 0.9, roughness: 0.3 });
     // 炸弹
     this.bombGeo = new THREE.SphereGeometry(0.3, 28, 20);
@@ -462,6 +613,7 @@ export class Arena3D {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.post.resize(w, h);
     const s = this.renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2));
     for (const p of this.parts) p.mat.uniforms.scale.value = s;
     // 镜头距离：让整块棋盘（含围墙顶）都在画面里
@@ -507,6 +659,8 @@ export class Arena3D {
   // ---------------- 换局 / 拖进度：按局面重建会变的东西 ----------------
   reset(g, names, shrinkFx) {
     this.g = g;
+    this.setTheme(g.mapName);
+    this.heat.fill(0); this.blobs.length = 0; this.post.waves.length = 0; this.punch = null; this.dropY = null;
     this.buildRocks(g);
     for (const p of this.parts) p.clear();
     this.chunks.clear();
@@ -575,6 +729,11 @@ export class Arena3D {
       o.castShadow = true;
       o.material = o.material.clone();
       if (o.material.name === 'Main') { o.material.color.set(ROBOT_COLORS[id]); o.material.roughness = 0.35; o.material.metalness = 0.15; }
+      const rim = new THREE.Color(ROBOT_COLORS[id]).lerp(new THREE.Color('#ffffff'), 0.35);
+      o.material.onBeforeCompile = (sh) => {
+        sh.uniforms.rimC = { value: rim };
+        sh.fragmentShader = 'uniform vec3 rimC;\n' + sh.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += rimC * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.6) * 0.9;');
+      };
       mats.push(o.material);
     });
     const root = new THREE.Group();
@@ -645,30 +804,42 @@ export class Arena3D {
   explode(e, now, big = false) {
     const cx = wx(e.x), cz = wz(e.y);
     const rain = e.owner < 0;
-    this.pFlash.add({ x: cx, y: 0.6, z: cz, f: (Math.random() * 5) | 0, s0: 1, s1: 2.8, a0: 0.75, a1: 0, life: 220, t0: now, rot: rnd(0, 6.28) });
-    this.pGlow.add({ x: cx, y: 0.7, z: cz, f: G.light, color: '#ff7a1a', s0: 2.6, s1: 4.6, a0: 0.55, a1: 0, life: 420, t0: now });
     const ext = e.tiles.reduce((m, [x, y]) => Math.max(m, Math.abs(x - e.x) + Math.abs(y - e.y)), 0);
-    this.ring(cx, cz, now, ext + 0.7, rain ? '#ff6b6b' : '#ffa94d');
-    this.flashLight(cx, cz, now, big ? 1.4 : 1);
+    this.pFlash.add({ x: cx, y: 0.6, z: cz, f: (Math.random() * 5) | 0, s0: 1.2, s1: 3, a0: 0.9, a1: 0, life: 160, t0: now, rot: rnd(0, 6.28) });
+    this.pGlow.add({ x: cx, y: 0.7, z: cz, f: G.light, color: '#ff7a1a', s0: 3, s1: 5, a0: 0.2, a1: 0, life: 380, t0: now });
+    this.ring(cx, cz, now, ext + 0.7, rain ? '#ff6b6b' : '#ffb35a');
+    if (!this.calm) this.post.wave(cx, cz, now, ext + 2.2, big ? 1.25 : 0.8);
+    this.flashLight(cx, cz, now, big ? 1.5 : 1);
     this.decal(cx, cz, now, big ? 1.9 : 1.5, 0.85);
     for (const [x, y] of e.tiles) {
-      const d = Math.abs(x - e.x) + Math.abs(y - e.y), t0 = now + d * 24, px = wx(x), pz = wz(y);
-      this.pBoom.add({ x: px + rnd(-0.08, 0.08), y: 0.55, z: pz + rnd(-0.08, 0.08), anim: [0, 9], s0: 1, s1: rnd(2.1, 2.6), a0: 1, a1: 0.7, life: rnd(460, 600), t0, rot: rnd(0, 6.28), vr: rnd(-2, 2), vy: 0.6 });
-      this.pGlow.add({ x: px, y: 0.45, z: pz, f: G.flame, color: pick(FIRE), s0: 1.3, s1: 1.9, a0: 0.6, a1: 0, life: 320, t0, rot: rnd(0, 6.28) });
-      for (let k = 0; k < 3; k++) this.pGlow.add({ x: px + rnd(-0.25, 0.25), y: 0.2, z: pz + rnd(-0.25, 0.25), vy: rnd(1.5, 3.2), drag: 2, f: G.flame, color: pick(FIRE), s0: rnd(0.7, 1.1), s1: 0.2, a0: 0.95, a1: 0, life: rnd(380, 600), t0: t0 + k * 40, rot: rnd(0, 6.28), vr: rnd(-3, 3) });
-      this.pSmoke.add({ x: px + rnd(-0.2, 0.2), y: 0.7, z: pz + rnd(-0.2, 0.2), vy: rnd(0.6, 1.2), vx: rnd(-0.2, 0.2), drag: 0.6, f: SM.smoke[0] + ((Math.random() * 5) | 0), color: '#ffffff', s0: 0.8, s1: rnd(1.8, 2.4), a0: 0.5, a1: 0, fadeIn: 120, life: rnd(1100, 1600), t0: t0 + 200, rot: rnd(0, 6.28), vr: rnd(-0.6, 0.6) });
+      const d = Math.abs(x - e.x) + Math.abs(y - e.y), t0 = now + d * 26, px = wx(x), pz = wz(y);
+      this.heat[y * W + x] = 1.2;
+      this.blobs.push({ x: px, z: pz, t0, life: rnd(470, 560) + (d ? 0 : 90), s: d ? rnd(0.86, 1) : 1.22, seed: Math.random() });
+      // 顺着火臂往外窜的火舌
+      const dx = Math.sign(x - e.x), dz = Math.sign(y - e.y);
+      for (let k = 0; k < 3; k++) this.pGlow.add({ x: px + rnd(-0.3, 0.3), y: rnd(0.2, 0.6), z: pz + rnd(-0.3, 0.3), vx: dx * rnd(1, 3), vz: dz * rnd(1, 3), vy: rnd(1.6, 3.6), drag: 2, f: G.flame, color: pick(FIRE), s0: rnd(0.5, 0.85), s1: 0.12, a0: 0.8, a1: 0, life: rnd(340, 560), t0: t0 + k * 40, rot: rnd(0, 6.28), vr: rnd(-3, 3) });
+      // 火灭了以后翻起来的浓烟
+      this.pSmoke.add({ x: px + rnd(-0.2, 0.2), y: 0.75, z: pz + rnd(-0.2, 0.2), vy: rnd(0.8, 1.5), vx: rnd(-0.2, 0.2), drag: 0.7, f: SM.smoke[0] + ((Math.random() * 5) | 0), color: pick(['#8a8078', '#6e665f', '#a39a90']), s0: 0.7, s1: rnd(1.6, 2.3), a0: 0.55, a1: 0, fadeIn: 160, life: rnd(1000, 1600), t0: t0 + 330, rot: rnd(0, 6.28), vr: rnd(-0.6, 0.6) });
+      // 余烬：慢慢飘起来
+      for (let k = 0; k < 2; k++) this.pGlow.add({ x: px + rnd(-0.4, 0.4), y: 0.3, z: pz + rnd(-0.4, 0.4), vy: rnd(0.5, 1.3), wobble: rnd(0, 6), f: G.circle, color: pick(FIRE), s0: rnd(0.08, 0.14), s1: 0.02, a0: 1, a1: 0, fadeIn: 200, life: rnd(900, 1700), t0: t0 + 260 });
       if (d > 0) this.decal(px, pz, t0, rnd(0.9, 1.2), 0.45, 10000);
     }
-    const n = big ? 34 : 22;
+    // 火星：带拖尾地往外甩
+    const n = big ? 30 : 18;
     for (let k = 0; k < n; k++) {
-      const a = rnd(0, 6.28), sp = rnd(3, 8);
-      this.pGlow.add({ x: cx, y: 0.5, z: cz, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: rnd(2, 7), g: 14, drag: 1.6, floor: 0.05, f: G.star, color: pick(FIRE), s0: rnd(0.25, 0.45), s1: 0.06, a0: 1, a1: 0.3, life: rnd(500, 900), t0: now, rot: rnd(0, 6.28) });
+      const a = rnd(0, 6.28), sp = rnd(3, 9), vx = Math.cos(a) * sp, vz = Math.sin(a) * sp, vy = rnd(3, 8), color = pick(FIRE), life = rnd(500, 850), sz = rnd(0.16, 0.3);
+      for (let q = 0; q < 3; q++) this.pGlow.add({ x: cx, y: 0.5, z: cz, vx, vz, vy, g: 15, drag: 1.4, floor: 0.05, f: q ? G.circle : G.star, color, s0: sz * (1 - q * 0.28), s1: 0.03, a0: 1 - q * 0.3, a1: 0.2, life, t0: now + q * 26 });
     }
-    for (let k = 0; k < (big ? 10 : 6); k++) {
-      const a = rnd(0, 6.28), sp = rnd(1.5, 4);
-      this.chunks.add({ x: cx, y: 0.3, z: cz, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: rnd(3, 6), s: rnd(0.06, 0.11), sx: 1, sy: 1, sz: 1, wx: rnd(-9, 9), wy: rnd(-9, 9), wz: rnd(-9, 9), color: pick(['#5c4033', '#3d2b1f', '#8a6a4f']), life: rnd(900, 1400), t0: now });
+    for (let k = 0; k < (big ? 12 : 7); k++) {
+      const a = rnd(0, 6.28), sp = rnd(1.5, 4.5);
+      this.chunks.add({ x: cx, y: 0.3, z: cz, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: rnd(3, 7), s: rnd(0.06, 0.12), sx: 1, sy: 1, sz: 1, wx: rnd(-9, 9), wy: rnd(-9, 9), wz: rnd(-9, 9), color: pick([this.T.dirt[0], this.T.dirt[1], '#3d2b1f']), life: rnd(900, 1400), t0: now });
     }
-    this.fx.shake = Math.min(1.6, this.fx.shake + (big ? 0.75 : 0.5));
+    // 旁边的箱子被震得跳一下
+    for (const [i, m] of this.crates) {
+      const d = Math.abs((i % W) - e.x) + Math.abs(((i / W) | 0) - e.y);
+      if (d <= ext + 2) m.userData.jolt = { t0: now + d * 22, h: 0.22 / (1 + d * 0.4), r: rnd(-0.12, 0.12) };
+    }
+    if (!this.calm) this.fx.shake = Math.min(1.6, this.fx.shake + (big ? 0.75 : 0.45));
   }
 
   boxBreak(x, y, now) {
@@ -691,6 +862,7 @@ export class Arena3D {
       const a = (k / 14) * 6.28;
       this.pGlow.add({ x: px, y: 0.4, z: pz, vx: Math.cos(a) * 2.2, vz: Math.sin(a) * 2.2, vy: rnd(1.5, 3.5), drag: 3, f: pick([G.star, G.star2]), color: pick([color, '#ffffff', '#fff3bf']), s0: rnd(0.25, 0.4), s1: 0.05, a0: 1, a1: 0, life: rnd(500, 800), t0: now, rot: rnd(0, 6.28), vr: rnd(-4, 4) });
     }
+    for (let k = 0; k < 7; k++) this.pGlow.add({ x: px, y: 0.1 + k * 0.28, z: pz, vy: 1.6, f: G.circle, color, s0: 0.62 - k * 0.06, s1: 0.1, a0: 0.7, a1: 0, life: 420, t0: now + k * 18 });
     if (text) this.floatText(text, x + 0.5, y, color, now, 0.42, 1100);
     const it = this.items.get(y * W + x);
     if (it) { this.scene.remove(it.obj); this.items.delete(y * W + x); }
@@ -708,7 +880,12 @@ export class Arena3D {
     for (let k = 0; k < 6; k++) this.pGlow.add({ x: px, y: 0.8, z: pz, vy: 0.9, wobble: k, f: G.circle, color: k ? col : '#ffffff', s0: 0.9 - k * 0.08, s1: 0.5, a0: 0.8, a1: 0, fadeIn: 200, life: 1800, t0: now + 300 + k * 60 });
     const a = this.actors.get(id);
     if (a) a.deadAt = now;
-    this.fx.shake = Math.min(1.6, this.fx.shake + 0.6);
+    if (!this.calm) {
+      this.fx.shake = Math.min(1.6, this.fx.shake + 0.6);
+      this.post.wave(px, pz, now, 5, 1.5);
+      this.punch = { x: px, z: pz, t0: performance.now() };        // 镜头往出局的位置推一下
+    }
+    this.ring(px, pz, now, 2.6, col, 520);
   }
 
   wallLand(x, y, now) {
@@ -718,7 +895,7 @@ export class Arena3D {
       this.pSmoke.add({ x: px + Math.cos(a) * 0.4, y: 0.15, z: pz + Math.sin(a) * 0.4, vx: Math.cos(a) * 1.8, vz: Math.sin(a) * 1.8, vy: 0.3, drag: 3.5, f: SM.puff[0] + ((Math.random() * 3) | 0), color: '#e9dcc9', s0: 0.6, s1: 1.4, a0: 0.75, a1: 0, life: rnd(600, 900), t0: t, rot: rnd(0, 6.28) });
     }
     this.ring(px, pz, t, 1.3, '#ff8787', 300);
-    this.fx.shake = Math.min(1.2, this.fx.shake + 0.22);
+    if (!this.calm) this.fx.shake = Math.min(1.2, this.fx.shake + 0.22);
   }
 
   footDust(x, y, now) {
@@ -760,6 +937,13 @@ export class Arena3D {
     this.dropFall.set(y * W + x, now);
     this.floatText('空投落地！', x + 0.5, y, ITEM_STYLE[item] ? ITEM_STYLE[item].glow : '#ffe066', now + 520, 0.6, 1200);
   }
+  // 极限闪避：蓝色残影和气浪
+  dodge(p, from, now) {
+    const px = wx(p.x), pz = wz(p.y), fx = wx(from.x), fz = wz(from.y);
+    this.ring(px, pz, now, 1.1, '#74c0fc', 420);
+    for (let k = 0; k < 10; k++) { const q = k / 9; this.pGlow.add({ x: lerp(fx, px, q), y: rnd(0.3, 1.1), z: lerp(fz, pz, q), f: G.circle, color: pick(['#74c0fc', '#d0ebff']), s0: 0.55, s1: 0.1, a0: 0.55, a1: 0, life: 420, t0: now + k * 14 }); }
+    this.floatText('极限闪避！', p.x + 0.5, p.y, '#74c0fc', now + 60, 0.5, 1300);
+  }
   kick(x, y, dir, now) {
     const px = wx(x), pz = wz(y);
     for (let k = 0; k < 8; k++) this.pSmoke.add({ x: px + rnd(-0.2, 0.2), y: 0.15, z: pz + rnd(-0.2, 0.2), vx: rnd(-1, 1), vy: rnd(0.3, 1), vz: rnd(-1, 1), drag: 2, f: SM.puff[0] + ((Math.random() * 3) | 0), color: '#e9dcc0', s0: 0.4, s1: 1, a0: 0.7, a1: 0, life: 500, t0: now });
@@ -774,6 +958,8 @@ export class Arena3D {
     fx.shake *= Math.exp(-dt * 8); if (fx.shake < 0.01) fx.shake = 0;
     fx.flash *= Math.exp(-dt * 7); if (fx.flash < 0.01) fx.flash = 0;
     fx.pulse *= Math.exp(-dt * 3);
+    const doomTo = g.tick >= RULES.suddenDeathTick && !g.over ? 1 : 0;
+    this.doom += (doomTo - this.doom) * (1 - Math.exp(-dt * 1.2));
 
     this.syncWalls(g, v.shrinkFx, now);
     // 缩圈铁箱下落
@@ -785,7 +971,14 @@ export class Arena3D {
       if (m.userData.landed) { const q = clamp01((now - m.userData.t1) / 260), b = Math.sin(q * Math.PI) * 0.16 * (1 - q); m.scale.set(0.93 + b * 0.5, 0.86 - b, 0.93 + b * 0.5); }
     }
     // 箱子：被炸掉的（回放拖动时可能没有事件）
-    for (const [i, m] of this.crates) if (g.tiles[i] !== BOX) { this.scene.remove(m); this.crates.delete(i); }
+    for (const [i, m] of this.crates) {
+      if (g.tiles[i] !== BOX) { this.scene.remove(m); this.crates.delete(i); continue; }
+      const j = m.userData.jolt;
+      if (!j || now < j.t0) continue;
+      const k = clamp01((now - j.t0) / 260);
+      m.position.y = Math.sin(k * Math.PI) * j.h; m.rotation.z = Math.sin(k * Math.PI * 2) * j.r;
+      if (k >= 1) m.userData.jolt = null;
+    }
 
     // 道具
     for (let i = 0; i < W * H; i++) {
@@ -800,21 +993,19 @@ export class Arena3D {
         obj.position.set(wx(i % W), 0.42, wz((i / W) | 0));
         this.scene.add(obj);
         const df = this.dropFall.get(i);
-        this.items.set(i, { obj, coin, t0: now, ph: Math.random() * 6, fallAt: df != null && now - df < 700 ? df : null, cx: i % W, cy: (i / W) | 0 });
+        this.items.set(i, { obj, coin, t0: now, ph: Math.random() * 6, air: df != null && now - df < 700, cx: i % W, cy: (i / W) | 0 });
       } else if (have && !t) { this.scene.remove(have.obj); this.items.delete(i); }
     }
     for (const it of this.items.values()) {
-      if (it.fallAt != null) {
-        const q = clamp01((now - it.fallAt) / 520);
-        it.obj.position.y = 0.42 + (1 - q * q) * 8;
-        it.obj.scale.setScalar(1.4);
-        if (q >= 1) { it.fallAt = null; it.t0 = now - 200; this.wallLand(it.cx, it.cy, now - 260); this.pickup(it.cx, it.cy, ITEM_STYLE[g.items[it.cy * W + it.cx]]?.glow || '#ffe066', '', now); }
-        continue;
+      if (it.air) {
+        it.air = false; it.big = true;
+        this.wallLand(it.cx, it.cy, now - 260); this.pickup(it.cx, it.cy, '#ffe066', '', now); this.items.set(it.cy * W + it.cx, it); this.scene.add(it.obj);
       }
       const k = clamp01((now - it.t0) / 380);
-      it.obj.scale.setScalar(Math.max(0.01, easeOutBack(k)) * (it.big ? 1.25 : 1));
+      it.obj.scale.setScalar(Math.max(0.01, easeOutBack(k)) * (it.big ? 1.35 : 1));
       it.coin.rotation.y = now / 600 + it.ph;
       it.coin.position.y = Math.sin(now / 330 + it.ph) * 0.06;
+      if (it.big && Math.random() < dt * 9) this.pGlow.add({ x: it.obj.position.x + rnd(-0.3, 0.3), y: 0.15, z: it.obj.position.z + rnd(-0.3, 0.3), vy: rnd(0.8, 1.6), f: G.star, color: '#ffe066', s0: 0.2, s1: 0.03, a0: 1, a1: 0, life: 700, t0: now });
     }
 
     // 炸弹
@@ -836,11 +1027,14 @@ export class Arena3D {
       if (b.slide || Math.abs(ddx) + Math.abs(ddz) > 0.05) {
         rec.body.rotation.x += ddz * dt * 30; rec.body.rotation.z -= ddx * dt * 30;
         if (Math.random() < 0.5) this.pSmoke.add({ x: rec.obj.position.x, y: 0.12, z: rec.obj.position.z, vy: 0.4, f: SM.puff[0] + ((Math.random() * 3) | 0), color: '#d8c8a8', s0: 0.35, s1: 0.8, a0: 0.5, a1: 0, life: 420, t0: now });
+        this.pGlow.add({ x: rec.obj.position.x, y: 0.3, z: rec.obj.position.z, f: G.circle, color: '#3bc9db', s0: 0.6, s1: 0.1, a0: 0.5, a1: 0, life: 320, t0: now });
       } else { rec.body.rotation.x *= 0.8; rec.body.rotation.z *= 0.8; }
       rec.body.scale.set(born * (1 - sq), born * (1 + sq), born * (1 - sq));
-      rec.mat.emissive.setRGB(hot * 0.9, hot * 0.12, 0);
+      rec.mat.emissive.setRGB(hot * 2.2, hot * 0.22, 0);
       rec.fuse.scale.setScalar(Math.max(0.15, b.timer / RULES.bombFuse));
       if (b.pierce) rec.cap.material.emissiveIntensity = 0.6 + 0.5 * Math.sin(now / 90);
+      if (drop < 1 && rec.dropAt != null) for (let k = 0; k < 2; k++) this.pGlow.add({ x: rec.obj.position.x + rnd(-0.1, 0.1), y: rec.obj.position.y + 0.5 + k * 0.25, z: rec.obj.position.z + rnd(-0.1, 0.1), vy: 1.5, f: G.flame, color: pick(FIRE), s0: 0.7, s1: 0.1, a0: 0.8, a1: 0, life: 320, t0: now, rot: rnd(0, 6.28) });
+      if (hot && Math.random() < 0.5) this.pGlow.add({ x: rec.obj.position.x, y: 0.35, z: rec.obj.position.z, f: G.circle, color: '#ff4a1a', s0: 1.2, s1: 1.5, a0: 0.16, a1: 0, life: 140, t0: now });
       rec.shadow.material.opacity = drop < 1 ? 0.25 + drop * 0.5 : 0;
       // 引信火星
       if (drop >= 1 && Math.random() < 0.6) {
@@ -861,17 +1055,23 @@ export class Arena3D {
       this.beaconRing.scale.setScalar(1 + 0.25 * Math.sin(now / 140));
       this.beaconRing.material.color.set(ITEM_STYLE[a.type] ? ITEM_STYLE[a.type].glow : '#ffe066');
       if (Math.random() < 0.3) this.pGlow.add({ x: wx(a.x) + rnd(-0.3, 0.3), y: rnd(0.2, 3), z: wz(a.y) + rnd(-0.3, 0.3), vy: rnd(1, 3), f: G.star, color: '#fff3bf', s0: 0.18, s1: 0.03, a0: 1, a1: 0, life: 700, t0: now });
-    } else this.beacon.visible = false;
+      // 降落伞：按剩余回合数往下落
+      const y = Math.max(0.05, (left / RULES.airdropWarn) * 9);
+      this.dropY = this.dropY == null ? y : this.dropY + (y - this.dropY) * (1 - Math.exp(-dt * 12));
+      const c = this.chute; c.visible = true;
+      c.position.set(wx(a.x) + Math.sin(now / 500) * 0.12 * Math.min(1, this.dropY), this.dropY, wz(a.y));
+      c.rotation.set(Math.sin(now / 420) * 0.09, now / 1400, Math.cos(now / 500) * 0.09);
+    } else { this.beacon.visible = false; this.chute.visible = false; this.dropY = null; }
 
     // 着火的格子：地面发光，火苗往上窜
     const col = new THREE.Color();
     for (let i = 0; i < W * H; i++) {
       const f = g.flames[i];
-      this.fireInst.setColorAt(i, f > 0 ? col.setRGB(0.9 * Math.min(1, f / 3), 0.32 * Math.min(1, f / 3), 0.02) : col.setRGB(0, 0, 0));
-      if (f > 0 && Math.random() < 0.55) {
-        const px = wx(i % W), pz = wz((i / W) | 0);
-        this.pGlow.add({ x: px + rnd(-0.3, 0.3), y: 0.1, z: pz + rnd(-0.3, 0.3), vy: rnd(1.4, 2.6), drag: 1.5, f: G.flame, color: pick(FIRE), s0: rnd(0.6, 0.95), s1: 0.15, a0: 0.75, a1: 0, life: rnd(300, 450), t0: now, rot: rnd(0, 6.28), vr: rnd(-3, 3) });
-      }
+      let q = this.heat[i];
+      if (f > 0 && q < 0.8) q = 0.8;
+      if (q > 0) { q *= Math.exp(-dt * 1.9); if (q < 0.01) q = 0; this.heat[i] = q; }
+      this.fireInst.setColorAt(i, col.setRGB(0.95 * q, 0.2 * q * q, 0.01 * q * q));
+      if (f > 0 && Math.random() < 0.3) this.pGlow.add({ x: wx(i % W) + rnd(-0.3, 0.3), y: 0.3, z: wz((i / W) | 0) + rnd(-0.3, 0.3), vy: rnd(1.4, 2.6), drag: 1.5, f: G.flame, color: pick(FIRE), s0: rnd(0.45, 0.7), s1: 0.1, a0: 0.7, a1: 0, life: rnd(300, 450), t0: now, rot: rnd(0, 6.28), vr: rnd(-3, 3) });
     }
     this.fireInst.instanceColor.needsUpdate = true;
 
@@ -881,7 +1081,7 @@ export class Arena3D {
       const d = v.danger ? v.danger[i] : Infinity;
       if (d !== Infinity && g.tiles[i] !== WALL) {
         const urgent = d <= 8;
-        const a = urgent ? 0.45 + 0.35 * blink : 0.2 + 0.25 * (1 - d / RULES.bombFuse);
+        const a = urgent ? 0.6 + 0.35 * blink : 0.34 + 0.3 * (1 - d / RULES.bombFuse);
         this.dangerInst.setColorAt(i, urgent ? col.setRGB(a, a * 0.1, a * 0.06) : col.setRGB(a, a * 0.42, a * 0.05));
       } else this.dangerInst.setColorAt(i, col.setRGB(0, 0, 0));
       this.markInst.setColorAt(i, col.setRGB(0, 0, 0));
@@ -902,6 +1102,14 @@ export class Arena3D {
     // 特效更新
     for (const p of this.parts) p.update(now, dt);
     this.chunks.update(now, dt);
+    this.updateBlobs(now);
+    this.ambient(now, dt);
+    for (const t of this.sway) { t.m.rotation.z = Math.sin(now / 900 + t.ph) * 0.03 + (fx.shake ? Math.sin(now / 45 + t.ph) * 0.03 * fx.shake : 0); }
+    // 缩圈以后天光变红变暗
+    const T = this.T, dm = this.doom;
+    this.sun.color.set(T.sun).lerp(this.doomC || (this.doomC = new THREE.Color('#ff7a4a')), dm * 0.6); this.sun.intensity = T.sunI * (1 - 0.25 * dm);
+    this.hemi.intensity = T.hemiI * (1 - 0.35 * dm);
+    this.brickMat.emissiveIntensity = 0.18 * dm * (0.6 + 0.4 * Math.sin(now / 300));
     for (const d of this.decals) {
       if (!d.m.visible) continue;
       const k = (now - d.t0) / d.life;
@@ -915,7 +1123,7 @@ export class Arena3D {
       if (k < 0) { r.m.material.opacity = 0; continue; }
       r.m.scale.setScalar(0.2 + r.size * easeOut(k)); r.m.material.opacity = 0.75 * (1 - k) * (1 - k);
     }
-    for (const L of this.lights) { const k = (now - L.t0) / 420; L.l.intensity = k >= 0 && k < 1 ? 26 * (L.power || 1) * (1 - k) * (1 - k) : 0; }
+    for (const L of this.lights) { const k = (now - L.t0) / 420; L.l.intensity = k >= 0 && k < 1 ? 19 * (L.power || 1) * (1 - k) * (1 - k) : 0; }
     for (const c of this.clouds) { c.position.x += c.userData.v * dt; if (c.position.x > 40) c.position.x = -40; }
 
     // 镜头：拖动视角 + 缩放 + 胜利特写 + 震屏
@@ -928,6 +1136,11 @@ export class Arena3D {
       tx = lerp(tx, wx(v.cam.x), k); tz = lerp(tz, wz(v.cam.y), k);
       dist = lerp(dist, this.fitDist * 0.6, k); el = lerp(el, 0.78, k); az = lerp(az, Math.sin(now / 2600) * 0.35, k);
     }
+    if (this.punch && !v.cam) {
+      const q = (performance.now() - this.punch.t0) / 1100;
+      if (q >= 1) this.punch = null;
+      else { const k = Math.sin(Math.PI * Math.pow(q, 0.6)) * 0.3; tx = lerp(tx, this.punch.x, k); tz = lerp(tz, this.punch.z, k); dist *= 1 - k * 0.62; }
+    }
     this.setCam(az, el, dist, tx, 0.2, tz);
     if (fx.shake) {
       const s = fx.shake * 0.12;
@@ -935,7 +1148,10 @@ export class Arena3D {
     }
     this.camera.updateMatrixWorld();
 
-    this.renderer.render(this.scene, this.camera);
+    this.post.u.ca.value = this.calm ? 0 : fx.shake * 0.012;
+    this.post.u.doom.value = dm * (0.55 + 0.25 * Math.sin(now / 420)) + fx.pulse * 0.3;
+    this.post.render(now);
+    if (this.post.watch()) this.resize(this.w, this.h);
 
     // 名牌、飘字（DOM，按 3D 位置投到屏幕上）
     for (const p of g.players) {
@@ -965,7 +1181,7 @@ export class Arena3D {
     const mat = new THREE.MeshStandardMaterial({ color: '#2a2f3a', roughness: 0.28, metalness: 0.35, emissive: '#000000' });
     const body = new THREE.Group();
     const ball = new THREE.Mesh(this.bombGeo, mat); ball.castShadow = true; ball.position.y = 0.32;
-    const band = new THREE.Mesh(this.bandGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: color, emissiveIntensity: 0.35 }));
+    const band = new THREE.Mesh(this.bandGeo, new THREE.MeshStandardMaterial({ color, roughness: 0.4, emissive: color, emissiveIntensity: 0.9 }));
     band.position.y = 0.32;
     const cap = new THREE.Mesh(this.capGeo, b.pierce ? this.pierceMat.clone() : this.capMat); cap.position.y = 0.64;
     const fuse = new THREE.Group(); fuse.position.y = 0.32;

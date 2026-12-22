@@ -92,7 +92,7 @@ function createWorkerBot(w, wrapped, random, timeout, hangMs) {
       }
     };
     w.onerror = (e) => { e.preventDefault(); if (!api.ok) { api.error = e.message; resolve(api); } };
-    const loadTimer = setTimeout(() => { if (!api.ok && !api.error) { api.error = '加载超时（顶层代码可能有死循环）'; w.terminate(); dead = true; resolve(api); } }, 3000);
+    const loadTimer = setTimeout(() => { if (!api.ok && !api.error) { api.error = '加载超时（顶层代码可能有死循环）'; w.terminate(); dead = true; resolve(api); } }, 8000);   // 机器很忙时 Worker 起得慢，给宽一点
     w.addEventListener('message', () => clearTimeout(loadTimer), { once: true });
     w.postMessage({ type: 'load', wrapped, random });
   });

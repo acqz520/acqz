@@ -48,6 +48,8 @@
 | `src/botwrap.js` | 加载 bot 源码、按种子替换 `Math.random` |
 | `src/runner.js` | 网页里每个 bot 一个 Web Worker，超时按 `stay`，卡死的 bot 会被停掉 |
 | `src/scene3d.js` | 3D 画面（three.js）：场景、机器人、炸弹、粒子特效、镜头 |
+| `src/theme.js` | 六种地图各自的环境：配色、光照、空气里飘的东西（盛夏、黄昏、峡谷、雪原、月夜、余烬） |
+| `src/post.js` | 后期处理：辉光、冲击波扭曲、色调映射，机器慢时自动降画质 |
 | `src/render.js`、`src/fx.js` | 2D 画面，WebGL 用不了时的退路（网址加 `?2d` 也能强制用它） |
 | `src/app.js`、`src/index.html` | 界面、声音、播报、鼠标操作 |
 | `src/vendor/three.min.js` | three.js r187 加 GLTFLoader 等扩展，`tools/vendor-three.sh` 生成 |
