@@ -49,7 +49,7 @@ def check_work(f):
         return None, f"{f}: 缺字段 {missing}"
     if w["slug"] != f.parent.name or not SLUG.match(w["slug"]):
         return None, f"{f}: slug 必须和目录名一致，且只用小写字母、数字和连字符"
-    if len(w["prompts"]) != 3 or not all(p.get("label") and p.get("text") for p in w["prompts"]):
+    if w.get("source", True) and (len(w["prompts"]) != 3 or not all(p.get("label") and p.get("text") for p in w["prompts"])):
         return None, f"{f}: prompts 要正好 3 条，每条有 label 和 text"
     page = f.parent / "index.html"
     if not page.is_file():
@@ -97,7 +97,11 @@ def card(w):
     s, t = w["slug"], e(w["title"])
     href = f"works/{s}/index.html"
     tags = "".join(f"<li>{e(x)}</li>" for x in w["tags"])
-    note = "解压后双击 <code>index.html</code>"
+    # work.json 里 "source": false 的作品（改编自别人、授权不明）只能在线玩：不给源码包，也不进魔改区
+    source = w.get("source", True)
+    note = "解压后双击 <code>index.html</code>" if source else e(w.get("credit", "只供在线试玩"))
+    download = f'<a class="button primary" href="downloads/{s}.zip" download="{s}.zip">下载源码包 <svg><use href="#down"/></svg></a>' if source else ""
+    remix = f'<a class="text-link" href="#remix" data-remix="{s}">魔改点子 <svg><use href="#arrow"/></svg></a>' if source else ""
     # 有短片（assets/<slug>.mp4，用仓库根目录 video/ 的 Remotion 工程剪出来的）就多一个「看短片」，桌面上在试玩弹窗里播，手机上直接打开 mp4
     clip = (f'<a class="text-link" href="assets/{s}.mp4" data-video="{t}">看短片 <svg><use href="#film"/></svg></a>'
             if (ASSETS / f"{s}.mp4").exists() else "")
@@ -108,13 +112,14 @@ def card(w):
         f'      <div class="work-info"><p class="mono catalog">{w["no"]:03d} / {e(w["titleEn"])}</p><h3>{t}</h3><p>{e(w["summary"])}</p>'
         f'<ul class="tags" aria-label="作品信息">{tags}</ul></div>\n'
         f'      <div class="work-actions"><a class="button plain" href="{href}" data-play="{t}">在线试玩 <svg><use href="#up-right"/></svg></a>'
-        f'<a class="button primary" href="downloads/{s}.zip" download="{s}.zip">下载源码包 <svg><use href="#down"/></svg></a>'
-        f'<div class="work-foot"><span class="foot-links"><a class="text-link" href="#remix" data-remix="{s}">魔改点子 <svg><use href="#arrow"/></svg></a>{clip}</span><small>{note}</small></div></div>\n'
+        f'{download}'
+        f'<div class="work-foot"><span class="foot-links">{remix}{clip}</span><small>{note}</small></div></div>\n'
         f'    </article>\n'
     )
 
 
 def remix_block(works):
+    works = [w for w in works if w.get("source", True)]
     first = works[0]
     items = "".join(
         f'<li role="option" id="pick-{w["slug"]}" data-slug="{w["slug"]}" aria-selected="{str(w is first).lower()}">'
@@ -166,6 +171,8 @@ def write_index(works):
 
 def package(works):
     for w in works:
+        if not w.get("source", True):
+            continue
         subprocess.run(["sh", str(ROOT / "scripts/package-work.sh"), w["slug"]], check=True)
 
 

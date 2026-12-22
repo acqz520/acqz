@@ -1,0 +1,16 @@
+{
+  "slug": "popup-card",
+  "title": "立体贺卡",
+  "titleEn": "POP-UP CARD",
+  "summary": "一张放在桌上的立体书贺卡，有生日、欢送、入职周年、迎接新生儿四款。点开后舞台、热气球、雪山或鸟窝一层层弹起来，小动物们登场演一段；下面的信纸上可以用毛笔字写留言，也可以画画，能拖动、缩放、旋转。",
+  "tags": [
+    "three.js",
+    "立体书",
+    "中文手写"
+  ],
+  "source": false,
+  "credit": "原作 @felix，中文改编",
+  "coverQuery": "?design=birthday&open",
+  "coverWait": 9000,
+  "prompts": []
+}

@@ -27,3 +27,4 @@ fog-harbour
 maple-duel
 bay-tour
 bomb-arena
+popup-card
