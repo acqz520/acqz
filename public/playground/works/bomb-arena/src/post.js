@@ -83,7 +83,8 @@ export class Post {
     this.frames++; this.slow += d;
     if (this.frames < 120) return false;
     const avg = this.slow / this.frames; this.frames = this.slow = 0;
-    if (avg < 27) return false;
+    if (avg < 27 && !this.force) return false;
+    if (this.force) this.force--;   // 调试：window.bombArena.r3.post.force = 1 强制降一档
     this.level++;
     if (this.level === 1) this.r.setPixelRatio(Math.min(1.25, this.r.getPixelRatio()));
     else { this.r.setPixelRatio(1); this.bloom.enabled = false; this.build(0); }

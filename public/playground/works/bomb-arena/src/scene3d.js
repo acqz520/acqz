@@ -754,10 +754,11 @@ void main() {
     const ring = new THREE.Mesh(this.ringGeo2, new THREE.MeshBasicMaterial({ color: SEAT_COLORS[id], transparent: true, opacity: 0.75, depthWrite: false, toneMapped: false }));
     ring.position.y = 0.025; ring.renderOrder = 3;
     // 护盾罩：只亮边缘的半透明球；破盾后的无敌期间变金色闪烁
+    // 着色器里的 pow 底数一定要夹到 0 以上：负数会算出 NaN，经过辉光的模糊会把整个画面染黑
     const bubble = new THREE.Mesh(this.bubbleGeo || (this.bubbleGeo = new THREE.IcosahedronGeometry(0.78, 3)), new THREE.ShaderMaterial({
       uniforms: { c: { value: new THREE.Color('#4dabf7') }, a: { value: 1 }, t: { value: 0 } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
       vertexShader: 'varying vec3 n; varying vec3 v; varying float y; void main(){ vec4 m = modelViewMatrix * vec4(position, 1.0); n = normalize(normalMatrix * normal); v = normalize(-m.xyz); y = position.y; gl_Position = projectionMatrix * m; }',
-      fragmentShader: 'uniform vec3 c; uniform float a, t; varying vec3 n; varying vec3 v; varying float y; void main(){ float f = pow(1.0 - abs(dot(n, v)), 2.2); float s = smoothstep(0.06, 0.0, abs(fract(y * 0.6 - t) - 0.5) ) * 0.25; gl_FragColor = vec4(c * (f * 2.2 + s + 0.05) * a, 1.0); }',
+      fragmentShader: 'uniform vec3 c; uniform float a, t; varying vec3 n; varying vec3 v; varying float y; void main(){ float f = pow(clamp(1.0 - abs(dot(normalize(n), normalize(v))), 0.0, 1.0), 2.2); float s = smoothstep(0.06, 0.0, abs(fract(y * 0.6 - t) - 0.5) ) * 0.25; gl_FragColor = vec4(c * (f * 2.2 + s + 0.05) * a, 1.0); }',
     }));
     bubble.position.y = 0.66; bubble.visible = false; bubble.renderOrder = 6;
     root.add(ring, crown, bubble);

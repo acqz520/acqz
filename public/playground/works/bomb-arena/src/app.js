@@ -1006,6 +1006,6 @@ async function boot() {
   resize();
   requestAnimationFrame(frame);
   if (CLEAN) startDemo(params.get('seed')); else preview();
-  window.bombArena = { get session() { return S; }, get league() { return leagueResult; }, bots, startDemo, seek, setTimeScale: (v) => { timeScale = v; slowUntil = v < 1 ? Infinity : 0; } };
+  window.bombArena = { get session() { return S; }, get r3() { return R3; }, get league() { return leagueResult; }, bots, startDemo, seek, setTimeScale: (v) => { timeScale = v; slowUntil = v < 1 ? Infinity : 0; } };
 }
 boot();
